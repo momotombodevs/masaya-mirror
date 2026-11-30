@@ -1,9 +1,15 @@
 name: Release
 
-# Manual only. Phase F6 of docs/plans/etapa-2-nsh.md adds the signed and notarized .app, the DMG and
-# the GitHub Release. Until then this builds an unsigned binary for testing.
+# Manual only. Builds Masaya.app and its DMG with scripts/bundle-macos.sh. With the six signing
+# secrets of the `release` environment (docs/RELEASING.md) both are signed with the Developer ID and
+# notarized; with none, the app is signed ad hoc, for testing only.
 on:
   workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a draft GitHub Release v<version> with the DMG (main only, needs the signing secrets)
+        type: boolean
+        default: false
 
 concurrency:
   group: release
@@ -14,10 +20,15 @@ permissions:
 
 jobs:
   build:
-    name: Build masaya-nsh (macOS, unsigned)
+    name: Build Masaya.app and the DMG
     runs-on: macos-15
+    environment: release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      signed: ${{ steps.signing.outputs.signed }}
+      artifact: ${{ steps.dmg.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Fetch main
         run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
       # From any branch but main the version must be newer than main's; on main, where it is equal
@@ -31,31 +42,130 @@ jobs:
             version="$(sh scripts/check-version.sh origin/main)"
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p masaya-nsh
-      # A tarball keeps the binary's exec bit (upload-artifact alone would drop it). The binary does
-      # not find the jar in this layout by itself: testers set MASAYA_SCRCPY_SERVER, see
-      # docs/RELEASING.md. F6 replaces this with the .app, whose Resources the lookup does cover.
-      - name: Package the binary and scrcpy-server
-        id: package
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Before any secret is in the environment: build scripts and dependencies never see them.
+      - name: Build masaya-nsh
+        run: |
+          sh scripts/setup-scrcpy.sh
+          cargo build --release --locked -p masaya-nsh
+      # All six secrets sign and notarize; none signs ad hoc; only some is a mistake, and fails.
+      - id: signing
+        name: Import the Developer ID certificate and the notary credentials
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          present=0
+          missing=""
+          for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [ -n "$(printenv "$name")" ]; then
+              present=$((present + 1))
+            else
+              missing="${missing} ${name}"
+            fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing signing secrets:${missing}. Add them all, or remove them all for an ad-hoc build."
+            exit 1
+          fi
+          certificate="${RUNNER_TEMP}/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          keychain="${RUNNER_TEMP}/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 1800 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$certificate"
+          security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "${HOME}/Library/Keychains/login.keychain-db"
+          security find-identity -v -p codesigning "$keychain"
+          xcrun notarytool store-credentials masaya-notary --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Bundle, sign and package
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_PROFILE: masaya-notary
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
+        run: |
+          if [ "$SIGNED" = true ]; then
+            scripts/bundle-macos.sh --release --no-build --dmg --sign "$MACOS_SIGNING_IDENTITY" --notarize
+          else
+            scripts/bundle-macos.sh --release --no-build --dmg
+          fi
+      - id: dmg
+        name: Describe the build
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          # No AppleDouble (._*) entries for extended attributes.
-          COPYFILE_DISABLE: 1
+          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          name="masaya-nsh-v${VERSION}-macos-arm64-unsigned"
-          staging="${RUNNER_TEMP}/${name}"
-          mkdir -p "${staging}/resources/scrcpy-server"
-          cp target/release/masaya-nsh "${staging}/masaya-nsh"
-          chmod 755 "${staging}/masaya-nsh"
-          cp resources/scrcpy-server/scrcpy-server.jar "${staging}/resources/scrcpy-server/scrcpy-server.jar"
-          cp LICENSE THIRD-PARTY-NOTICES.md "${staging}/"
-          tar -czf "${name}.tar.gz" -C "${staging}" .
-          tar -tvzf "${name}.tar.gz"
-          echo "name=${name}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+          dmg="target/bundle/Masaya-${VERSION}-arm64.dmg"
+          codesign --display --verbose=2 target/bundle/Masaya.app 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature|Runtime)' || true
+          if [ "$SIGNED" = true ]; then
+            artifact="Masaya-${VERSION}-arm64"
+            summary="Signed with the Developer ID, notarized and stapled."
+          else
+            artifact="Masaya-${VERSION}-arm64-unsigned"
+            summary="**Signed ad hoc, not notarized:** the signing secrets are not set (docs/RELEASING.md). Gatekeeper blocks this DMG on other Macs; use it for testing only."
+          fi
+          {
+            echo "## Masaya ${VERSION}"
+            echo
+            echo "${summary}"
+            echo
+            echo "- DMG: \`$(basename "$dmg")\`, $(du -h "$dmg" | cut -f 1)"
+            echo "- SHA-256: \`$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "artifact=${artifact}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ steps.package.outputs.name }}
-          path: ${{ steps.package.outputs.name }}.tar.gz
+          name: ${{ steps.dmg.outputs.artifact }}
+          path: target/bundle/Masaya-${{ steps.version.outputs.version }}-arm64.dmg
           if-no-files-found: error
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" || true
+
+  release:
+    name: Draft the GitHub Release
+    needs: build
+    if: inputs.draft_release && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Only a signed and notarized DMG is published
+        if: needs.build.outputs.signed != 'true'
+        run: |
+          echo "::error::The DMG is signed ad hoc: add the signing secrets (docs/RELEASING.md) before drafting a release."
+          exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v heading="## [${VERSION}]" 'index($0, heading) == 1 { found = 1; next } /^## \[/ { found = 0 } found && !/^\[[^]]*\]: /' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${VERSION}."
+            exit 1
+          fi
+          gh release create "v${VERSION}" "Masaya-${VERSION}-arm64.dmg" \
+            --draft --title "Masaya ${VERSION}" --notes-file notes.md --target "$GITHUB_SHA"

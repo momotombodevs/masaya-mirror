@@ -19,6 +19,8 @@ y las versiones, [SemVer](https://semver.org/lang/es/).
 ### Añadido
 
 - Licencia MIT ([LICENSE](LICENSE)) y avisos de terceros ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
+- `Masaya.app` con icono en un DMG, firmada y notarizada con el Developer ID de Apple
+  (`scripts/bundle-macos.sh` y el workflow **Release**).
 - Una ventana por teléfono, varias a la vez, con reconexión automática.
 - Conexión por Wi-Fi con un código QR y desconexión desde la lista.
 - Captura de pantalla y grabación en MP4 (sin recodificar) o GIF.

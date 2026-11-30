@@ -24,8 +24,9 @@ Chromium ni Node. Pensada para QA, sin instalar scrcpy.
 - **Ajustes** (`⌘,`): calidad de imagen, H.264 o H.265, idioma en vivo, opciones del teléfono y
   diagnóstico para reportar problemas.
 
-La `.app` firmada y las actualizaciones llegan en la fase F6
-([plan de la etapa 2](docs/plans/etapa-2-nsh.md)); ver [docs/RELEASING.md](docs/RELEASING.md).
+`scripts/bundle-macos.sh` arma `Masaya.app` y su DMG; la versión firmada y notarizada con el Developer
+ID se publica desde el workflow **Release** ([docs/RELEASING.md](docs/RELEASING.md)). Las actualizaciones
+siguen siendo manuales, desde GitHub Releases.
 
 ## Requisitos
 
@@ -51,6 +52,13 @@ cargo test                  # tests del core y de la app
 `resources/scrcpy-server/scrcpy-server.jar` ya está en el repositorio; el script lo descarga de la
 release oficial de scrcpy solo si falta y falla si el hash no coincide.
 
+Para tener la app como la instala un usuario, con icono y en el Dock con su nombre:
+
+```bash
+./scripts/bundle-macos.sh --dmg   # target/bundle/Masaya.app y Masaya-<versión>-arm64.dmg, firmados ad hoc
+open target/bundle/Masaya.app
+```
+
 Los comandos de CI, tal cual (el core corre en Linux y la app en macOS):
 
 | Comando                                                             | Qué hace                                |
@@ -68,9 +76,9 @@ Los comandos de CI, tal cual (el core corre en Linux y la app en macOS):
 crates/
   masaya-core/   adb y protocolo scrcpy, sin dependencias de interfaz (compila en cualquier sistema)
   masaya-nsh/    la app de macOS: pantallas NSH, vista nativa del espejo y entrada de mouse y teclado
-build/           icon.png, la fuente del icono de la app
+build/           icon.png (la fuente del icono) y Masaya.entitlements (los de la firma)
 resources/       scrcpy-server.jar que se copia al teléfono
-scripts/         setup-scrcpy.sh, y check-version.sh y workspace-version.sh para publicar versiones
+scripts/         setup-scrcpy.sh; bundle-macos.sh (la .app y el DMG), check-version.sh y workspace-version.sh para publicar
 docs/            sitio web (inicio y privacidad), arquitectura, decisiones (ADR), planes y publicación
 ```
 
