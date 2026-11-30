@@ -443,7 +443,8 @@ impl SettingsHub {
         self.inner.sender.subscribe()
     }
 
-    /// Runs `observer` right after each change, on the thread that made it. It runs inside
+    /// Runs `observer` on each change, before the subscribers hear of it (so the app's language
+    /// is already the new one when windows redraw), on the thread that made it. It runs inside
     /// [`SettingsHub::update`]: it must be quick and must not call `update` (that deadlocks).
     pub fn observe(&self, observer: impl Fn(&Settings) + Send + Sync + 'static) {
         lock(&self.inner.observers).push(Box::new(observer));
@@ -456,21 +457,28 @@ impl SettingsHub {
     /// [`SettingsHub::update_async`]. `change` runs under the hub's write lock: calling `update`
     /// from inside it, or from inside [`SettingsHub::with_settings`], deadlocks.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Settings {
+        self.change(change).1
+    }
+
+    /// [`SettingsHub::update`], also giving back the settings it changed: both read under the same
+    /// lock, so two changes at once never both see the old value.
+    pub fn change(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
         let mut writing = lock(&self.inner.writing);
-        let mut next = self.get();
+        let before = self.get();
+        let mut next = before.clone();
         change(&mut next);
         let next = next.sanitized();
-        if next == *self.inner.sender.borrow() {
-            return next;
+        if next == before {
+            return (before, next);
         }
         if let Some(path) = &self.inner.path {
             save_with_backup(&mut writing, path, &next);
         }
-        self.inner.sender.send_replace(next.clone());
         for observer in lock(&self.inner.observers).iter() {
             observer(&next);
         }
-        next
+        self.inner.sender.send_replace(next.clone());
+        (before, next)
     }
 
     /// [`SettingsHub::update`] on Tokio's blocking pool. Needs a Tokio runtime (`background`
@@ -481,6 +489,15 @@ impl SettingsHub {
     ) -> Result<Settings, tokio::task::JoinError> {
         let hub = self.clone();
         tokio::task::spawn_blocking(move || hub.update(change)).await
+    }
+
+    /// [`SettingsHub::change`] on Tokio's blocking pool.
+    pub async fn change_async(
+        &self,
+        change: impl FnOnce(&mut Settings) + Send + 'static,
+    ) -> Result<(Settings, Settings), tokio::task::JoinError> {
+        let hub = self.clone();
+        tokio::task::spawn_blocking(move || hub.change(change)).await
     }
 }
 
@@ -927,6 +944,16 @@ mod tests {
         hub.update(|settings| settings.language = Language::En);
         hub.update(|settings| settings.language = Language::Es);
         assert_eq!(*seen.lock().unwrap(), [Language::En, Language::Es]);
+    }
+
+    #[test]
+    fn a_change_gives_back_what_it_changed_from() {
+        let hub = SettingsHub::in_memory(Settings::default());
+        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
+        assert_eq!(before.mirror.max_size, MirrorSettings::default().max_size);
+        assert_eq!(after.mirror.max_size, 1280);
+        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
+        assert_eq!(before, after, "no change: both are the saved settings");
     }
 
     #[tokio::test]

@@ -4,6 +4,7 @@ pub mod apk;
 pub mod bench;
 pub mod clipboard;
 pub mod copy;
+pub mod diagnostics;
 pub mod i18n;
 pub mod input;
 pub mod layout;
@@ -14,6 +15,7 @@ pub mod media;
 pub mod menu;
 pub mod metrics;
 pub mod mirror;
+pub mod preferences;
 pub mod qr;
 pub mod reconnect;
 pub mod screens;
@@ -92,18 +94,24 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
             }
         });
     }
+    let language = screens::live_locale(screens::live_settings(settings::SettingsHub::global()));
     view()
         .flex_1()
         .bg(move || theme().background)
-        .child(devices_screen(
-            devices,
-            source,
-            mirroring,
-            wifi_open,
-            move |id, label| {
-                mirrors.open_or_focus(&id, &label);
-            },
-        ))
+        .child(dynamic(move || {
+            language.get();
+            let mirrors = mirrors.clone();
+            devices_screen(
+                devices.clone(),
+                source.clone(),
+                mirroring,
+                wifi_open,
+                move |id, label| {
+                    mirrors.open_or_focus(&id, &label);
+                },
+            )
+            .into_element()
+        }))
 }
 
 /// Whether the list shows its Wi-Fi panel: it opens on each Device > Connect over Wi-Fi.

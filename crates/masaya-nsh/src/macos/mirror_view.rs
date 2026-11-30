@@ -1,7 +1,7 @@
 //! The `masaya.mirror` native view: an `NSView` hosting an `AVSampleBufferDisplayLayer`, which
-//! decodes H.264 with VideoToolbox (in hardware on Apple Silicon) and draws each frame as soon as
-//! it arrives. The layer keeps the video's aspect ratio (`resizeAspect`), the same letterbox
-//! `input::mapping` maps through.
+//! decodes H.264 or H.265 with VideoToolbox (in hardware on Apple Silicon) and draws each frame
+//! as soon as it arrives. The layer keeps the video's aspect ratio (`resizeAspect`), the same
+//! letterbox `input::mapping` maps through.
 //!
 //! Props: `session` (the key the screen registered the session under), `inputEnabled` (off
 //! while a dialog covers the video). Events: `attached` (`{ session }`), once the view takes
@@ -25,18 +25,13 @@ use objc2_av_foundation::{
     AVQueuedSampleBufferRenderingStatus, AVSampleBufferDisplayLayer, AVSampleBufferVideoRenderer,
     AVVideoPerformanceMetrics,
 };
-use objc2_core_foundation::{
-    CFArray, CFDictionary, CFMutableDictionary, CFRetained, kCFBooleanTrue,
-};
-use objc2_core_media::{
-    CMFormatDescription, CMSampleBuffer, CMVideoFormatDescriptionGetDimensions,
-    kCMSampleAttachmentKey_DisplayImmediately,
-};
+use objc2_core_foundation::{CFArray, CFDictionary, CFMutableDictionary, kCFBooleanTrue};
+use objc2_core_media::{CMSampleBuffer, kCMSampleAttachmentKey_DisplayImmediately};
 use serde_json::{Value, json};
 
-use super::sample::{SampleError, Timing, format_description, sample_buffer};
+use super::sample::{Timing, VideoFormat};
 use crate::metrics;
-use crate::mirror::h264;
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::sink::{self, FrameSink};
 
 /// The layer's renderer, used from the pump's thread.
@@ -49,18 +44,18 @@ struct SendRenderer(Retained<AVSampleBufferVideoRenderer>);
 
 unsafe impl Send for SendRenderer {}
 
-/// The format description for the current parameter sets.
+/// The format of the current parameter sets.
 ///
 /// SAFETY: a `CMFormatDescription` is an immutable CoreFoundation object, safe to share.
-struct SendFormat(CFRetained<CMFormatDescription>);
+struct SendFormat(VideoFormat);
 
 unsafe impl Send for SendFormat {}
 
 struct Decoder {
     renderer: SendRenderer,
     format: Option<SendFormat>,
-    /// One AVCC buffer, reused for every frame.
-    avcc: Vec<u8>,
+    /// One length-prefixed frame buffer, reused for every frame.
+    scratch: Vec<u8>,
     /// Frames before a keyframe cannot be decoded after a new configuration.
     waiting_for_keyframe: bool,
     stats: SinkStats,
@@ -114,7 +109,7 @@ impl LayerSink {
             decoder: Mutex::new(Decoder {
                 renderer: SendRenderer(renderer),
                 format: None,
-                avcc: Vec::new(),
+                scratch: Vec::new(),
                 waiting_for_keyframe: true,
                 stats: SinkStats::default(),
             }),
@@ -165,13 +160,12 @@ impl LayerSink {
 }
 
 impl FrameSink for LayerSink {
-    fn configure(&self, config: &[u8]) {
+    fn configure(&self, config: &CodecConfig) {
         let mut decoder = self.decoder();
-        match format_description(config) {
+        match VideoFormat::new(config) {
             Ok(format) => {
-                // SAFETY: a valid H.264 format description.
-                let size = unsafe { CMVideoFormatDescriptionGetDimensions(&format) };
-                let (width, height) = (size.width.max(0) as u64, size.height.max(0) as u64);
+                let (width, height) = format.dimensions();
+                let (width, height) = (u64::from(width), u64::from(height));
                 let before = self
                     .video_size
                     .swap(width << 32 | height, Ordering::Relaxed);
@@ -200,11 +194,9 @@ impl FrameSink for LayerSink {
             decoder.stats.dropped += 1;
             return;
         };
-        let mut avcc = std::mem::take(&mut decoder.avcc);
-        let result = h264::to_avcc(data, &mut avcc)
-            .map_err(SampleError::from)
-            .and_then(|()| sample_buffer(&avcc, &format, Timing::Immediate));
-        decoder.avcc = avcc;
+        let mut scratch = std::mem::take(&mut decoder.scratch);
+        let result = format.sample(data, &mut scratch, Timing::Immediate);
+        decoder.scratch = scratch;
         match result {
             Ok(sample) => {
                 let marked = display_immediately(&sample);
@@ -509,6 +501,8 @@ impl Drop for MirrorView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::macos::frames::tests::h264;
+    use crate::mirror::codec::fixtures::{hevc_config, hevc_frames};
 
     // A real 64×64 baseline stream (x264), so CoreMedia accepts its parameter sets.
     const SPS: &[u8] = &[
@@ -545,7 +539,7 @@ mod tests {
         sink.frame(&keyframe_before_any_configuration, true, 0);
         assert_eq!(sink.stats().dropped, 1);
 
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         assert_eq!(sink.stats().configurations, 1);
         assert_eq!(
             unpack_size(sink.video_size().load(Ordering::Relaxed)),
@@ -562,14 +556,31 @@ mod tests {
     }
 
     #[test]
+    fn an_h265_stream_reaches_the_renderer() {
+        let sink = sink();
+        sink.configure(&hevc_config());
+        assert_eq!(sink.stats().configurations, 1);
+        assert_eq!(
+            unpack_size(sink.video_size().load(Ordering::Relaxed)),
+            (64, 64)
+        );
+        for (index, frame) in hevc_frames().iter().enumerate() {
+            sink.frame(frame, index == 0, 0);
+        }
+        let stats = sink.stats();
+        assert_eq!((stats.enqueued, stats.invalid), (3, 0));
+        assert!(!sink.failed());
+    }
+
+    #[test]
     fn a_new_configuration_waits_for_the_next_keyframe_again() {
         let sink = sink();
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 1);
 
         // The phone rotated: a new configuration, then deltas until its keyframe.
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         sink.frame(&annexb(&[DELTA]), false, 0);
         assert_eq!(sink.stats().enqueued, 1);
         assert_eq!(sink.stats().dropped, 1);
@@ -584,19 +595,19 @@ mod tests {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let record = heard.clone();
         sink.on_size_change(move |width, height| record.lock().unwrap().push((width, height)));
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         // The same stream again (a keyframe's repeat, a reconnect): no new size.
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         assert_eq!(*heard.lock().unwrap(), [(64, 64)]);
     }
 
     #[test]
     fn a_bad_configuration_or_frame_is_counted_not_fatal() {
         let sink = sink();
-        let pps_without_sps = annexb(&[PPS]);
+        let pps_without_sps = h264(&[PPS]);
         sink.configure(&pps_without_sps);
         assert_eq!(sink.stats().configurations, 0);
-        sink.configure(&annexb(&[SPS, PPS]));
+        sink.configure(&h264(&[SPS, PPS]));
         let without_a_start_code = [0x65, 1, 2];
         sink.frame(&without_a_start_code, true, 0);
         assert_eq!(sink.stats().invalid, 1);

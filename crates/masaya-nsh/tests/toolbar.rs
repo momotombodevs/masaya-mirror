@@ -41,13 +41,6 @@ fn TestBars() -> impl IntoElement {
         .flex_1()
         .child(mirror_toolbar(
             "Pixel 8".to_owned(),
-            move || {
-                if enabled.get() {
-                    "Listo".to_owned()
-                } else {
-                    String::new()
-                }
-            },
             running,
             busy,
             on_action.clone(),
@@ -57,6 +50,7 @@ fn TestBars() -> impl IntoElement {
                 .on_press(move || enabled.set(true))
                 .child(text(CONNECT)),
         )
+        .child(when(move || enabled.get(), || text("Listo")))
         .child(
             button()
                 .on_press(move || installing.update(|on| *on = !*on))

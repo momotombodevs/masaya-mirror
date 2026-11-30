@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 use crate::media::{End, free_name, is_stale_temp};
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::gop::Frame;
 use crate::mirror::sink::RecordSink;
 
@@ -32,7 +33,7 @@ pub trait Writer: Send {
     /// Record was pressed at `at`, while the newest frame shown was presented at `pts`.
     fn pressed(&mut self, pts: Option<u64>, at: Instant);
     /// `Some` when it ends the recording.
-    fn configure(&mut self, config: &[u8]) -> Option<End>;
+    fn configure(&mut self, config: &CodecConfig) -> Option<End>;
     /// `Some` when the recording is over.
     fn frame(&mut self, frame: &Frame) -> Option<End>;
     /// Closes the file as of `now`; a failed recording leaves no file.
@@ -41,7 +42,7 @@ pub trait Writer: Send {
 
 enum Packet {
     Pressed(Option<u64>, Instant),
-    Configure(Vec<u8>),
+    Configure(CodecConfig),
     Frame(Frame),
 }
 
@@ -79,8 +80,8 @@ impl RecordSink for Recorder {
         self.send(Packet::Pressed(pts, Instant::now()));
     }
 
-    fn configure(&self, config: &[u8]) {
-        self.send(Packet::Configure(config.to_vec()));
+    fn configure(&self, config: &CodecConfig) {
+        self.send(Packet::Configure(config.clone()));
     }
 
     fn frame(&self, frame: &Frame) {
@@ -351,7 +352,7 @@ mod tests {
 
     impl Writer for HeldAtTheFirstFrame {
         fn pressed(&mut self, _pts: Option<u64>, _at: Instant) {}
-        fn configure(&mut self, _config: &[u8]) -> Option<End> {
+        fn configure(&mut self, _config: &CodecConfig) -> Option<End> {
             None
         }
         fn frame(&mut self, _frame: &Frame) -> Option<End> {

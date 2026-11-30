@@ -1,4 +1,4 @@
-//! scrcpy's H.264 as CoreMedia objects: the format description of a configuration and a sample
+//! scrcpy's H.264 and H.265 as CoreMedia objects: the format of a configuration and a sample
 //! buffer per frame. The display layer, the screenshot's decoder and the MP4 writer all start
 //! from these.
 
@@ -8,17 +8,19 @@ use std::ptr::{self, NonNull};
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, kCMBlockBufferAssureMemoryNowFlag,
-    kCMTimeInvalid,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets,
+    CMVideoFormatDescriptionCreateFromHEVCParameterSets, CMVideoFormatDescriptionGetDimensions,
+    kCMBlockBufferAssureMemoryNowFlag, kCMTimeInvalid, kCMVideoCodecType_HEVC,
 };
+use objc2_video_toolbox::VTIsHardwareDecodeSupported;
 use thiserror::Error;
 
-use crate::mirror::h264::{H264Error, ParameterSets};
+use crate::mirror::codec::{Codec, CodecConfig, CodecError, ParameterSets, to_length_prefixed};
 
 #[derive(Debug, Error)]
 pub enum SampleError {
     #[error(transparent)]
-    H264(#[from] H264Error),
+    Codec(#[from] CodecError),
     #[error("{call} failed with status {status}")]
     CoreMedia { call: &'static str, status: i32 },
 }
@@ -38,34 +40,90 @@ pub fn pts_time(pts: u64) -> CMTime {
     unsafe { CMTime::new(pts.min(i64::MAX as u64) as i64, 1_000_000) }
 }
 
-/// The format description of an H.264 stream, from its SPS and PPS.
-pub fn format_description(config: &[u8]) -> Result<CFRetained<CMFormatDescription>, SampleError> {
-    let sets = ParameterSets::from_config(config)?;
-    let pointers = [NonNull::from(&sets.sps[0]), NonNull::from(&sets.pps[0])];
-    let sizes = [sets.sps.len(), sets.pps.len()];
-    let mut out: *const CMFormatDescription = ptr::null();
-    // SAFETY: two parameter sets, both non-empty (`from_config` checks), outliving the call;
-    // `out` is written on success.
-    let status = unsafe {
-        CMVideoFormatDescriptionCreateFromH264ParameterSets(
-            None,
-            pointers.len(),
-            NonNull::from(&pointers[0]),
-            NonNull::from(&sizes[0]),
-            4,
-            NonNull::from(&mut out),
-        )
-    };
-    check(
-        "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    )?;
-    let out = NonNull::new(out.cast_mut()).ok_or(SampleError::CoreMedia {
-        call: "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference it returned.
-    Ok(unsafe { CFRetained::from_raw(out) })
+/// Whether VideoToolbox decodes H.265 in hardware on this Mac.
+pub fn hevc_supported() -> bool {
+    // SAFETY: a plain query with one of CoreMedia's codec types.
+    unsafe { VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) }
+}
+
+/// A stream's format: its codec, and CoreMedia's description of it from its parameter sets.
+#[derive(Debug, Clone)]
+pub struct VideoFormat {
+    codec: Codec,
+    description: CFRetained<CMFormatDescription>,
+}
+
+impl VideoFormat {
+    pub fn new(config: &CodecConfig) -> Result<Self, SampleError> {
+        let sets = ParameterSets::from_config(config)?;
+        let units = sets.units();
+        let pointers: Vec<NonNull<u8>> = units.iter().map(|unit| NonNull::from(&unit[0])).collect();
+        let sizes: Vec<usize> = units.iter().map(|unit| unit.len()).collect();
+        let mut out: *const CMFormatDescription = ptr::null();
+        let (call, status) = match config.codec {
+            Codec::H264 => (
+                "CMVideoFormatDescriptionCreateFromH264ParameterSets",
+                // SAFETY: the SPS and the PPS, both non-empty (`units` says so), outliving the
+                // call; `out` is written on success.
+                unsafe {
+                    CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                        None,
+                        pointers.len(),
+                        NonNull::from(&pointers[0]),
+                        NonNull::from(&sizes[0]),
+                        4,
+                        NonNull::from(&mut out),
+                    )
+                },
+            ),
+            Codec::H265 => (
+                "CMVideoFormatDescriptionCreateFromHEVCParameterSets",
+                // SAFETY: the VPS, the SPS and the PPS, all non-empty (`units` says so),
+                // outliving the call; no extensions; `out` is written on success.
+                unsafe {
+                    CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                        None,
+                        pointers.len(),
+                        NonNull::from(&pointers[0]),
+                        NonNull::from(&sizes[0]),
+                        4,
+                        None,
+                        NonNull::from(&mut out),
+                    )
+                },
+            ),
+        };
+        check(call, status)?;
+        let out = NonNull::new(out.cast_mut()).ok_or(SampleError::CoreMedia { call, status })?;
+        Ok(Self {
+            codec: config.codec,
+            // SAFETY: a "Create" function: we own the reference it returned.
+            description: unsafe { CFRetained::from_raw(out) },
+        })
+    }
+
+    pub fn description(&self) -> &CMFormatDescription {
+        &self.description
+    }
+
+    /// The picture's width and height, as the parameter sets give them.
+    pub fn dimensions(&self) -> (u32, u32) {
+        // SAFETY: a valid video format description.
+        let size = unsafe { CMVideoFormatDescriptionGetDimensions(&self.description) };
+        (size.width.max(0) as u32, size.height.max(0) as u32)
+    }
+
+    /// One frame (Annex-B) of this stream as a sample buffer shown as `timing` says. `scratch`
+    /// holds the length-prefixed frame during the call, so one buffer serves every frame.
+    pub fn sample(
+        &self,
+        annexb: &[u8],
+        scratch: &mut Vec<u8>,
+        timing: Timing,
+    ) -> Result<CFRetained<CMSampleBuffer>, SampleError> {
+        to_length_prefixed(self.codec, annexb, scratch)?;
+        sample_buffer(scratch, &self.description, timing)
+    }
 }
 
 /// When a sample shows.
@@ -78,25 +136,25 @@ pub enum Timing {
     Immediate,
 }
 
-/// One AVCC frame as a sample buffer shown as `timing` says. The block buffer owns a copy of
-/// `avcc`, which the caller can reuse at once.
-pub fn sample_buffer(
-    avcc: &[u8],
+/// One length-prefixed frame as a sample buffer shown as `timing` says. The block buffer owns a
+/// copy of `frame`, which the caller can reuse at once.
+fn sample_buffer(
+    frame: &[u8],
     format: &CMFormatDescription,
     timing: Timing,
 ) -> Result<CFRetained<CMSampleBuffer>, SampleError> {
     let mut block: *mut CMBlockBuffer = ptr::null_mut();
-    // SAFETY: no memory block given, so CoreMedia allocates `avcc.len()` bytes; `block` is
+    // SAFETY: no memory block given, so CoreMedia allocates `frame.len()` bytes; `block` is
     // written on success.
     let status = unsafe {
         CMBlockBuffer::create_with_memory_block(
             None,
             ptr::null_mut(),
-            avcc.len(),
+            frame.len(),
             None,
             ptr::null(),
             0,
-            avcc.len(),
+            frame.len(),
             kCMBlockBufferAssureMemoryNowFlag,
             NonNull::from(&mut block),
         )
@@ -108,13 +166,14 @@ pub fn sample_buffer(
     })?;
     // SAFETY: a "Create" function: we own the reference.
     let block = unsafe { CFRetained::from_raw(block) };
-    // SAFETY: the block holds exactly `avcc.len()` bytes; `avcc` is non-empty (`to_avcc` checks).
+    // SAFETY: the block holds exactly `frame.len()` bytes; `frame` is non-empty
+    // (`to_length_prefixed` checks).
     let status = unsafe {
         CMBlockBuffer::replace_data_bytes(
-            NonNull::from(&avcc[0]).cast::<c_void>(),
+            NonNull::from(&frame[0]).cast::<c_void>(),
             &block,
             0,
-            avcc.len(),
+            frame.len(),
         )
     };
     check("CMBlockBufferReplaceDataBytes", status)?;
@@ -131,7 +190,7 @@ pub fn sample_buffer(
         presentationTimeStamp: pts,
         decodeTimeStamp: pts,
     });
-    let size = avcc.len();
+    let size = frame.len();
     let mut sample: *mut CMSampleBuffer = ptr::null_mut();
     // SAFETY: one sample of `size` bytes with one timing entry or none; `sample` is written on
     // success.

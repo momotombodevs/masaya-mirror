@@ -104,11 +104,11 @@ fn run(mtm: MainThreadMarker, command: Command) {
             }
             None => log::debug!("menu: {action:?} with no mirror window key"),
         },
-        Command::Capture | Command::Record => {
-            let event = if command == Command::Capture {
-                WindowEvent::Capture
-            } else {
-                WindowEvent::Record
+        Command::Capture | Command::Record | Command::Settings => {
+            let event = match command {
+                Command::Capture => WindowEvent::Capture,
+                Command::Record => WindowEvent::Record,
+                _ => WindowEvent::Settings,
             };
             if let Some((serial, generation, mirrors)) = windows::key_mirror(mtm) {
                 mirrors.send(&serial, generation, event);
@@ -162,6 +162,7 @@ fn standard_action(command: Command) -> Option<Sel> {
         | Command::Refresh
         | Command::Phone(_)
         | Command::Capture
+        | Command::Settings
         | Command::Record
         | Command::Toggle(_)
         | Command::ShowDevices
@@ -205,6 +206,29 @@ pub fn install() {
     };
     windows::remember_list(mtm);
     keep_full_screen_in_view_menu();
+    build(mtm);
+    rebuild_in_each_language();
+}
+
+/// Builds the menu bar again, in the new language, whenever the `language` setting changes it.
+fn rebuild_in_each_language() {
+    let last = std::sync::Mutex::new(crate::i18n::locale());
+    SettingsHub::global().observe(move |settings| {
+        let now = crate::i18n::locale_for(settings);
+        let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *last == now {
+            return;
+        }
+        *last = now;
+        dispatch2::DispatchQueue::main().exec_async(|| {
+            if let Some(mtm) = MainThreadMarker::new() {
+                build(mtm);
+            }
+        });
+    });
+}
+
+fn build(mtm: MainThreadMarker) {
     let app = NSApplication::sharedApplication(mtm);
     let target: Retained<MenuTarget> = unsafe { msg_send![MenuTarget::alloc(mtm), init] };
     let mut commands = Vec::new();

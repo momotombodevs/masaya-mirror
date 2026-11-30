@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::clipboard::ClipboardSync;
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::control::InputBatch;
 use crate::mirror::gop::{Frame, Gop};
 
@@ -28,9 +29,9 @@ pub type SharedClipboard = Arc<Mutex<ClipboardSync>>;
 
 /// What shows a mirror's frames. Called from the pump's thread.
 pub trait FrameSink: Send + Sync {
-    /// A codec configuration (SPS/PPS, Annex-B). Comes first, and again when the stream changes
-    /// (the phone rotated).
-    fn configure(&self, config: &[u8]);
+    /// A codec configuration (the parameter sets, Annex-B) and its codec. Comes first, and again
+    /// when the stream changes (the phone rotated).
+    fn configure(&self, config: &CodecConfig);
     /// One frame (Annex-B), with the phone's presentation time in microseconds.
     fn frame(&self, data: &[u8], keyframe: bool, pts: u64);
 }
@@ -40,7 +41,7 @@ pub trait RecordSink: Send + Sync {
     /// Record was pressed while the newest frame shown was presented at `pts` (`None`: no frame
     /// yet).
     fn pressed(&self, pts: Option<u64>);
-    fn configure(&self, config: &[u8]);
+    fn configure(&self, config: &CodecConfig);
     fn frame(&self, frame: &Frame);
 }
 
@@ -51,7 +52,7 @@ pub struct NoSession;
 /// What a screenshot decodes: the stream's configuration and its frames from the last keyframe.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
-    pub config: Vec<u8>,
+    pub config: CodecConfig,
     /// A keyframe first; never empty.
     pub frames: Vec<Frame>,
 }
@@ -59,7 +60,7 @@ pub struct Snapshot {
 #[derive(Default)]
 struct Slot {
     sink: Option<Arc<dyn FrameSink>>,
-    config: Option<Vec<u8>>,
+    config: Option<CodecConfig>,
     gop: Gop,
     /// The presentation time of the newest frame.
     newest: Option<u64>,
@@ -154,13 +155,13 @@ impl Registry {
         self.slots().remove(key);
     }
 
-    pub fn configure(&self, key: &str, config: &[u8]) {
+    pub fn configure(&self, key: &str, config: &CodecConfig) {
         let (sink, recorder, _stale) = {
             let mut slots = self.slots();
             let Some(slot) = slots.get_mut(key) else {
                 return;
             };
-            slot.config = Some(config.to_vec());
+            slot.config = Some(config.clone());
             let stale = slot.gop.clear();
             (slot.sink.clone(), slot.recorder.clone(), stale)
         };
@@ -251,7 +252,19 @@ mod tests {
     use masaya_core::scrcpy::ControlMessage;
 
     use super::*;
+    use crate::mirror::codec::Codec;
     use crate::mirror::gop;
+
+    fn config(codec: Codec, data: &[u8]) -> CodecConfig {
+        CodecConfig {
+            codec,
+            data: data.to_vec(),
+        }
+    }
+
+    fn h264(data: &[u8]) -> CodecConfig {
+        config(Codec::H264, data)
+    }
 
     #[derive(Default)]
     struct Recorder {
@@ -259,11 +272,11 @@ mod tests {
     }
 
     impl FrameSink for Recorder {
-        fn configure(&self, config: &[u8]) {
+        fn configure(&self, config: &CodecConfig) {
             self.seen
                 .lock()
                 .unwrap()
-                .push(format!("config {}", config.len()));
+                .push(format!("config {}", config.data.len()));
         }
         fn frame(&self, data: &[u8], keyframe: bool, pts: u64) {
             self.seen
@@ -277,7 +290,7 @@ mod tests {
         fn pressed(&self, pts: Option<u64>) {
             self.seen.lock().unwrap().push(format!("pressed {pts:?}"));
         }
-        fn configure(&self, config: &[u8]) {
+        fn configure(&self, config: &CodecConfig) {
             FrameSink::configure(self, config);
         }
         fn frame(&self, frame: &Frame) {
@@ -303,7 +316,7 @@ mod tests {
         registry.open("a");
         let recorder = Arc::new(Recorder::default());
         registry.attach("a", recorder.clone());
-        registry.configure("a", &[1, 2]);
+        registry.configure("a", &h264(&[1, 2]));
         registry.frame("a", frame(3, true, 7));
         registry.frame("b", frame(1, false, 8));
         assert_eq!(seen(&recorder), ["config 2", "frame 3 true 7"]);
@@ -313,7 +326,7 @@ mod tests {
     fn a_late_view_still_gets_the_configuration() {
         let registry = Registry::default();
         registry.open("a");
-        registry.configure("a", &[1, 2, 3]);
+        registry.configure("a", &h264(&[1, 2, 3]));
         registry.frame("a", frame(1, true, 0));
         let recorder = Arc::new(Recorder::default());
         registry.attach("a", recorder.clone());
@@ -373,7 +386,7 @@ mod tests {
         let registry = Registry::default();
         registry.open("a");
         registry.close("a");
-        registry.configure("a", &[1]);
+        registry.configure("a", &h264(&[1]));
         let recorder = Arc::new(Recorder::default());
         registry.attach("a", recorder.clone());
         registry.frame("a", frame(1, true, 0));
@@ -386,17 +399,17 @@ mod tests {
         let registry = Registry::default();
         registry.open("a");
         assert!(registry.snapshot("a").is_none());
-        registry.configure("a", &[1]);
+        registry.configure("a", &config(Codec::H265, &[1]));
         let before_any_keyframe = frame(1, false, 1);
         registry.frame("a", before_any_keyframe);
         assert!(registry.snapshot("a").is_none());
         registry.frame("a", frame(4, true, 2));
         registry.frame("a", frame(2, false, 3));
         let snapshot = registry.snapshot("a").unwrap();
-        assert_eq!(snapshot.config, [1]);
+        assert_eq!(snapshot.config, config(Codec::H265, &[1]));
         let pts: Vec<u64> = snapshot.frames.iter().map(|frame| frame.pts).collect();
         assert_eq!(pts, [2, 3]);
-        registry.configure("a", &[2]);
+        registry.configure("a", &h264(&[2]));
         assert!(registry.snapshot("a").is_none());
     }
 
@@ -410,7 +423,7 @@ mod tests {
     fn a_recording_hears_the_press_and_the_last_keyframe_at_once_then_follows_the_stream() {
         let registry = Registry::default();
         registry.open("a");
-        registry.configure("a", &[7]);
+        registry.configure("a", &h264(&[7]));
         registry.frame("a", frame(4, true, 1));
         registry.frame("a", frame(2, false, 2));
         let recorder = recorder_of(&registry, "a");
@@ -435,10 +448,10 @@ mod tests {
     fn a_recording_follows_the_stream_into_a_new_configuration() {
         let registry = Registry::default();
         registry.open("a");
-        registry.configure("a", &[1]);
+        registry.configure("a", &h264(&[1]));
         registry.frame("a", frame(4, true, 1));
         let recorder = recorder_of(&registry, "a");
-        registry.configure("a", &[2, 2]);
+        registry.configure("a", &h264(&[2, 2]));
         registry.frame("a", frame(9, true, 2));
         assert_eq!(
             seen(&recorder)[3..],
@@ -450,13 +463,13 @@ mod tests {
     fn a_recording_without_a_keyframe_kept_waits_for_the_next_one() {
         let registry = Registry::default();
         registry.open("a");
-        registry.configure("a", &[1]);
+        registry.configure("a", &h264(&[1]));
         registry.frame("a", frame(1, false, 1));
         let empty = recorder_of(&registry, "a");
         assert_eq!(seen(&empty), ["pressed Some(1)", "config 1"]);
 
         registry.open("b");
-        registry.configure("b", &[1]);
+        registry.configure("b", &h264(&[1]));
         registry.frame("b", frame(gop::MAX_BYTES / 2, true, 1));
         registry.frame("b", frame(gop::MAX_BYTES / 2 + 1, false, 2));
         let overflowed = recorder_of(&registry, "b");

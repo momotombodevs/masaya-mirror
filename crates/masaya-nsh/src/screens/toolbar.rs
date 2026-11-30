@@ -1,4 +1,4 @@
-//! The mirror window's toolbar (the phone's name, a passing status message and the device
+//! The mirror window's toolbar (the phone's name and the device
 //! buttons) and the navigation bar under the screen (Back, Home, Recents). Ports
 //! `MirrorToolbar.tsx` and `NavigationBar.tsx` without the buttons of features still to come:
 //! there are no buttons that do nothing.
@@ -27,6 +27,8 @@ pub enum ToolbarAction {
     Capture,
     /// Starts or stops recording.
     Record,
+    /// Shows the settings panel.
+    Settings,
 }
 
 /// What the window is busy with, which some buttons show.
@@ -53,6 +55,7 @@ mod icons {
     pub const CAPTURE: &str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#;
     pub const RECORD: &str = r#"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>"#;
     pub const RECORDING: &str = r##"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="#ef4444" stroke="#ef4444"/>"##;
+    pub const SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>"#;
     pub const INSTALL_APK: &str = r#"<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>"#;
 }
 
@@ -81,6 +84,7 @@ fn command_of(action: ToolbarAction) -> Option<Command> {
         ToolbarAction::InstallApk => None,
         ToolbarAction::Capture => Some(Command::Capture),
         ToolbarAction::Record => Some(Command::Record),
+        ToolbarAction::Settings => Some(Command::Settings),
     }
 }
 
@@ -161,18 +165,17 @@ fn divider() -> impl IntoElement {
         .bg(move || theme().border)
 }
 
-/// The bar at the top: the phone's name, `status` (a passing message, empty for none) beside it,
-/// and the device buttons, enabled while `enabled` (the video shows) and what `busy` shows
-/// allows.
+/// The bar at the top: the phone's name and the device buttons, enabled while `enabled` (the
+/// video shows).
 pub fn mirror_toolbar(
     label: String,
-    status: impl Fn() -> String + 'static,
     enabled: Memo<bool>,
     busy: Memo<Busy>,
     on_action: Rc<dyn Fn(ToolbarAction)>,
 ) -> impl IntoElement {
     let key = |key: DeviceKey| ToolbarAction::Phone(PhoneAction::Key(key));
     let can_install = computed(move || enabled.get() && !busy.get().installing);
+    let always = computed(|| true);
     let name = label.clone();
     view()
         .role(AccessibilityRole::Toolbar)
@@ -208,16 +211,7 @@ pub fn mirror_toolbar(
                                     .text_color(move || theme().foreground),
                             )
                     },
-                ))
-                .child(
-                    text(status)
-                        .role(AccessibilityRole::Text)
-                        .truncate()
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground),
-                ),
+                )),
         )
         .child(
             view()
@@ -294,6 +288,13 @@ pub fn mirror_toolbar(
                     icons::INSTALL_APK,
                     can_install,
                     ToolbarAction::InstallApk,
+                    on_action.clone(),
+                ))
+                .child(icon_button(
+                    Key::SettingsTitle,
+                    icons::SETTINGS,
+                    always,
+                    ToolbarAction::Settings,
                     on_action.clone(),
                 )),
         )
@@ -382,6 +383,7 @@ mod tests {
             icons::RECORD,
             icons::RECORDING,
             icons::INSTALL_APK,
+            icons::SETTINGS,
         ] {
             let markup = icon_markup(shapes);
             assert!(markup.starts_with("<svg ") && markup.ends_with("</svg>"));

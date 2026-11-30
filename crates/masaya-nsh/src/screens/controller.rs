@@ -87,9 +87,10 @@ impl Session for ScrcpySession {
     }
 
     fn take_stream(&mut self, key: String) -> Option<StreamFuture> {
+        let codec = self.video.codec;
         let reader = self.take_video()?;
         Some(Box::pin(async move {
-            pump::pump(reader, sink::registry(), &key).await
+            pump::pump(reader, codec, sink::registry(), &key).await
         }))
     }
 
@@ -290,6 +291,7 @@ impl<S: Session> Mirror<S> {
 
     /// Starts from scratch: the first open, or Retry after an open that failed.
     pub(crate) fn start(self: &Rc<Self>) {
+        log::info!("mirror: starting {}", self.serial);
         self.reconnect.borrow_mut().cancel();
         self.state.set(MirrorView::Starting);
         log::debug!("mirror: connecting to {}", self.serial);

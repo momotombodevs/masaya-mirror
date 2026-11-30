@@ -25,17 +25,17 @@ flowchart LR
   A -- adb devices --> Device
   SC -- adb + sockets --> S
   UI --> SC
-  SC -- paquetes H.264 --> P -- Registry / FrameSink --> V
+  SC -- paquetes H.264 o H.265 --> P -- Registry / FrameSink --> V
   I -- canal ordenado --> SC
 ```
 
 | Crate         | Responsabilidad                                                                          | Compila en      |
 | ------------- | ---------------------------------------------------------------------------------------- | --------------- |
 | `masaya-core` | Encontrar `adb`, listar dispositivos, protocolo scrcpy (sesión, video, audio, control)   | Cualquier sistema |
-| `masaya-nsh`  | Pantallas, vista nativa del espejo, traducir mouse y teclado, H.264 a formato de macOS    | Solo macOS      |
+| `masaya-nsh`  | Pantallas, vista nativa del espejo, traducir mouse y teclado, H.264 y H.265 a formato de macOS | Solo macOS      |
 
 El core no depende de la interfaz, así que CI lo prueba en Linux. En la app, las reglas viven en módulos
-puros (`state`, `input`, `mirror::h264`) sin tipos de NSH ni AppKit, y se prueban con tests unitarios; las
+puros (`state`, `input`, `mirror::codec`) sin tipos de NSH ni AppKit, y se prueban con tests unitarios; las
 pantallas reciben un `DeviceSource`, que en los tests es un falso.
 
 ## Flujos
@@ -71,6 +71,21 @@ Desconectar (`adb disconnect`, que el core solo acepta para esos ids).
 Si falta adb, la lista ofrece descargar platform-tools, elegir un adb (se comprueba con `adb version`
 y se guarda en `adbPath` de `settings.json`) o reintentar. `AdbSource` usa ese adb al arrancar.
 
+### Ajustes, idioma y diagnóstico
+
+`⌘,` («Ajustes…» en el menú Masaya) o el engranaje de la barra abren el panel de `screens/settings.rs`
+sobre el video de esa ventana, que deja de recibir el teclado mientras se ve. Cada cambio se guarda al
+momento con `SettingsHub::change`, que devuelve el antes y el después leídos bajo el mismo candado: si
+cambió algo que scrcpy lee al arrancar (resolución, velocidad, códec, audio, portapapeles), el espejo se
+reconecta. «Mostrar toques» y «Mantener pantalla encendida» se leen y escriben en el teléfono por adb.
+
+Al cambiar el idioma, los observadores de `SettingsHub` corren antes que los suscriptores: el idioma de
+la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::live_locale`). El
+video no se reconstruye, y el menú se vuelve a armar.
+
+«Copiar diagnóstico» arma el informe de `diagnostics.rs` (en inglés, con `$HOME` oculto): versiones,
+adb, teléfonos y las últimas 200 líneas de `nsh.log`.
+
 ### Abrir un espejo
 
 1. `screens/mirror.rs` arranca la sesión: `masaya_core::scrcpy::session` sube `scrcpy-server.jar`
@@ -78,8 +93,18 @@ y se guarda en `adbPath` de `settings.json`) o reintentar. `AdbSource` usa ese a
    repositorio), lo lanza y conecta los sockets.
 2. `mirror::pump` corre en un worker de tokio y pasa cada paquete al `Registry` (`mirror::sink`) bajo la clave
    de la sesión. Guarda la última configuración del códec, así una vista que llega tarde puede decodificar.
-3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::h264` convierte
-   Annex-B en AVCC y la capa lo decodifica y lo dibuja en cuanto llega, manteniendo la proporción.
+3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::codec` convierte
+   Annex-B en unidades con su longitud delante (AVCC / HVCC) y la capa lo decodifica y lo dibuja en cuanto
+   llega, manteniendo la proporción.
+
+### H.264 y H.265
+
+El ajuste `mirror.videoCodec` elige el códec. `source.rs` pide H.265 solo si este Mac lo decodifica por
+hardware (`mirror::codec::hevc_supported`, `VTIsHardwareDecodeSupported`); si no, pide H.264, lo anota una
+vez en el log y deja el ajuste guardado como estaba. El códec que llega no se adivina por los bytes: la
+cabecera del socket de video lo dice, `mirror::pump` lo une a cada configuración (`CodecConfig`) y la vista,
+las capturas, los GIF y las grabaciones crean su formato a partir de ella (`macos::sample::VideoFormat`: SPS
+y PPS en H.264; VPS, SPS y PPS en H.265). El MP4 guarda H.265 como `hvc1`, que es lo que reproduce QuickTime.
 
 ### Audio
 
@@ -108,7 +133,7 @@ se sueltan las teclas.
 
 ## Límites de confianza
 
-Lo que llega del teléfono (video, mensajes del dispositivo) no es de confianza: el core y `mirror::h264`
+Lo que llega del teléfono (video, mensajes del dispositivo) no es de confianza: el core y `mirror::codec`
 validan longitudes y formatos y devuelven errores. `masaya_core::scrcpy::validate` comprueba los rangos de
 opciones y mensajes de control antes de convertirlos en bytes. `adb` se lanza directamente, sin un shell local de por medio.
 
