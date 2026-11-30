@@ -49,6 +49,7 @@ use super::mirror_view::unpack_size;
 use crate::clipboard::{self, MacText};
 use crate::input::events::{Geometry, InputEvent, InputTranslator, KeyDown};
 use crate::input::indicators::{Indicators, RELEASE};
+use crate::input::keys::is_command_paste;
 use crate::mirror::control::InputBatch;
 use crate::mirror::sink::SharedClipboard;
 
@@ -185,6 +186,24 @@ define_class!(
                     self.interpretKeyEvents(&events);
                 }
             }
+        }
+
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> Bool {
+            let unmodified = event
+                .charactersIgnoringModifiers()
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            if self.ivars().input_enabled.get()
+                && self.holds_keyboard()
+                && is_command_paste(&unmodified, event.modifierFlags().0 as u64)
+            {
+                // SAFETY: this view's own `keyDown:`, with the event AppKit handed it.
+                let _: () = unsafe { msg_send![self, keyDown: event] };
+                return Bool::YES;
+            }
+            // SAFETY: NSView's own handling, for every other key equivalent.
+            unsafe { msg_send![super(self), performKeyEquivalent: event] }
         }
 
         #[unsafe(method(keyUp:))]
@@ -435,14 +454,19 @@ impl MirrorNSView {
 
     /// Gives the keyboard to NSH's root (the content view's first subview) if this view holds
     /// it: the screen's own keys (Escape, a dialog's buttons) need it.
+    fn holds_keyboard(&self) -> bool {
+        self.window().is_some_and(|window| {
+            window
+                .firstResponder()
+                .is_some_and(|responder| std::ptr::eq(&*responder, self.as_responder()))
+        })
+    }
+
     fn hand_keyboard_to_root(&self) {
-        let Some(window) = self.window() else { return };
-        let holds_it = window
-            .firstResponder()
-            .is_some_and(|responder| std::ptr::eq(&*responder, self.as_responder()));
-        if !holds_it {
+        if !self.holds_keyboard() {
             return;
         }
+        let Some(window) = self.window() else { return };
         log::debug!("mirror view: handing the keyboard back to the root");
         let root = window
             .contentView()
