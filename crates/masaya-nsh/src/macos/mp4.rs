@@ -239,6 +239,8 @@ fn remove(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::macos::frames::tests::{
         MOVING_IDR, MOVING_P1, MOVING_P2, MOVING_PPS, MOVING_SPS, PPS, SPS, annexb, keyframe,
@@ -307,6 +309,29 @@ mod tests {
         assert_eq!(writer.configure(&other), Some(End::NewStream));
         assert_eq!(writer.frame(&keyframe(66_666)), None);
         saved(writer.finish(Instant::now()));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_rotation_cuts_the_recording_through_the_registry_and_keeps_it() {
+        use crate::mirror::sink::{RecordSink, Registry};
+        let registry = Registry::default();
+        registry.open("phone");
+        registry.configure("phone", &annexb(&[SPS, PPS]));
+        registry.frame("phone", keyframe(0));
+        let path = temp_path("mp4");
+        let recording =
+            crate::macos::recorder::start(Box::new(Mp4Writer::new(path.clone()))).unwrap();
+        let recorder: Arc<dyn RecordSink> = recording.recorder.clone();
+        registry.record("phone", recorder).unwrap();
+        registry.frame("phone", keyframe(33_333));
+        let rotated = annexb(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
+        registry.configure("phone", &rotated);
+        assert_eq!(recording.ended.blocking_recv(), Ok(End::NewStream));
+        recording.recorder.close();
+        let finished = recording.finished.blocking_recv().unwrap();
+        assert_eq!(finished, Ok(Recorded::Saved(path.clone())));
+        assert_eq!(&std::fs::read(&path).unwrap()[4..8], b"ftyp");
         std::fs::remove_file(&path).unwrap();
     }
 

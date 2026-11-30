@@ -249,7 +249,7 @@ pub fn menu_bar() -> Vec<Menu> {
                 // ⇧⌘P: ⌘P is printing in every Mac app.
                 device_key(Key::MenuPower, DeviceKey::Power, cmd_shift('p')),
                 Separator,
-                // ⇧⌘S and ⇧⌘R: Electron's ⇧⌘4 and ⇧⌘5 are the system's own screenshots.
+                // ⇧⌘S and ⇧⌘R: ⇧⌘4 and ⇧⌘5 are macOS's own screenshot shortcuts.
                 item(Key::MenuCapture, Command::Capture, cmd_shift('s')),
                 item(Key::MenuRecord, Command::Record, cmd_shift('r')),
                 Separator,

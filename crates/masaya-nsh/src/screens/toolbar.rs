@@ -24,7 +24,6 @@ pub enum ToolbarAction {
     FullScreen,
     /// Picks an APK and installs it on the phone.
     InstallApk,
-    /// Takes a screenshot.
     Capture,
     /// Starts or stops recording.
     Record,

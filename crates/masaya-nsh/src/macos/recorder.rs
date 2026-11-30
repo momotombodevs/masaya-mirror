@@ -345,12 +345,11 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// Takes every packet, and holds the thread on the first frame until told to go on.
-    struct Slow {
+    struct HeldAtTheFirstFrame {
         gate: Arc<(Mutex<bool>, Condvar)>,
     }
 
-    impl Writer for Slow {
+    impl Writer for HeldAtTheFirstFrame {
         fn pressed(&mut self, _pts: Option<u64>, _at: Instant) {}
         fn configure(&mut self, _config: &[u8]) -> Option<End> {
             None
@@ -369,7 +368,8 @@ mod tests {
     #[test]
     fn a_recording_that_falls_behind_fails_instead_of_piling_up_frames() {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let recording = start_queueing(Box::new(Slow { gate: gate.clone() }), 2).unwrap();
+        let recording =
+            start_queueing(Box::new(HeldAtTheFirstFrame { gate: gate.clone() }), 2).unwrap();
         let frame = Frame {
             data: vec![0].into(),
             keyframe: true,

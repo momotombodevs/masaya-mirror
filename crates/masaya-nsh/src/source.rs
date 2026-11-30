@@ -73,9 +73,8 @@ pub trait DeviceSource: Send + Sync + 'static {
     fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture;
 }
 
-/// What the app asks scrcpy for: the saved size, bit rate and clipboard sync, as H.264 video
-/// only. The decoder only takes H.264 until H.265 lands (F4), so a saved `h265` is ignored here
-/// but kept on disk; audio is not there yet either.
+/// What the app asks scrcpy for: the saved size, bit rate and clipboard sync. Only H.264 is
+/// requested, because the decoder takes no other codec; a saved `h265` is kept on disk.
 fn mirror_options(settings: &Settings) -> MirrorOptions {
     MirrorOptions {
         video_codec: VideoCodec::H264,

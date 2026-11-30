@@ -296,7 +296,6 @@ pub enum Saved {
 }
 
 impl Saved {
-    /// Its file extension.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Screenshot => "png",
