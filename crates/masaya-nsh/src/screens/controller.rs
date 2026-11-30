@@ -91,11 +91,11 @@ impl Session for ScrcpySession {
     #[cfg(target_os = "macos")]
     fn take_audio_stream(&mut self) -> Option<AudioFuture> {
         let codec = self.audio?.codec;
+        let reader = self.take_audio()?;
         if codec != masaya_core::scrcpy::stream::AudioCodec::Raw {
             log::warn!("mirror: the phone sends {codec:?} audio, only raw PCM plays");
-            return None;
+            return Some(Box::pin(crate::mirror::audio::drain(reader)));
         }
-        let reader = self.take_audio()?;
         Some(Box::pin(crate::mirror::audio::pump(
             reader,
             crate::macos::audio_player::AudioPlayer::start(),

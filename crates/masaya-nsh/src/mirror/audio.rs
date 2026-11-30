@@ -223,6 +223,12 @@ pub async fn pump(mut packets: impl Packets, output: impl AudioOutput) {
     }
 }
 
+/// Reads and drops every packet until the stream ends: audio that cannot play still has to
+/// leave the socket, or the server could block on it.
+pub async fn drain(mut packets: impl Packets) {
+    while let Ok(Some(_)) = packets.next().await {}
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
@@ -403,6 +409,12 @@ mod tests {
         }
     }
 
+    impl Packets for &mut Wire {
+        fn next(&mut self) -> impl Future<Output = Result<Option<MediaPacket>, AdbError>> + Send {
+            read_packet(&mut self.0)
+        }
+    }
+
     #[tokio::test]
     async fn a_tone_off_the_wire_plays_whole_and_gapless() {
         let pcm = tone(20 * READ_FRAMES);
@@ -433,6 +445,16 @@ mod tests {
         let speaker = Arc::new(Speaker::default());
         pump(Wire(Cursor::new(stream)), speaker.clone()).await;
         assert_eq!(*speaker.played.lock().unwrap(), good);
+    }
+
+    #[tokio::test]
+    async fn draining_reads_the_stream_to_its_end() {
+        let mut stream = wire(0, &[1, 2, 3]);
+        stream.extend(wire(5_000, &tone(READ_FRAMES)));
+        let len = stream.len() as u64;
+        let mut packets = Wire(Cursor::new(stream));
+        drain(&mut packets).await;
+        assert_eq!(packets.0.position(), len);
     }
 
     #[test]
