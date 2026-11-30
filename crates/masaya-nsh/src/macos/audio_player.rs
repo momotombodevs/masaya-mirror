@@ -6,7 +6,6 @@
 //! pump never waits on them, and dropping the [`AudioPlayer`] (the session stopped, the stream
 //! ended, the window closed) ends the thread, which stops the sound.
 
-use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -23,12 +22,12 @@ use objc2_core_audio_types::{
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    CMAudioFormatDescriptionCreate, CMBlockBuffer, CMFormatDescription, CMSampleBuffer,
-    CMSampleTimingInfo, CMTime, CMTimeFlags, kCMBlockBufferAssureMemoryNowFlag,
+    CMAudioFormatDescriptionCreate, CMFormatDescription, CMSampleTimingInfo, CMTime, CMTimeFlags,
 };
 use thiserror::Error;
 
-use super::mirror_view::NoNap;
+use super::activity::NoNap;
+use super::coremedia::{self, CmError, objc_try};
 use crate::mirror::audio::{
     AudioOutput, BITS_PER_SAMPLE, BYTES_PER_FRAME, CHANNELS, Pcm, Place, READ_FRAMES, SAMPLE_RATE,
     Timeline, frames_at,
@@ -42,18 +41,10 @@ const MAX_REBUILDS: u32 = 3;
 
 #[derive(Debug, Error)]
 enum PlayError {
-    #[error("{call} failed with status {status}")]
-    CoreMedia { call: &'static str, status: i32 },
+    #[error(transparent)]
+    CoreMedia(#[from] CmError),
     #[error("the audio renderer failed")]
     RendererFailed,
-}
-
-fn check(call: &'static str, status: i32) -> Result<(), PlayError> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(PlayError::CoreMedia { call, status })
-    }
 }
 
 /// A session's audio output. Dropping it stops the sound.
@@ -136,9 +127,11 @@ impl Renderer {
             // The clock runs from now whether audio is queued or not: `Timeline` keeps the lead.
             synchronizer.setDelaysRateChangeUntilHasSufficientMediaData(false);
             synchronizer.addRenderer(ProtocolObject::from_ref(&*renderer));
-            synchronizer.setRate_time(1.0, clock_time(0));
             (renderer, synchronizer)
         };
+        objc_try("setRate:time:", || unsafe {
+            synchronizer.setRate_time(1.0, clock_time(0))
+        })?;
         Ok(Self {
             renderer,
             synchronizer,
@@ -191,8 +184,25 @@ impl Renderer {
                 log::debug!("mirror: audio renderer full, packet dropped");
                 return Ok(());
             }
-            let sample = sample_buffer(pcm, &self.format, at)?;
-            self.renderer.enqueueSampleBuffer(&sample);
+            let sample = coremedia::sample_buffer(
+                pcm.bytes(),
+                &self.format,
+                pcm.frames() as isize,
+                BYTES_PER_FRAME,
+                Some(CMSampleTimingInfo {
+                    duration: clock_time(1),
+                    presentationTimeStamp: clock_time(at),
+                    decodeTimeStamp: CMTime {
+                        value: 0,
+                        timescale: 0,
+                        flags: CMTimeFlags::empty(),
+                        epoch: 0,
+                    },
+                }),
+            )?;
+            objc_try("enqueueSampleBuffer:", || {
+                self.renderer.enqueueSampleBuffer(&sample)
+            })?;
             self.timeline.played(place, now, pcm.frames());
         }
         Ok(())
@@ -219,7 +229,7 @@ fn clock_time(frames: i64) -> CMTime {
     }
 }
 
-fn pcm_format() -> Result<CFRetained<CMFormatDescription>, PlayError> {
+fn pcm_format() -> Result<CFRetained<CMFormatDescription>, CmError> {
     let asbd = AudioStreamBasicDescription {
         mSampleRate: f64::from(SAMPLE_RATE),
         mFormatID: kAudioFormatLinearPCM,
@@ -231,104 +241,21 @@ fn pcm_format() -> Result<CFRetained<CMFormatDescription>, PlayError> {
         mBitsPerChannel: BITS_PER_SAMPLE,
         mReserved: 0,
     };
-    let mut out: *const CMFormatDescription = ptr::null();
-    // SAFETY: `asbd` outlives the call and is copied; no layout, cookie or extensions; `out` is
-    // written on success.
-    let status = unsafe {
-        CMAudioFormatDescriptionCreate(
-            None,
-            NonNull::from(&asbd),
-            0,
-            ptr::null(),
-            0,
-            ptr::null(),
-            None,
-            NonNull::from(&mut out),
-        )
-    };
-    check("CMAudioFormatDescriptionCreate", status)?;
-    let out = NonNull::new(out.cast_mut()).ok_or(PlayError::CoreMedia {
-        call: "CMAudioFormatDescriptionCreate",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference it returned.
-    Ok(unsafe { CFRetained::from_raw(out) })
-}
-
-/// One packet as a sample buffer that plays at `at` on the player's clock.
-fn sample_buffer(
-    pcm: &Pcm,
-    format: &CMFormatDescription,
-    at: i64,
-) -> Result<CFRetained<CMSampleBuffer>, PlayError> {
-    let bytes = pcm.bytes();
-    let mut block: *mut CMBlockBuffer = ptr::null_mut();
-    // SAFETY: no memory block given, so CoreMedia allocates `bytes.len()` bytes; `block` is
-    // written on success.
-    let status = unsafe {
-        CMBlockBuffer::create_with_memory_block(
-            None,
-            ptr::null_mut(),
-            bytes.len(),
-            None,
-            ptr::null(),
-            0,
-            bytes.len(),
-            kCMBlockBufferAssureMemoryNowFlag,
-            NonNull::from(&mut block),
-        )
-    };
-    check("CMBlockBufferCreateWithMemoryBlock", status)?;
-    let block = NonNull::new(block).ok_or(PlayError::CoreMedia {
-        call: "CMBlockBufferCreateWithMemoryBlock",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    let block = unsafe { CFRetained::from_raw(block) };
-    // SAFETY: the source is the whole of `bytes`, exactly as long as the block.
-    let status = unsafe {
-        CMBlockBuffer::replace_data_bytes(
-            NonNull::from(bytes).cast::<c_void>(),
-            &block,
-            0,
-            bytes.len(),
-        )
-    };
-    check("CMBlockBufferReplaceDataBytes", status)?;
-
-    let timing = CMSampleTimingInfo {
-        duration: clock_time(1),
-        presentationTimeStamp: clock_time(at),
-        decodeTimeStamp: CMTime {
-            value: 0,
-            timescale: 0,
-            flags: CMTimeFlags::empty(),
-            epoch: 0,
-        },
-    };
-    let mut sample: *mut CMSampleBuffer = ptr::null_mut();
-    // SAFETY: `pcm.frames()` samples (PCM frames) of `BYTES_PER_FRAME` bytes each, one timing
-    // entry for all of them; `sample` is written on success.
-    let status = unsafe {
-        CMSampleBuffer::create_ready(
-            None,
-            Some(&block),
-            Some(format),
-            pcm.frames() as isize,
-            1,
-            &timing,
-            1,
-            &BYTES_PER_FRAME,
-            NonNull::from(&mut sample),
-        )
-    };
-    check("CMSampleBufferCreateReady", status)?;
-    let sample = NonNull::new(sample).ok_or(PlayError::CoreMedia {
-        call: "CMSampleBufferCreateReady",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    Ok(unsafe { CFRetained::from_raw(sample) })
+    coremedia::create("CMAudioFormatDescriptionCreate", |out| {
+        // SAFETY: `asbd` outlives the call and is copied; no layout, cookie or extensions.
+        unsafe {
+            CMAudioFormatDescriptionCreate(
+                None,
+                NonNull::from(&asbd),
+                0,
+                ptr::null(),
+                0,
+                ptr::null(),
+                None,
+                out.cast(),
+            )
+        }
+    })
 }
 
 #[cfg(test)]

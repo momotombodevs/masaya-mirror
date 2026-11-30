@@ -16,12 +16,11 @@
 //! - A file dropped on the video goes to the screen (the first one, to install it as an APK).
 //! - With input off (a dialog over the video) it takes no clicks, keys or files, and hands the
 //!   keyboard to NSH's root.
-//! - Modifier keys alone send nothing, as in the renderer: each key carries the meta state.
+//! - Modifier keys alone send nothing: each key carries the meta state.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use masaya_core::scrcpy::ControlMessage;
 use objc2::rc::Retained;
@@ -41,21 +40,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use dispatch2::{DispatchQueue, DispatchTime, MainThreadBound};
 use objc2::rc::Weak;
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_core_graphics::CGColor;
-use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
 
-use super::mirror_view::unpack_size;
+use super::click_indicator::ClickIndicator;
 use crate::clipboard::{self, MacText};
 use crate::input::events::{Geometry, InputEvent, InputTranslator, KeyDown};
-use crate::input::indicators::{Indicators, RELEASE};
+use crate::input::indicators::RELEASE;
 use crate::input::keys::is_command_paste;
+use crate::input::mapping::{SharedSize, ViewSize};
 use crate::mirror::control::InputBatch;
 use crate::mirror::sink::SharedClipboard;
-
-/// The click circle's size, in points (the renderer's `h-10 w-10`).
-const INDICATOR_DIAMETER: f64 = 40.0;
-use crate::input::mapping::{VideoSize, ViewSize};
 
 /// Hears the file dropped on the video.
 type DropListener = Box<dyn Fn(PathBuf)>;
@@ -65,17 +58,11 @@ pub struct Ivars {
     input: RefCell<Option<UnboundedSender<InputBatch>>>,
     /// The session's clipboard guard, while it syncs the clipboard.
     clipboard: RefCell<Option<SharedClipboard>>,
-    video_size: Arc<AtomicU64>,
+    video_size: Arc<SharedSize>,
     marked: Cell<bool>,
     /// The window whose losing focus releases the keys.
     observed: RefCell<Option<Retained<NSWindow>>>,
-    /// Show clicks: the circle under the pointer ([`crate::input::indicators`]).
-    indicators: RefCell<Indicators>,
-    show_clicks: Cell<bool>,
-    /// Reduce Motion is on: the circle only fades, it does not grow.
-    reduce_motion: Cell<bool>,
-    /// The circle's layer, over the video, made on first use.
-    indicator_layer: RefCell<Option<Retained<CALayer>>>,
+    clicks: RefCell<ClickIndicator>,
     on_drop: RefCell<Option<DropListener>>,
     input_enabled: Cell<bool>,
 }
@@ -93,7 +80,7 @@ define_class!(
     impl MirrorNSView {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
-            self.ivars().input_enabled.get()
+            self.input_enabled()
         }
 
         #[unsafe(method(acceptsFirstMouse:))]
@@ -103,7 +90,7 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if !self.ivars().input_enabled.get() {
+            if !self.input_enabled() {
                 return;
             }
             // NSH's root holds the keyboard; the phone's view takes it on the first click.
@@ -112,42 +99,30 @@ define_class!(
             }
             let (x, y) = self.point(event);
             self.handle(&InputEvent::MouseDown { x, y });
-            if self.ivars().show_clicks.get() {
-                self.ivars().indicators.borrow_mut().press(x, y);
-                self.draw_indicator();
-            }
+            self.ivars().clicks.borrow_mut().press(self.layer().as_deref(), x, y);
         }
 
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
             self.handle(&InputEvent::MouseDragged { x, y });
-            if self.ivars().show_clicks.get() {
-                self.ivars().indicators.borrow_mut().drag(x, y);
-                self.draw_indicator();
-            }
+            self.ivars().clicks.borrow_mut().drag(self.layer().as_deref(), x, y);
         }
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let (x, y) = self.point(event);
             self.handle(&InputEvent::MouseUp { x, y });
-            if self.ivars().show_clicks.get() {
-                let token = self.ivars().indicators.borrow_mut().release(x, y);
-                self.draw_indicator();
-                self.expire_indicator_later(token);
-            }
+            let released = self.ivars().clicks.borrow_mut().release(self.layer().as_deref(), x, y);
+            self.expire_click_later(released);
         }
 
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, event: &NSEvent) {
             self.handle(&InputEvent::RightMouseDown);
-            if self.ivars().show_clicks.get() {
-                let (x, y) = self.point(event);
-                let token = self.ivars().indicators.borrow_mut().tap(x, y);
-                self.draw_indicator();
-                self.expire_indicator_later(token);
-            }
+            let (x, y) = self.point(event);
+            let tapped = self.ivars().clicks.borrow_mut().tap(self.layer().as_deref(), x, y);
+            self.expire_click_later(tapped);
         }
 
         #[unsafe(method(otherMouseDown:))]
@@ -169,7 +144,7 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            if !self.ivars().input_enabled.get() {
+            if !self.input_enabled() {
                 return;
             }
             let characters = characters(event);
@@ -194,7 +169,7 @@ define_class!(
                 .charactersIgnoringModifiers()
                 .map(|text| text.to_string())
                 .unwrap_or_default();
-            if self.ivars().input_enabled.get()
+            if self.input_enabled()
                 && self.holds_keyboard()
                 && is_command_paste(&unmodified, event.modifierFlags().0 as u64)
             {
@@ -242,7 +217,7 @@ define_class!(
             // The window is this phone's alone: its keys (Escape is Back) go to the phone as soon
             // as the video shows.
             if let Some(window) = self.window()
-                && self.ivars().input_enabled.get()
+                && self.input_enabled()
             {
                 window.makeFirstResponder(Some(self.as_responder()));
             }
@@ -263,7 +238,7 @@ define_class!(
     unsafe impl NSDraggingDestination for MirrorNSView {
         #[unsafe(method(draggingEntered:))]
         fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            if self.ivars().input_enabled.get() && dropped_file(sender).is_some() {
+            if self.input_enabled() && dropped_file(sender).is_some() {
                 NSDragOperation::Copy
             } else {
                 NSDragOperation::None
@@ -272,7 +247,7 @@ define_class!(
 
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
-            let Some(path) = dropped_file(sender).filter(|_| self.ivars().input_enabled.get())
+            let Some(path) = dropped_file(sender).filter(|_| self.input_enabled())
             else {
                 return Bool::NO;
             };
@@ -414,7 +389,7 @@ fn text_of(string: &AnyObject) -> String {
 }
 
 impl MirrorNSView {
-    pub fn new(mtm: MainThreadMarker, video_size: Arc<AtomicU64>) -> Retained<Self> {
+    pub fn new(mtm: MainThreadMarker, video_size: Arc<SharedSize>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             translator: RefCell::new(InputTranslator::default()),
             input: RefCell::new(None),
@@ -422,10 +397,7 @@ impl MirrorNSView {
             video_size,
             marked: Cell::new(false),
             observed: RefCell::new(None),
-            indicators: RefCell::new(Indicators::default()),
-            show_clicks: Cell::new(false),
-            reduce_motion: Cell::new(false),
-            indicator_layer: RefCell::new(None),
+            clicks: RefCell::default(),
             on_drop: RefCell::new(None),
             input_enabled: Cell::new(true),
         });
@@ -434,6 +406,11 @@ impl MirrorNSView {
         // SAFETY: a constant AppKit defines.
         view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
         view
+    }
+
+    /// Whether the view takes clicks, keys and files (off while a dialog covers the video).
+    fn input_enabled(&self) -> bool {
+        self.ivars().input_enabled.get()
     }
 
     /// Input on or off. Off, whatever is held on the phone is released and NSH's root takes the
@@ -508,79 +485,20 @@ impl MirrorNSView {
 
     /// Show clicks on or off (the `showClicks` setting).
     pub fn set_show_clicks(&self, on: bool) {
-        self.ivars().show_clicks.set(on);
-        if !on {
-            self.ivars().indicators.borrow_mut().clear();
-            self.draw_indicator();
-        }
+        self.ivars().clicks.borrow_mut().set_show(on);
     }
 
     /// Reduce Motion on or off (the system's accessibility setting).
     pub fn set_reduce_motion(&self, on: bool) {
-        self.ivars().reduce_motion.set(on);
+        self.ivars().clicks.borrow_mut().set_reduce_motion(on);
     }
 
-    /// Draws the circle as the indicators have it: solid where the finger touches; fading out
-    /// (and growing, unless Reduce Motion is on) once it lifts; gone once its release is over.
-    fn draw_indicator(&self) {
-        let current = self.ivars().indicators.borrow().current();
-        let Some(layer) = self.indicator_layer(current.is_some()) else {
-            return;
-        };
-        CATransaction::begin();
-        match current {
-            None => {
-                CATransaction::setDisableActions(true);
-                layer.setHidden(true);
-            }
-            Some(indicator) => {
-                // The circle jumps to the pointer; only the release animates.
-                CATransaction::setDisableActions(indicator.down);
-                CATransaction::setAnimationDuration(0.3);
-                layer.setHidden(false);
-                layer.setPosition(CGPoint::new(indicator.x, indicator.y));
-                let grow = !indicator.down && !self.ivars().reduce_motion.get();
-                let scale = if grow { 1.6 } else { 1.0 };
-                layer.setTransform(CATransform3D::new_scale(scale, scale, 1.0));
-                layer.setOpacity(if indicator.down { 1.0 } else { 0.0 });
-            }
-        }
-        CATransaction::commit();
-    }
-
-    /// The circle's layer, made over the video when `make` and there is none yet.
-    fn indicator_layer(&self, make: bool) -> Option<Retained<CALayer>> {
-        if let Some(layer) = self.ivars().indicator_layer.borrow().as_ref() {
-            return Some(layer.clone());
-        }
-        if !make {
-            return None;
-        }
-        let host = self.layer()?;
-        let layer = CALayer::new();
-        let diameter = INDICATOR_DIAMETER;
-        layer.setBounds(CGRect::new(
-            CGPoint::new(0.0, 0.0),
-            CGSize::new(diameter, diameter),
-        ));
-        layer.setCornerRadius(diameter / 2.0);
-        layer.setBorderWidth(2.0);
-        layer.setBorderColor(Some(&CGColor::new_srgb(1.0, 1.0, 1.0, 1.0)));
-        // The accent at half strength, as the renderer's `bg-accent/50`.
-        layer.setBackgroundColor(Some(&CGColor::new_srgb(0.04, 0.52, 1.0, 0.5)));
-        layer.setShadowOpacity(0.35);
-        layer.setShadowRadius(1.0);
-        layer.setShadowOffset(CGSize::new(0.0, 0.0));
-        layer.setHidden(true);
-        host.addSublayer(&layer);
-        *self.ivars().indicator_layer.borrow_mut() = Some(layer.clone());
-        Some(layer)
-    }
-
-    /// Removes the released circle of `token` once its fade is over, if nothing touched since.
-    fn expire_indicator_later(&self, token: u64) {
+    /// Removes the released circle of `token` once its fade is over.
+    fn expire_click_later(&self, token: Option<u64>) {
+        let Some(token) = token else { return };
         let Ok(when) = DispatchTime::try_from(RELEASE) else {
-            return;
+            log::warn!("mirror view: no dispatch time for the click's fade; it goes at once");
+            return self.ivars().clicks.borrow_mut().expire(token);
         };
         let mtm = MainThreadMarker::from(self);
         let weak = MainThreadBound::new(Weak::from_retained(&self.retain()), mtm);
@@ -588,10 +506,8 @@ impl MirrorNSView {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            if let Some(view) = weak.get(mtm).load()
-                && view.ivars().indicators.borrow_mut().expire(token)
-            {
-                view.draw_indicator();
+            if let Some(view) = weak.get(mtm).load() {
+                view.ivars().clicks.borrow_mut().expire(token);
             }
         });
     }
@@ -600,20 +516,19 @@ impl MirrorNSView {
         self
     }
 
-    fn geometry(&self) -> Option<Geometry> {
-        let (width, height) = unpack_size(self.ivars().video_size.load(Ordering::Relaxed));
-        if width == 0 || height == 0 {
-            return None;
-        }
+    fn geometry(&self) -> Geometry {
+        let Some(video) = self.ivars().video_size.get() else {
+            return Geometry::none();
+        };
         let size = self.bounds().size;
-        Some(Geometry {
+        Geometry {
             view: ViewSize {
                 width: size.width,
                 height: size.height,
             },
-            video: VideoSize { width, height },
+            video,
             flipped: self.isFlipped(),
-        })
+        }
     }
 
     fn point(&self, event: &NSEvent) -> (f64, f64) {
@@ -622,21 +537,10 @@ impl MirrorNSView {
     }
 
     fn handle(&self, event: &InputEvent) {
-        if !self.ivars().input_enabled.get() {
+        if !self.input_enabled() {
             return;
         }
-        // Without a video there is nowhere to map a touch; keys and text need none.
-        let geometry = self.geometry().unwrap_or(Geometry {
-            view: ViewSize {
-                width: 0.0,
-                height: 0.0,
-            },
-            video: VideoSize {
-                width: 0,
-                height: 0,
-            },
-            flipped: false,
-        });
+        let geometry = self.geometry();
         let messages = self
             .ivars()
             .translator

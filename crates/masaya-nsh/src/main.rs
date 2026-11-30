@@ -5,7 +5,7 @@ fn main() -> impl std::process::Termination {
     use nsh_platform_macos as platform;
 
     masaya_nsh::logging::init();
-    std::thread::spawn(masaya_nsh::macos::recorder::sweep_stale_files);
+    std::thread::spawn(masaya_nsh::tempfiles::sweep_stale);
     let components = platform::Components::default();
     masaya_nsh::macos::register(&components);
     // Runs once the app's loop starts, after `run_app` has made the list window and its menu,

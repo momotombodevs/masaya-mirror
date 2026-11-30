@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod i18n;
 pub mod input;
 pub mod layout;
+mod lock;
 pub mod logging;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -22,6 +23,9 @@ pub mod source;
 pub mod state;
 pub mod status;
 pub mod store;
+pub mod tempfiles;
+#[cfg(test)]
+mod test_support;
 pub mod windows;
 
 use std::collections::BTreeSet;

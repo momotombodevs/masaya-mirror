@@ -18,15 +18,17 @@ use masaya_core::scrcpy::{VideoCodec, VideoCodecId};
 use masaya_nsh::input::events::{Geometry, InputEvent, InputTranslator};
 use masaya_nsh::input::mapping::{VideoSize, ViewSize};
 use masaya_nsh::macos::frames::screenshot;
-use masaya_nsh::macos::mirror_view::LayerSink;
+use masaya_nsh::macos::layer_sink::LayerSink;
 use masaya_nsh::macos::mp4::Mp4Writer;
 use masaya_nsh::macos::recorder::{self, Recorded};
 use masaya_nsh::mirror::codec::{CodecConfig, hevc_supported};
 use masaya_nsh::mirror::control::forward_in_order;
+use masaya_nsh::mirror::gop::Frame;
 use masaya_nsh::mirror::pump::pump;
 use masaya_nsh::mirror::sink::{FrameSink, RecordSink, Registry};
 use masaya_nsh::settings::{Settings, SettingsHub};
 use masaya_nsh::source::{AdbSource, DeviceSource};
+use masaya_nsh::tempfiles::TempKind;
 use objc2_av_foundation::AVSampleBufferDisplayLayer;
 
 /// How long the stream settles before the input, and how long it is watched after.
@@ -44,9 +46,9 @@ impl FrameSink for Counting {
         self.packets.fetch_add(1, Ordering::Relaxed);
         self.inner.configure(config);
     }
-    fn frame(&self, data: &[u8], keyframe: bool, pts: u64) {
+    fn frame(&self, frame: &Frame) {
         self.packets.fetch_add(1, Ordering::Relaxed);
-        self.inner.frame(data, keyframe, pts);
+        self.inner.frame(frame);
     }
 }
 
@@ -202,7 +204,7 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
     // SAFETY: plain object creation; the layer is never shown.
     let layer = unsafe { AVSampleBufferDisplayLayer::new() };
     let sink = Arc::new(LayerSink::new(unsafe { layer.sampleBufferRenderer() }));
-    let path = recorder::temp_path("mp4");
+    let path = TempKind::Recording.path("mp4");
     let recording = recorder::start(Box::new(Mp4Writer::new(path.clone()))).expect("a recording");
 
     let (codec, png, recorded) = runtime.block_on(async {

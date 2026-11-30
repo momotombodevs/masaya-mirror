@@ -54,32 +54,17 @@ pub async fn pump(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use super::*;
-    use crate::mirror::sink::FrameSink;
-
-    #[derive(Default)]
-    struct Recorder(Mutex<Vec<(Option<Codec>, usize)>>);
-
-    impl FrameSink for Recorder {
-        fn configure(&self, config: &CodecConfig) {
-            self.0
-                .lock()
-                .unwrap()
-                .push((Some(config.codec), config.data.len()));
-        }
-        fn frame(&self, data: &[u8], _keyframe: bool, _pts: u64) {
-            self.0.lock().unwrap().push((None, data.len()));
-        }
-    }
+    use crate::test_support::Seen;
 
     #[test]
     fn configuration_with_its_codec_and_frames_go_to_their_view() {
         let registry = Registry::default();
         registry.open("k");
-        let recorder = Arc::new(Recorder::default());
-        registry.attach("k", recorder.clone());
+        let view = Arc::new(Seen::default());
+        registry.attach("k", view.clone());
         deliver(
             &registry,
             "k",
@@ -96,9 +81,6 @@ mod tests {
                 data: vec![0; 9],
             },
         );
-        assert_eq!(
-            *recorder.0.lock().unwrap(),
-            [(Some(Codec::H265), 4), (None, 9)]
-        );
+        assert_eq!(view.calls(), ["config H265 4", "frame 9 true 1"]);
     }
 }

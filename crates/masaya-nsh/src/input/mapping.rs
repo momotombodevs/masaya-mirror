@@ -1,9 +1,10 @@
 //! Where a point of the mirror view lands on the phone's screen.
 //!
 //! The video keeps its aspect ratio inside the view, so it is letterboxed: bars above and below
-//! or on the sides. The renderer's mapping (`useMirrorInput.ts`) assumed the canvas had the
-//! video's aspect, so a click on a bar landed off by the bar's size; this one maps through the
-//! content's own rectangle. AppKit's views put their origin at the bottom left unless flipped.
+//! or on the sides. A point maps through the content's own rectangle, so a click on a bar never
+//! lands off by the bar's size. AppKit's views put their origin at the bottom left unless flipped.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The farthest a pointer may be from the screen's origin: `masaya_core` rejects a touch past
 /// ±10 000 (its largest video dimension), and a lost up would leave the finger stuck down.
@@ -21,6 +22,29 @@ pub struct ViewSize {
 pub struct VideoSize {
     pub width: u32,
     pub height: u32,
+}
+
+/// The video's size, written by the stream (it changes when the phone rotates) and read by the
+/// view, on other threads.
+#[derive(Debug, Default)]
+pub struct SharedSize(AtomicU64);
+
+impl SharedSize {
+    /// Stores `size`; whether it differs from the one before.
+    pub fn set(&self, size: VideoSize) -> bool {
+        let packed = u64::from(size.width) << 32 | u64::from(size.height);
+        self.0.swap(packed, Ordering::Relaxed) != packed
+    }
+
+    /// The size, `None` before the stream gave one.
+    pub fn get(&self) -> Option<VideoSize> {
+        let packed = self.0.load(Ordering::Relaxed);
+        let size = VideoSize {
+            width: (packed >> 32) as u32,
+            height: packed as u32,
+        };
+        (size.width > 0 && size.height > 0).then_some(size)
+    }
 }
 
 /// A rectangle in view points, origin at the top left.

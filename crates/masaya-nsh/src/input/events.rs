@@ -29,6 +29,23 @@ pub struct Geometry {
     pub flipped: bool,
 }
 
+impl Geometry {
+    /// No video yet: there is nowhere to map a touch, and keys and text need nothing.
+    pub const fn none() -> Self {
+        Self {
+            view: ViewSize {
+                width: 0.0,
+                height: 0.0,
+            },
+            video: VideoSize {
+                width: 0,
+                height: 0,
+            },
+            flipped: false,
+        }
+    }
+}
+
 /// One AppKit event, as plain values. Points are in the view's coordinates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {

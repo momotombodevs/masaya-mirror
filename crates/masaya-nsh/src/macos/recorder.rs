@@ -2,23 +2,26 @@
 //! [`Recorder`] (a sink of the registry) and goes on with the video at once, so writing or
 //! decoding never delays what the mirror shows.
 
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::media::{End, free_name, is_stale_temp};
+use crate::lock::LockExt;
+use crate::media::End;
 use crate::mirror::codec::CodecConfig;
-use crate::mirror::gop::Frame;
+use crate::mirror::gop::{self, Frame};
 use crate::mirror::sink::RecordSink;
+use crate::tempfiles;
 
-/// Packets waiting for the recording's thread at most: past them it fell behind (a slow disk)
-/// and the recording fails rather than holding the stream in memory.
-const MAX_QUEUED: usize = 4096;
+/// Video waiting for the recording's thread at most (about 30 s at the default 16 Mbit/s, and
+/// more than the keyframe's backlog a recording starts with): past it the thread fell behind (a
+/// slow disk) and the recording fails rather than holding the stream in memory.
+const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+const _: () = assert!(gop::MAX_BYTES < MAX_QUEUED_BYTES);
 
 /// What a recording left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,44 +51,44 @@ enum Packet {
 
 /// The registry's side of a recording: forwards each packet to the recording's thread.
 pub struct Recorder {
-    packets: Mutex<Option<SyncSender<Packet>>>,
+    packets: Mutex<Option<Sender<Packet>>>,
+    /// The bytes of the frames sent and not written yet.
+    queued: Arc<AtomicUsize>,
+    max_queued: usize,
     behind: Arc<AtomicBool>,
 }
 
 impl Recorder {
-    fn send(&self, packet: Packet) {
-        let mut packets = self
-            .packets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(sender) = packets.as_ref()
-            && let Err(TrySendError::Full(_)) = sender.try_send(packet)
-        {
+    fn send(&self, packet: Packet, bytes: usize) {
+        let mut packets = self.packets.lock_ok();
+        let Some(sender) = packets.as_ref() else {
+            return;
+        };
+        if self.queued.fetch_add(bytes, Ordering::Relaxed) + bytes > self.max_queued {
             self.behind.store(true, Ordering::Relaxed);
             packets.take();
+            return;
         }
+        let _ = sender.send(packet);
     }
 
     /// No more packets: the writer finishes its file.
     pub fn close(&self) {
-        self.packets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
+        self.packets.lock_ok().take();
     }
 }
 
 impl RecordSink for Recorder {
     fn pressed(&self, pts: Option<u64>) {
-        self.send(Packet::Pressed(pts, Instant::now()));
+        self.send(Packet::Pressed(pts, Instant::now()), 0);
     }
 
     fn configure(&self, config: &CodecConfig) {
-        self.send(Packet::Configure(config.clone()));
+        self.send(Packet::Configure(config.clone()), 0);
     }
 
     fn frame(&self, frame: &Frame) {
-        self.send(Packet::Frame(frame.clone()));
+        self.send(Packet::Frame(frame.clone()), frame.data.len());
     }
 }
 
@@ -100,15 +103,17 @@ pub struct Recording {
 
 /// Starts the thread that hands every packet to `writer`.
 pub fn start(writer: Box<dyn Writer>) -> std::io::Result<Recording> {
-    start_queueing(writer, MAX_QUEUED)
+    start_queueing(writer, MAX_QUEUED_BYTES)
 }
 
-fn start_queueing(mut writer: Box<dyn Writer>, queued: usize) -> std::io::Result<Recording> {
-    let (packets, received) = mpsc::sync_channel(queued);
+fn start_queueing(mut writer: Box<dyn Writer>, max_queued: usize) -> std::io::Result<Recording> {
+    let (packets, received) = mpsc::channel();
     let (end, ended) = oneshot::channel();
     let (done, finished) = oneshot::channel();
     let behind = Arc::new(AtomicBool::new(false));
+    let queued = Arc::new(AtomicUsize::new(0));
     let fell_behind = behind.clone();
+    let written = queued.clone();
     std::thread::Builder::new()
         .name("masaya-recording".to_owned())
         .spawn(move || {
@@ -120,7 +125,11 @@ fn start_queueing(mut writer: Box<dyn Writer>, queued: usize) -> std::io::Result
                         None
                     }
                     Packet::Configure(config) => writer.configure(&config),
-                    Packet::Frame(frame) => writer.frame(&frame),
+                    Packet::Frame(frame) => {
+                        let ends = writer.frame(&frame);
+                        written.fetch_sub(frame.data.len(), Ordering::Relaxed);
+                        ends
+                    }
                 };
                 if let Some(why) = ends
                     && let Some(end) = end.take()
@@ -134,19 +143,21 @@ fn start_queueing(mut writer: Box<dyn Writer>, queued: usize) -> std::io::Result
                     let _ = end.send(End::Failed);
                 }
                 if let Ok(Recorded::Saved(file)) = finished {
-                    let _ = std::fs::remove_file(file);
+                    tempfiles::remove(&file);
                 }
                 Err("the recording fell behind the stream".to_owned())
             } else {
                 finished
             };
             if let Err(Ok(Recorded::Saved(file))) = done.send(result) {
-                remove(&file);
+                tempfiles::remove(&file);
             }
         })?;
     Ok(Recording {
         recorder: Arc::new(Recorder {
             packets: Mutex::new(Some(packets)),
+            queued,
+            max_queued,
             behind,
         }),
         ended,
@@ -157,194 +168,57 @@ fn start_queueing(mut writer: Box<dyn Writer>, queued: usize) -> std::io::Result
 /// Recordings being saved after their window closed: quitting waits for them.
 static SAVING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
-/// Runs `save` on a thread of its own, counted until it is done ([`wait_for_saves`]).
-pub fn save_in_background(save: impl FnOnce() + Send + 'static) {
-    fn count_saving(change: impl FnOnce(&mut usize)) {
+/// One recording counted in [`SAVING`] until this goes, even if its save panics.
+struct Saving;
+
+impl Saving {
+    fn count(change: impl FnOnce(&mut usize)) {
         let (count, changed) = &SAVING;
-        change(
-            &mut count
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
+        change(&mut count.lock_ok());
         changed.notify_all();
     }
-    count_saving(|count| *count += 1);
+
+    fn begin() -> Self {
+        Self::count(|count| *count += 1);
+        Self
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        Self::count(|count| *count -= 1);
+    }
+}
+
+/// Runs `save` on a thread of its own, counted until it is done ([`wait_for_saves`]).
+pub fn save_in_background(save: impl FnOnce() + Send + 'static) {
+    let saving = Saving::begin();
     let spawned = std::thread::Builder::new()
         .name("masaya-recording-save".to_owned())
         .spawn(move || {
+            let _saving = saving;
             save();
-            count_saving(|count| *count -= 1);
         });
     if let Err(error) = spawned {
         log::error!("recording: could not start saving: {error}");
-        count_saving(|count| *count -= 1);
     }
 }
 
 /// Waits, at most `timeout`, for the recordings being saved.
 pub fn wait_for_saves(timeout: Duration) {
     let (count, changed) = &SAVING;
-    let count = count
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (count, waited) = changed
-        .wait_timeout_while(count, timeout, |count| *count > 0)
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .wait_timeout_while(count.lock_ok(), timeout, |count| *count > 0)
+        .unwrap_or_else(PoisonError::into_inner);
     if waited.timed_out() {
         log::warn!("quitting with {} recording(s) still being saved", *count);
-    }
-}
-
-/// A file in the temporary folder for a recording, named so no two recordings share one.
-pub fn temp_path(extension: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    std::env::temp_dir().join(format!(
-        "masaya-recording-{}-{}.{extension}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ))
-}
-
-/// A file removed when this goes, unless it was moved away first: a recording the user did not
-/// keep (cancelled, failed, or its window closed while asking where) leaves nothing behind.
-#[derive(Debug)]
-pub struct TempFile(PathBuf);
-
-impl TempFile {
-    pub fn new(path: PathBuf) -> Self {
-        Self(path)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        remove(&self.0);
-    }
-}
-
-fn remove(path: &Path) {
-    if let Err(error) = std::fs::remove_file(path)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("could not remove a temporary file: {error}");
-    }
-}
-
-/// A copy of `file` in `folder` under a hidden name, so a copy across volumes never leaves a
-/// half-written file under the name the user sees.
-fn stage(file: &Path, folder: &Path) -> io::Result<TempFile> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let staged = TempFile::new(folder.join(format!(
-        ".masaya-partial-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )));
-    std::fs::copy(file, staged.path())?;
-    Ok(staged)
-}
-
-/// Moves `file` into `folder` as `name`, or `name_2`, `name_3`… when taken: no file there is
-/// ever replaced, even by another save in the same second. Where it went.
-pub fn move_into(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
-    let mut staged: Option<TempFile> = None;
-    loop {
-        let target = folder.join(free_name(name, |taken| folder.join(taken).exists()));
-        let source = staged.as_ref().map_or(file, TempFile::path);
-        match std::fs::hard_link(source, &target) {
-            Ok(()) => {
-                remove(file);
-                return Ok(target);
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(_) if staged.is_none() => staged = Some(stage(file, folder)?),
-            Err(error) => return Err(error),
-        }
-    }
-}
-
-/// Moves `file` to `target`, which the user picked in the save dialog and agreed to replace.
-pub fn move_to(file: &Path, target: &Path) -> io::Result<()> {
-    if std::fs::rename(file, target).is_ok() {
-        return Ok(());
-    }
-    let folder = target.parent().unwrap_or(Path::new("."));
-    let staged = stage(file, folder)?;
-    std::fs::rename(staged.path(), target)?;
-    remove(file);
-    Ok(())
-}
-
-/// Removes the temporary files other runs left behind ([`is_stale_temp`]).
-pub fn sweep_stale_files() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-    let ours = std::process::id();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let age = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok());
-        if let Some(age) = age
-            && is_stale_temp(&name, ours, age)
-        {
-            remove(&entry.path());
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::test_dir::TempDir;
-
-    #[test]
-    fn saves_into_a_folder_never_replace_a_file() {
-        let dir = TempDir::new("move-into");
-        let mut saved = Vec::new();
-        for content in ["one", "two"] {
-            let file = dir.path().join(format!("recording-{content}.tmp"));
-            std::fs::write(&file, content).unwrap();
-            saved.push(move_into(&file, dir.path(), "grabacion_same-second.mp4").unwrap());
-            assert!(!file.exists());
-        }
-        assert_eq!(
-            saved,
-            [
-                dir.path().join("grabacion_same-second.mp4"),
-                dir.path().join("grabacion_same-second_2.mp4")
-            ]
-        );
-        assert_eq!(std::fs::read_to_string(&saved[0]).unwrap(), "one");
-        assert_eq!(std::fs::read_to_string(&saved[1]).unwrap(), "two");
-    }
-
-    #[test]
-    fn a_save_where_the_user_said_replaces_and_leaves_no_temporary_file() {
-        let dir = TempDir::new("move-to");
-        let file = dir.path().join("recording.tmp");
-        let target = dir.path().join("mine.mp4");
-        std::fs::write(&file, "new").unwrap();
-        std::fs::write(&target, "old").unwrap();
-        move_to(&file, &target).unwrap();
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_temporary_file_goes_with_its_guard() {
-        let dir = TempDir::new("temp-file");
-        let path = dir.path().join("recording.tmp");
-        std::fs::write(&path, "x").unwrap();
-        drop(TempFile::new(path.clone()));
-        assert!(!path.exists());
-    }
+    use crate::test_support::frame;
 
     struct HeldAtTheFirstFrame {
         gate: Arc<(Mutex<bool>, Condvar)>,
@@ -369,20 +243,29 @@ mod tests {
     #[test]
     fn a_recording_that_falls_behind_fails_instead_of_piling_up_frames() {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));
-        let recording =
-            start_queueing(Box::new(HeldAtTheFirstFrame { gate: gate.clone() }), 2).unwrap();
-        let frame = Frame {
-            data: vec![0].into(),
-            keyframe: true,
-            pts: 0,
-        };
+        let one_kib = 1024;
+        let recording = start_queueing(
+            Box::new(HeldAtTheFirstFrame { gate: gate.clone() }),
+            2 * one_kib,
+        )
+        .unwrap();
+        let kib_frame = frame(vec![0; one_kib], true, 0);
         for _ in 0..10 {
-            recording.recorder.frame(&frame);
+            recording.recorder.frame(&kib_frame);
         }
         *gate.0.lock().unwrap() = true;
         gate.1.notify_all();
         recording.recorder.close();
         assert_eq!(recording.ended.blocking_recv(), Ok(End::Failed));
         assert!(recording.finished.blocking_recv().unwrap().is_err());
+    }
+
+    #[test]
+    fn quitting_waits_for_a_save_even_one_that_panicked() {
+        let timeout = Duration::from_secs(5);
+        let started = Instant::now();
+        save_in_background(|| panic!("a save that breaks"));
+        wait_for_saves(timeout);
+        assert!(started.elapsed() < timeout);
     }
 }
