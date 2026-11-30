@@ -64,8 +64,8 @@ sobre la lista. Al pulsar «Mostrar código QR»:
 1. `masaya_core::adb::pairing::PairingCode` crea un nombre `masaya-xxxxxx` y una contraseña de 12
    caracteres con `arc4random_uniform`. La contraseña es el código de vinculación y nunca se escribe
    en el log.
-2. `macos::qr` pide el QR de `WIFI:T:ADB;S:<nombre>;P:<contraseña>;;` a `CIQRCodeGenerator` de Core
-   Image y `qr::QrModules` lo dibuja como SVG, negro sobre blanco con cualquier tema.
+2. `qr::QrModules` codifica `WIFI:T:ADB;S:<nombre>;P:<contraseña>;;` con `qrcodegen` (Rust puro, sin
+   GPU) y lo dibuja como SVG, negro sobre blanco con cualquier tema.
 3. `pairing::pair_by_qr` comprueba `adb mdns check` y consulta `adb mdns services` cada 1,5 s,
    hasta 120 s, buscando el servicio de vinculación con ese nombre. Luego ejecuta `adb pair`, espera
    hasta 15 s el servicio de conexión del mismo host y ejecuta `adb connect`. Si el teléfono no lo

@@ -1,5 +1,7 @@
-//! A QR code as its grid of modules, and the SVG the Wi-Fi panel shows. Core Image makes the grid
-//! (`macos::qr`); drawing it here keeps it sharp at any size, dark on white whatever the theme.
+//! A QR code as its grid of modules, and the SVG the Wi-Fi panel shows: sharp at any size, dark on
+//! white whatever the theme.
+
+use qrcodegen::{QrCode, QrCodeEcc};
 
 /// The square grid of a QR code, row by row: `true` is a dark module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,15 +14,13 @@ pub(crate) struct QrModules {
 const QUIET_ZONE: usize = 4;
 
 impl QrModules {
-    /// The grid of a square 8-bit grayscale bitmap `size` pixels wide, one pixel per module, rows
-    /// unpadded: dark below half brightness. `None` when it is empty or `pixels` is short.
-    pub(crate) fn from_luma(size: usize, pixels: &[u8]) -> Option<Self> {
-        if size == 0 || pixels.len() < size * size {
-            return None;
-        }
-        let dark = pixels[..size * size]
-            .iter()
-            .map(|&luma| luma < 128)
+    /// The code of `payload`, with medium error correction. `None` when it is too long for any QR.
+    pub(crate) fn encode(payload: &str) -> Option<Self> {
+        let code = QrCode::encode_text(payload, QrCodeEcc::Medium).ok()?;
+        let size = usize::try_from(code.size()).ok()?;
+        let dark = (0..code.size())
+            .flat_map(|y| (0..code.size()).map(move |x| (x, y)))
+            .map(|(x, y)| code.get_module(x, y))
             .collect();
         Some(Self { size, dark })
     }
@@ -56,24 +56,43 @@ impl QrModules {
 mod tests {
     use super::*;
 
-    #[test]
-    fn dark_pixels_become_dark_modules() {
-        let modules = QrModules::from_luma(2, &[0, 255, 255, 0]).unwrap();
-        assert_eq!(modules.size(), 2);
-        assert!(modules.is_dark(0, 0) && modules.is_dark(1, 1));
-        assert!(!modules.is_dark(1, 0) && !modules.is_dark(0, 1));
-        assert!(!modules.is_dark(5, 0));
+    fn finder_at(modules: &QrModules, left: usize, top: usize) -> bool {
+        (0..7).all(|i| {
+            modules.is_dark(left + i, top)
+                && modules.is_dark(left + i, top + 6)
+                && modules.is_dark(left, top + i)
+                && modules.is_dark(left + 6, top + i)
+        }) && !modules.is_dark(left + 1, top + 1)
+            && modules.is_dark(left + 3, top + 3)
     }
 
     #[test]
-    fn bitmaps_that_cannot_be_a_qr_are_refused() {
-        assert_eq!(QrModules::from_luma(0, &[]), None);
-        assert_eq!(QrModules::from_luma(2, &[0; 3]), None);
+    fn a_pairing_payload_becomes_an_upright_qr() {
+        let modules = QrModules::encode("WIFI:T:ADB;S:masaya-abc123;P:Abcd23456789;;").unwrap();
+        let size = modules.size();
+        assert!((21..=177).contains(&size), "{size}");
+        let far = size - 7;
+        assert!(finder_at(&modules, 0, 0), "top left");
+        assert!(finder_at(&modules, far, 0), "top right");
+        assert!(finder_at(&modules, 0, far), "bottom left");
+        assert!(
+            !finder_at(&modules, far, far),
+            "a flipped code has a bottom-right finder"
+        );
+        assert!(!modules.is_dark(size, 0) && !modules.is_dark(0, size));
+    }
+
+    #[test]
+    fn a_payload_too_long_for_any_qr_is_refused() {
+        assert_eq!(QrModules::encode(&"x".repeat(8_000)), None);
     }
 
     #[test]
     fn the_svg_draws_each_dark_module_inside_the_quiet_zone() {
-        let modules = QrModules::from_luma(2, &[0, 255, 255, 0]).unwrap();
+        let modules = QrModules {
+            size: 2,
+            dark: vec![true, false, false, true],
+        };
         let svg = modules.svg();
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
         assert!(svg.contains(r#"viewBox="0 0 10 10""#));

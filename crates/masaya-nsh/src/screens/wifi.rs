@@ -59,7 +59,7 @@ impl CurrentPairing {
 #[cfg(target_os = "macos")]
 fn new_pairing() -> Option<(PairingCode, String)> {
     let code = PairingCode::generate(crate::macos::random::random_below);
-    let qr = crate::macos::qr::qr_modules(&code.qr_payload())?.svg();
+    let qr = crate::qr::QrModules::encode(&code.qr_payload())?.svg();
     Some((code, qr))
 }
 
