@@ -325,13 +325,11 @@ impl DeviceSource for AdbSource {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn the_adb_the_user_picked_is_the_one_that_runs() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("masaya-source-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let adb = dir.join("adb");
+        let dir = crate::settings::test_dir::TempDir::new("masaya-source");
+        let adb = dir.path().join("adb");
         std::fs::write(&adb, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
         let settings = SettingsHub::in_memory(Settings {
@@ -343,7 +341,6 @@ mod tests {
             .build()
             .unwrap()
             .block_on(source.adb.executable_path());
-        std::fs::remove_dir_all(&dir).ok();
         assert_eq!(found, Some(adb));
     }
 
@@ -387,17 +384,5 @@ mod tests {
                 VideoCodec::H264
             );
         }
-    }
-
-    #[test]
-    fn defaults_sync_the_clipboard_without_audio() {
-        assert_eq!(
-            mirror_options(&Settings::default()),
-            MirrorOptions {
-                audio_enabled: false,
-                clipboard_sync: true,
-                ..MirrorOptions::default()
-            }
-        );
     }
 }

@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use masaya_core::adb::pairing::is_wifi_device_id;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
-use crate::copy;
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
 use crate::source::{DevicesResult, LoadError};
 
 /// The mirror screen's state.
@@ -164,23 +163,36 @@ impl DeviceRow {
         }
     }
 
-    /// What a screen reader says for the row.
     /// What its mirror window is titled: its name, and its serial when the list shows serials
     /// (two phones of the same model).
     pub fn window_title(&self) -> String {
         if self.show_id {
-            copy::mirror_title(&self.label, &self.id)
+            format!("{} · {}", self.label, self.id)
         } else {
             self.label.clone()
         }
     }
 
+    /// What a screen reader says for the row: how to open it, or its state and what to do.
     pub fn accessibility_label(&self) -> String {
         if self.openable() {
-            copy::open_label(&self.label)
-        } else {
-            copy::unavailable_label(&self.label, self.status_text(), self.hint())
+            return i18n::open_label(&self.label);
         }
+        let (label, status) = (&self.label, self.status_text());
+        match self.hint() {
+            Some(hint) => format!("{label}, {status}. {hint}"),
+            None => format!("{label}, {status}"),
+        }
+    }
+
+    /// What a screen reader says for the row while its mirror window is open.
+    pub fn mirroring_label(&self) -> String {
+        i18n::mirroring_label(&self.label)
+    }
+
+    /// What a screen reader says for its Disconnect button.
+    pub fn disconnect_label(&self) -> String {
+        i18n::disconnect_label(&self.label)
     }
 }
 
@@ -199,10 +211,10 @@ fn label(device: &AndroidDevice) -> String {
         .unwrap_or_else(|| device.id.clone())
 }
 
-/// The rows in the order adb lists the phones, so a refresh never reorders them. Ports
-/// `isAmbiguous` from `DeviceList.tsx`, on the label shown (two phones of one model look alike
-/// whether the name came from the phone or from its model).
-pub fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
+/// The rows in the order adb lists the phones, so a refresh never reorders them. Phones that
+/// show the same label (two of one model look alike whether the name came from the phone or from
+/// its model) show their serial too.
+fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
     let labels: Vec<String> = devices.iter().map(label).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for label in &labels {
@@ -239,17 +251,17 @@ impl DevicesView {
     }
 
     /// Which of the four states it is, so a change of rows alone keeps the screen in place.
-    pub fn kind(&self) -> ViewKind {
+    pub fn kind(&self) -> DevicesKind {
         match self {
-            Self::Loading => ViewKind::Loading,
-            Self::Empty => ViewKind::Empty,
-            Self::Error(_) => ViewKind::Error,
-            Self::Ready(_) => ViewKind::Ready,
+            Self::Loading => DevicesKind::Loading,
+            Self::Empty => DevicesKind::Empty,
+            Self::Error(_) => DevicesKind::Error,
+            Self::Ready(_) => DevicesKind::Ready,
         }
     }
 
     /// A list was read (empty or not): a refresh that fails can keep showing it.
-    pub fn has_data(&self) -> bool {
+    fn has_data(&self) -> bool {
         matches!(self, Self::Empty | Self::Ready(_))
     }
 
@@ -269,7 +281,7 @@ impl DevicesView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ViewKind {
+pub enum DevicesKind {
     Loading,
     Empty,
     Error,
@@ -277,7 +289,7 @@ pub enum ViewKind {
 }
 
 /// Silent refreshes that may fail in a row before the list gives way to the error.
-pub const FAILURES_BEFORE_ERROR: u32 = 3;
+const FAILURES_BEFORE_ERROR: u32 = 3;
 
 /// The list's state across loads: what shows, and what is worth logging.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,19 +363,18 @@ mod tests {
         assert_eq!(Connection::of("emulator-5554"), Connection::Emulator);
         assert_eq!(Connection::of("emulator-"), Connection::Usb);
         assert_eq!(Connection::of("R5CT20ABCDE"), Connection::Usb);
-        assert_eq!(Connection::Wifi.text(), "Wi-Fi");
         assert_eq!(Connection::Emulator.text(), "Emulador");
-    }
-
-    #[test]
-    fn only_wifi_phones_can_be_disconnected_whatever_their_state() {
         let rows = device_rows(&[
             device("10.0.0.3:5555", DeviceStatus::Offline, None, None),
             device("R5CT20ABCDE", DeviceStatus::Device, None, None),
             device("emulator-5554", DeviceStatus::Device, None, None),
         ]);
         let disconnectable: Vec<bool> = rows.iter().map(DeviceRow::disconnectable).collect();
-        assert_eq!(disconnectable, [true, false, false]);
+        assert_eq!(
+            disconnectable,
+            [true, false, false],
+            "only host:port phones disconnect, whatever their state"
+        );
     }
 
     fn device(
@@ -399,6 +410,11 @@ mod tests {
         ]);
         let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
         assert_eq!(labels, ["Galaxy S23 Ultra", "Pixel 7", "c"]);
+        let ids: Vec<_> = device_rows(&[online("z"), online("a")])
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, ["z", "a"], "adb's order");
     }
 
     #[test]
@@ -438,19 +454,12 @@ mod tests {
     }
 
     #[test]
-    fn rows_keep_adb_order() {
-        let rows = device_rows(&[online("z"), online("a")]);
-        assert_eq!(rows[0].id, "z");
-        assert_eq!(rows[1].id, "a");
-    }
-
-    #[test]
     fn a_result_maps_to_its_state() {
         let mut model = DevicesModel::default();
         model.apply(Ok(Vec::new()));
         assert_eq!(model.view, DevicesView::Empty);
         model.apply(Ok(vec![online("x")]));
-        assert_eq!(model.view.kind(), ViewKind::Ready);
+        assert_eq!(model.view.kind(), DevicesKind::Ready);
         assert_eq!(model.view.rows().len(), 1);
 
         let mut first = DevicesModel::default();
@@ -459,6 +468,12 @@ mod tests {
             first.view,
             DevicesView::Error(LoadError::other("adb no responde"))
         );
+        let load = || {
+            let mut model = DevicesModel::default();
+            model.apply(Ok(vec![online("x")]));
+            model.view
+        };
+        assert_eq!(load(), load(), "equal results do not redraw");
     }
 
     #[test]
@@ -467,17 +482,17 @@ mod tests {
         model.apply(Ok(vec![online("x")]));
         model.apply(Err(LoadError::other("boom")));
         model.apply(Err(LoadError::other("boom")));
-        assert_eq!(model.view.kind(), ViewKind::Ready);
+        assert_eq!(model.view.kind(), DevicesKind::Ready);
         model.apply(Ok(vec![online("x")]));
         model.apply(Err(LoadError::other("boom")));
         model.apply(Err(LoadError::other("boom")));
         assert_eq!(
             model.view.kind(),
-            ViewKind::Ready,
+            DevicesKind::Ready,
             "a success resets the count"
         );
         model.apply(Err(LoadError::other("boom")));
-        assert_eq!(model.view.kind(), ViewKind::Error);
+        assert_eq!(model.view.kind(), DevicesKind::Error);
     }
 
     #[test]
@@ -508,15 +523,5 @@ mod tests {
         model.apply(Ok(Vec::new()));
         model.retry();
         assert_eq!(model.view, DevicesView::Empty);
-    }
-
-    #[test]
-    fn the_same_devices_give_an_equal_state() {
-        let load = || {
-            let mut model = DevicesModel::default();
-            model.apply(Ok(vec![online("x")]));
-            model.view
-        };
-        assert_eq!(load(), load());
     }
 }

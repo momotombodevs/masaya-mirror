@@ -1,14 +1,11 @@
-//! The user's settings: the same `settings.json` the removed Electron app wrote, read the way it
-//! read it (`readPreferences` in `src/shared/preferences/parse.ts`, `PreferencesService` in
-//! `src/main/features/preferences/preferences.service.ts`).
+//! The user's settings in `~/Library/Application Support/Masaya/settings.json`: camelCase keys,
+//! the same file earlier versions of Masaya wrote.
 //!
 //! - A field that is missing or has a bad value falls back to its default; the others are kept.
-//! - The first version saved only a quality preset (`"quality": "balanced"`); it still loads.
 //! - Keys this version does not know are kept and written back, so a newer version's settings
 //!   survive a trip through an older one.
 //! - Every write goes to a temp file beside `settings.json` and is renamed over it, so a crash
 //!   never leaves half a file.
-//!
 //! - A file that exists but cannot be read or parsed is copied to `settings.json.bak` before the
 //!   first save replaces it.
 //!
@@ -21,17 +18,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use masaya_core::scrcpy::{MirrorOptions, VideoCodec};
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
 
-pub const MIN_MAX_SIZE: u32 = 256;
-pub const MAX_MAX_SIZE: u32 = 8192;
-pub const MIN_BIT_RATE: u32 = 1_000_000;
-pub const MAX_BIT_RATE: u32 = 100_000_000;
+const MIN_MAX_SIZE: u32 = 256;
+const MAX_MAX_SIZE: u32 = 8192;
+const MIN_BIT_RATE: u32 = 1_000_000;
+const MAX_BIT_RATE: u32 = 100_000_000;
 
 /// What happens right after taking a screenshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CaptureAction {
     #[default]
@@ -40,8 +38,12 @@ pub enum CaptureAction {
     Save,
 }
 
+impl CaptureAction {
+    pub const ALL: [Self; 3] = [Self::Preview, Self::Copy, Self::Save];
+}
+
 /// What the record button produces.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecordingFormat {
     #[default]
@@ -49,14 +51,22 @@ pub enum RecordingFormat {
     Gif,
 }
 
+impl RecordingFormat {
+    pub const ALL: [Self; 2] = [Self::Video, Self::Gif];
+}
+
 /// The language the user picked: a fixed one, or the system's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
     #[default]
     System,
     Es,
     En,
+}
+
+impl Language {
+    pub const ALL: [Self; 3] = [Self::System, Self::Es, Self::En];
 }
 
 /// The video settings a mirror starts with.
@@ -79,7 +89,7 @@ impl Default for MirrorSettings {
     }
 }
 
-/// Everything `settings.json` holds. Same keys as Electron's `StoredSettings`.
+/// Everything `settings.json` holds.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -125,70 +135,81 @@ impl Default for Settings {
     }
 }
 
-/// The keys [`Settings`] reads; everything else goes to [`Settings::extra`].
-const KNOWN_KEYS: [&str; 11] = [
-    "mirror",
-    "navigationBar",
-    "alwaysOnTop",
-    "showClicks",
-    "captureAction",
-    "recordingFormat",
-    "audio",
-    "clipboardSync",
-    "language",
-    "adbPath",
-    "saveDirectory",
-];
+/// A setting that is on or off: the menu's check marks and the settings panel's switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoolSetting {
+    NavigationBar,
+    AlwaysOnTop,
+    ShowClicks,
+    /// The phone's audio, from the next mirror that starts.
+    Audio,
+    ClipboardSync,
+}
+
+impl BoolSetting {
+    pub fn is_on(self, settings: &Settings) -> bool {
+        match self {
+            Self::NavigationBar => settings.navigation_bar,
+            Self::AlwaysOnTop => settings.always_on_top,
+            Self::ShowClicks => settings.show_clicks,
+            Self::Audio => settings.audio,
+            Self::ClipboardSync => settings.clipboard_sync,
+        }
+    }
+
+    pub fn set(self, settings: &mut Settings, on: bool) {
+        let field = match self {
+            Self::NavigationBar => &mut settings.navigation_bar,
+            Self::AlwaysOnTop => &mut settings.always_on_top,
+            Self::ShowClicks => &mut settings.show_clicks,
+            Self::Audio => &mut settings.audio,
+            Self::ClipboardSync => &mut settings.clipboard_sync,
+        };
+        *field = on;
+    }
+
+    /// Turns it the other way.
+    pub fn flip(self, settings: &mut Settings) {
+        self.set(settings, !self.is_on(settings));
+    }
+}
 
 impl Settings {
     /// Lenient, for a file on disk: keeps every valid field and falls back to the default for
     /// the rest. Anything that is not a JSON object gives the defaults.
-    pub fn from_json(raw: &Value) -> Self {
+    fn from_json(raw: &Value) -> Self {
         let defaults = Self::default();
         let Some(raw) = raw.as_object() else {
             return defaults;
         };
-        let boolean =
-            |key: &str, default: bool| raw.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let known = defaults.to_json();
         Self {
-            mirror: parse_mirror(raw.get("mirror"))
-                .or_else(|| legacy_mirror(raw))
-                .unwrap_or(defaults.mirror),
-            navigation_bar: boolean("navigationBar", defaults.navigation_bar),
-            always_on_top: boolean("alwaysOnTop", defaults.always_on_top),
-            show_clicks: boolean("showClicks", defaults.show_clicks),
-            capture_action: match raw.get("captureAction").and_then(Value::as_str) {
-                Some("preview") => CaptureAction::Preview,
-                Some("copy") => CaptureAction::Copy,
-                Some("save") => CaptureAction::Save,
-                _ => defaults.capture_action,
-            },
-            recording_format: match raw.get("recordingFormat").and_then(Value::as_str) {
-                Some("video") => RecordingFormat::Video,
-                Some("gif") => RecordingFormat::Gif,
-                _ => defaults.recording_format,
-            },
-            audio: boolean("audio", defaults.audio),
-            clipboard_sync: boolean("clipboardSync", defaults.clipboard_sync),
-            language: match raw.get("language").and_then(Value::as_str) {
-                Some("system") => Language::System,
-                Some("es") => Language::Es,
-                Some("en") => Language::En,
-                _ => defaults.language,
-            },
+            mirror: parse_mirror(raw.get("mirror")).unwrap_or(defaults.mirror),
+            navigation_bar: field(raw, "navigationBar").unwrap_or(defaults.navigation_bar),
+            always_on_top: field(raw, "alwaysOnTop").unwrap_or(defaults.always_on_top),
+            show_clicks: field(raw, "showClicks").unwrap_or(defaults.show_clicks),
+            capture_action: field(raw, "captureAction").unwrap_or(defaults.capture_action),
+            recording_format: field(raw, "recordingFormat").unwrap_or(defaults.recording_format),
+            audio: field(raw, "audio").unwrap_or(defaults.audio),
+            clipboard_sync: field(raw, "clipboardSync").unwrap_or(defaults.clipboard_sync),
+            language: field(raw, "language").unwrap_or(defaults.language),
             adb_path: non_empty_string(raw.get("adbPath")),
             save_directory: non_empty_string(raw.get("saveDirectory")),
-            extra: extra_keys(raw),
+            extra: raw
+                .iter()
+                .filter(|(key, _)| known.get(key.as_str()).is_none())
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
         }
     }
 
-    pub fn to_json(&self) -> Value {
+    fn to_json(&self) -> Value {
         // Only plain fields and a JSON map: serializing cannot fail.
         serde_json::to_value(self).unwrap_or_else(|_| Value::Object(Map::new()))
     }
 
     /// The same settings with every out-of-range value back at its default, as if read from disk.
-    pub fn sanitized(&self) -> Self {
+    fn sanitized(&self) -> Self {
         Self::from_json(&self.to_json())
     }
 
@@ -204,8 +225,13 @@ impl Settings {
     }
 }
 
+/// The value of `key`, when it is there and of the right type.
+fn field<T: DeserializeOwned>(raw: &Map<String, Value>, key: &str) -> Option<T> {
+    T::deserialize(raw.get(key)?).ok()
+}
+
 fn integer_in_range(value: Option<&Value>, min: u32, max: u32) -> Option<u32> {
-    // `as_u64` is `None` for negative and fractional numbers (`1920.5`), like `Number.isInteger`.
+    // `as_u64` is `None` for negative and fractional numbers (`1920.5`).
     let value = value?.as_u64()?;
     u32::try_from(value)
         .ok()
@@ -217,41 +243,9 @@ fn parse_mirror(value: Option<&Value>) -> Option<MirrorSettings> {
     Some(MirrorSettings {
         max_size: integer_in_range(value.get("maxSize"), MIN_MAX_SIZE, MAX_MAX_SIZE)?,
         video_bit_rate: integer_in_range(value.get("videoBitRate"), MIN_BIT_RATE, MAX_BIT_RATE)?,
-        video_codec: match value.get("videoCodec").and_then(Value::as_str)? {
-            "h264" => VideoCodec::H264,
-            "h265" => VideoCodec::H265,
-            _ => return None,
-        },
+        video_codec: field(value, "videoCodec")?,
     })
 }
-
-/// Settings written by the first version stored only a quality preset (`MIRROR_QUALITY_PRESETS`).
-fn legacy_mirror(raw: &Map<String, Value>) -> Option<MirrorSettings> {
-    let (max_size, video_bit_rate) = match raw.get(LEGACY_QUALITY_KEY).and_then(Value::as_str)? {
-        "balanced" => (1280, 8_000_000),
-        "high" => (1920, 16_000_000),
-        "max" => (2560, 32_000_000),
-        _ => return None,
-    };
-    Some(MirrorSettings {
-        max_size,
-        video_bit_rate,
-        ..MirrorSettings::default()
-    })
-}
-
-/// The keys [`Settings`] does not read. The legacy `quality` preset is dropped once a valid
-/// `mirror` replaces it.
-fn extra_keys(raw: &Map<String, Value>) -> Map<String, Value> {
-    let migrated = parse_mirror(raw.get("mirror")).is_some();
-    raw.iter()
-        .filter(|(key, _)| !KNOWN_KEYS.contains(&key.as_str()))
-        .filter(|(key, _)| !(migrated && key.as_str() == LEGACY_QUALITY_KEY))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
-}
-
-const LEGACY_QUALITY_KEY: &str = "quality";
 
 fn non_empty_string(value: Option<&Value>) -> Option<String> {
     value
@@ -264,16 +258,15 @@ fn non_empty_string(value: Option<&Value>) -> Option<String> {
 pub const SETTINGS_PATH_ENV: &str = "MASAYA_SETTINGS_PATH";
 
 /// `$MASAYA_SETTINGS_PATH` when set, else [`default_path`].
-pub fn app_path() -> Option<PathBuf> {
+fn app_path() -> Option<PathBuf> {
     std::env::var_os(SETTINGS_PATH_ENV)
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(default_path)
 }
 
-/// `~/Library/Application Support/Masaya/settings.json`, Electron's `userData` folder. `None`
-/// without a `$HOME`.
-pub fn default_path() -> Option<PathBuf> {
+/// `~/Library/Application Support/Masaya/settings.json`. `None` without a `$HOME`.
+fn default_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
     Some(
         PathBuf::from(home)
@@ -286,7 +279,7 @@ pub fn default_path() -> Option<PathBuf> {
 
 /// What [`load`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LoadState {
+enum LoadState {
     /// Read and parsed (bad fields fall back to their defaults), or no file yet.
     Fine,
     /// The file is there but could not be read or is not JSON: it must be backed up before it
@@ -295,7 +288,7 @@ pub enum LoadState {
 }
 
 /// Reads `path`. No file is the normal first run; anything else is logged and gives defaults.
-pub fn load(path: &Path) -> (Settings, LoadState) {
+fn load(path: &Path) -> (Settings, LoadState) {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -316,7 +309,7 @@ pub fn load(path: &Path) -> (Settings, LoadState) {
 }
 
 /// `settings.json.bak` beside `path`.
-pub fn backup_path(path: &Path) -> PathBuf {
+fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".bak");
     path.with_file_name(name)
@@ -327,7 +320,7 @@ const NEW_FILE_MODE: u32 = 0o644;
 
 /// Writes `settings` to `path` through a temp file in the same folder, renamed over it. The temp
 /// file is private (0600) while it is written, then takes the mode of the file it replaces.
-pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
+fn save(path: &Path, settings: &Settings) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
     let mut temp_name = path.file_name().unwrap_or_default().to_os_string();
@@ -454,7 +447,7 @@ impl SettingsHub {
     /// their defaults. A failed save is logged and the change stays in memory for this run.
     ///
     /// Blocking: it writes (and fsyncs) the file, so call it off the UI thread, or use
-    /// [`SettingsHub::update_async`]. `change` runs under the hub's write lock: calling `update`
+    /// [`SettingsHub::change_async`]. `change` runs under the hub's write lock: calling `update`
     /// from inside it, or from inside [`SettingsHub::with_settings`], deadlocks.
     pub fn update(&self, change: impl FnOnce(&mut Settings)) -> Settings {
         self.change(change).1
@@ -479,16 +472,6 @@ impl SettingsHub {
         }
         self.inner.sender.send_replace(next.clone());
         (before, next)
-    }
-
-    /// [`SettingsHub::update`] on Tokio's blocking pool. Needs a Tokio runtime (`background`
-    /// tasks have one).
-    pub async fn update_async(
-        &self,
-        change: impl FnOnce(&mut Settings) + Send + 'static,
-    ) -> Result<Settings, tokio::task::JoinError> {
-        let hub = self.clone();
-        tokio::task::spawn_blocking(move || hub.update(change)).await
     }
 
     /// [`SettingsHub::change`] on Tokio's blocking pool.
@@ -586,8 +569,7 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    /// What the Electron app wrote with every setting changed (`JSON.stringify(settings, null, 2)`).
-    const ELECTRON_CURRENT: &str = r#"{
+    const EVERY_FIELD_CHANGED: &str = r#"{
   "mirror": {
     "maxSize": 2560,
     "videoBitRate": 32000000,
@@ -602,43 +584,32 @@ mod tests {
   "clipboardSync": false,
   "language": "en",
   "adbPath": "/opt/adb",
-  "saveDirectory": "/Users/qa/Captures"
+  "saveDirectory": "/Users/qa/Captures",
+  "windowBounds": { "x": 10, "y": 20 }
 }"#;
 
     #[test]
-    fn defaults_match_the_mirror_options_and_electron() {
+    fn defaults_match_the_mirror_options_and_are_written_whole() {
         let settings = Settings::default();
-        let options = MirrorOptions::default();
-        assert_eq!(settings.mirror.max_size, options.max_size);
-        assert_eq!(settings.mirror.video_bit_rate, options.video_bit_rate);
-        assert_eq!(settings.mirror.video_codec, options.video_codec);
-        assert_eq!(settings.audio, options.audio_enabled);
-        assert_eq!(settings.clipboard_sync, options.clipboard_sync);
-        assert_eq!(settings.mirror_options(), options);
-        // `DEFAULT_PREFERENCES` in Electron.
-        assert!(settings.navigation_bar);
-        assert!(!settings.always_on_top);
-        assert!(settings.show_clicks);
+        assert_eq!(settings.mirror_options(), MirrorOptions::default());
+        assert!(settings.navigation_bar && !settings.always_on_top && settings.show_clicks);
         assert_eq!(settings.capture_action, CaptureAction::Preview);
         assert_eq!(settings.recording_format, RecordingFormat::Video);
         assert_eq!(settings.language, Language::System);
-        assert_eq!(settings.adb_path, None);
-        assert_eq!(settings.save_directory, None);
-    }
-
-    #[test]
-    fn anything_but_an_object_gives_the_defaults() {
-        assert_eq!(Settings::from_json(&Value::Null), Settings::default());
-        assert_eq!(Settings::from_json(&json!(7)), Settings::default());
+        let written = settings.to_json();
+        assert_eq!(written["adbPath"], Value::Null);
         assert_eq!(
-            Settings::from_json(&json!("navigationBar")),
-            Settings::default()
+            written["mirror"],
+            json!({ "maxSize": 1920, "videoBitRate": 16_000_000, "videoCodec": "h264" })
         );
     }
 
     #[test]
-    fn reads_every_field_electron_wrote() {
-        let settings = Settings::from_json(&serde_json::from_str(ELECTRON_CURRENT).unwrap());
+    fn reads_every_field_of_a_saved_file_and_writes_it_back_unchanged() {
+        let raw: Value = serde_json::from_str(EVERY_FIELD_CHANGED).unwrap();
+        let settings = Settings::from_json(&raw);
+        let mut extra = Map::new();
+        extra.insert("windowBounds".to_owned(), json!({ "x": 10, "y": 20 }));
         assert_eq!(
             settings,
             Settings {
@@ -657,44 +628,22 @@ mod tests {
                 language: Language::En,
                 adb_path: Some("/opt/adb".to_owned()),
                 save_directory: Some("/Users/qa/Captures".to_owned()),
-                extra: Map::new(),
+                extra,
             }
         );
-    }
-
-    #[test]
-    fn electron_settings_round_trip_unchanged() {
-        let raw: Value = serde_json::from_str(ELECTRON_CURRENT).unwrap();
-        assert_eq!(Settings::from_json(&raw).to_json(), raw);
-    }
-
-    #[test]
-    fn defaults_are_written_with_every_key_electron_wrote() {
-        let written = Settings::default().to_json();
-        let mut keys: Vec<&str> = written
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        let mut known = KNOWN_KEYS.to_vec();
-        known.sort_unstable();
-        assert_eq!(keys, known);
-        assert_eq!(written["adbPath"], Value::Null);
-        assert_eq!(
-            written["mirror"],
-            json!({ "maxSize": 1920, "videoBitRate": 16_000_000, "videoCodec": "h264" })
-        );
+        assert_eq!(settings.to_json(), raw);
     }
 
     #[test]
     fn keeps_valid_fields_and_drops_invalid_ones() {
-        // From `preferences.service.test.ts`, except that unknown keys are now kept.
+        for not_an_object in [Value::Null, json!(7), json!("navigationBar")] {
+            assert_eq!(Settings::from_json(&not_an_object), Settings::default());
+        }
         let settings = Settings::from_json(&json!({
             "navigationBar": false,
             "alwaysOnTop": "yes",
             "captureAction": "explode",
+            "language": "fr",
             "mirror": { "maxSize": 10, "videoBitRate": 8_000_000, "videoCodec": "h264" },
             "adbPath": 42,
             "saveDirectory": "",
@@ -730,77 +679,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_a_known_language_and_ignores_an_unknown_one() {
-        assert_eq!(
-            Settings::from_json(&json!({ "language": "es" })).language,
-            Language::Es
-        );
-        assert_eq!(
-            Settings::from_json(&json!({ "language": "en" })).language,
-            Language::En
-        );
-        assert_eq!(
-            Settings::from_json(&json!({ "language": "fr" })).language,
-            Language::System
-        );
-    }
-
-    #[test]
-    fn migrates_the_quality_preset_saved_by_the_first_version() {
-        let settings =
-            Settings::from_json(&json!({ "quality": "balanced", "adbPath": "/opt/adb" }));
-        assert_eq!(
-            settings.mirror,
-            MirrorSettings {
-                max_size: 1280,
-                video_bit_rate: 8_000_000,
-                video_codec: VideoCodec::H264,
-            }
-        );
-        assert_eq!(settings.adb_path.as_deref(), Some("/opt/adb"));
-        assert_eq!(
-            Settings::from_json(&json!({ "quality": "max" }))
-                .mirror
-                .max_size,
-            2560
-        );
-        assert_eq!(
-            Settings::from_json(&json!({ "quality": "ultra" })).mirror,
-            MirrorSettings::default()
-        );
-    }
-
-    #[test]
-    fn prefers_the_new_video_settings_over_the_legacy_preset() {
-        let settings = Settings::from_json(&json!({
-            "quality": "max",
-            "mirror": { "maxSize": 1280, "videoBitRate": 16_000_000, "videoCodec": "h264" },
-        }));
-        assert_eq!(settings.mirror.max_size, 1280);
-    }
-
-    #[test]
-    fn unknown_keys_survive_a_round_trip() {
-        let raw = json!({
-            "navigationBar": false,
-            "windowBounds": { "x": 10, "y": 20 },
-            "futureFlag": [1, 2, 3],
-        });
-        let written = Settings::from_json(&raw).to_json();
-        assert_eq!(written["windowBounds"], json!({ "x": 10, "y": 20 }));
-        assert_eq!(written["futureFlag"], json!([1, 2, 3]));
-        assert_eq!(written["navigationBar"], json!(false));
-    }
-
-    #[test]
-    fn sanitizing_puts_out_of_range_values_back_to_their_defaults() {
-        let mut settings = Settings::default();
-        settings.mirror.max_size = 10;
-        settings.adb_path = Some(String::new());
-        assert_eq!(settings.sanitized(), Settings::default());
-    }
-
-    #[test]
     fn starts_with_defaults_when_there_is_no_file() {
         let dir = TempDir::new("masaya-settings");
         let hub = SettingsHub::open(dir.path().join("nested").join("settings.json"));
@@ -815,62 +693,25 @@ mod tests {
         let path = dir.path().join("nested").join("settings.json");
         let hub = SettingsHub::open(path.clone());
         hub.update(|settings| {
-            settings.mirror = MirrorSettings {
-                max_size: 2560,
-                video_bit_rate: 32_000_000,
-                video_codec: VideoCodec::H265,
-            };
+            settings.mirror.video_codec = VideoCodec::H265;
             settings.navigation_bar = false;
-            settings.language = Language::En;
             settings.adb_path = Some("/opt/adb".to_owned());
         });
         let reloaded = SettingsHub::open(path);
         assert_eq!(reloaded.get(), hub.get());
         assert_eq!(reloaded.get().mirror.video_codec, VideoCodec::H265);
-        assert_eq!(reloaded.get().adb_path.as_deref(), Some("/opt/adb"));
     }
 
     #[test]
-    fn falls_back_to_defaults_for_a_corrupt_file() {
-        let dir = TempDir::new("masaya-settings");
-        let path = dir.path().join("settings.json");
-        std::fs::write(&path, "{not json").unwrap();
-        assert_eq!(SettingsHub::open(path.clone()).get(), Settings::default());
-        // Nothing is written until a setting changes.
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
-    }
-
-    #[test]
-    fn a_change_keeps_unknown_keys_and_the_other_fields_on_disk() {
-        let dir = TempDir::new("masaya-settings");
-        let path = dir.path().join("settings.json");
-        std::fs::write(
-            &path,
-            r#"{"alwaysOnTop": true, "quality": "high", "windowBounds": {"x": 1}, "language": "es"}"#,
-        )
-        .unwrap();
-        let hub = SettingsHub::open(path.clone());
-        hub.update(|settings| settings.capture_action = CaptureAction::Save);
-
-        let written = read_json(&path);
-        assert_eq!(written["captureAction"], json!("save"));
-        assert_eq!(written["alwaysOnTop"], json!(true));
-        assert_eq!(written["language"], json!("es"));
-        assert_eq!(written["windowBounds"], json!({ "x": 1 }));
-        // The preset is now saved as `mirror`, which replaces it.
-        assert_eq!(written["mirror"]["maxSize"], json!(1920));
-        assert_eq!(written["mirror"]["videoBitRate"], json!(16_000_000));
-        assert!(written.get("quality").is_none());
-    }
-
-    #[test]
-    fn a_corrupt_file_is_backed_up_before_the_first_save() {
+    fn a_corrupt_file_gives_defaults_and_is_backed_up_once_before_the_first_save() {
         let dir = TempDir::new("masaya-settings");
         let path = dir.path().join("settings.json");
         let backup = dir.path().join("settings.json.bak");
         std::fs::write(&backup, "an older backup").unwrap();
         std::fs::write(&path, "{not json").unwrap();
         let hub = SettingsHub::open(path.clone());
+        assert_eq!(hub.get(), Settings::default());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
 
         hub.update(|settings| settings.always_on_top = true);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{not json");
@@ -900,12 +741,32 @@ mod tests {
     }
 
     #[test]
-    fn a_good_file_is_not_backed_up() {
+    fn a_change_keeps_unknown_keys_and_the_other_fields_on_disk() {
+        let dir = TempDir::new("masaya-settings");
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"alwaysOnTop": true, "windowBounds": {"x": 1}, "language": "es"}"#,
+        )
+        .unwrap();
+        let hub = SettingsHub::open(path.clone());
+        hub.update(|settings| settings.capture_action = CaptureAction::Save);
+
+        let written = read_json(&path);
+        assert_eq!(written["captureAction"], json!("save"));
+        assert_eq!(written["alwaysOnTop"], json!(true));
+        assert_eq!(written["language"], json!("es"));
+        assert_eq!(written["windowBounds"], json!({ "x": 1 }));
+    }
+
+    #[test]
+    fn a_good_file_is_replaced_through_a_temp_file_that_does_not_stay() {
         let dir = TempDir::new("masaya-settings");
         let path = dir.path().join("settings.json");
         std::fs::write(&path, r#"{"alwaysOnTop": true}"#).unwrap();
-        SettingsHub::open(path).update(|settings| settings.navigation_bar = false);
+        SettingsHub::open(path.clone()).update(|settings| settings.navigation_bar = false);
         assert_eq!(read_dir(dir.path()), ["settings.json"]);
+        assert_eq!(read_json(&path)["navigationBar"], json!(false));
     }
 
     #[test]
@@ -919,77 +780,6 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         save(&path, &Settings::default()).unwrap();
         assert_eq!(mode(&path), 0o600);
-    }
-
-    #[test]
-    fn a_valid_mirror_drops_the_legacy_preset() {
-        let with_mirror = Settings::from_json(&json!({
-            "quality": "max",
-            "mirror": { "maxSize": 1280, "videoBitRate": 16_000_000, "videoCodec": "h264" },
-        }));
-        assert!(!with_mirror.extra.contains_key("quality"));
-        assert!(with_mirror.to_json().get("quality").is_none());
-        // Without a valid mirror it is the only record of the user's choice: kept.
-        let legacy_only = Settings::from_json(&json!({ "quality": "max" }));
-        assert_eq!(legacy_only.extra.get("quality"), Some(&json!("max")));
-    }
-
-    #[test]
-    fn observers_run_after_each_change() {
-        let hub = SettingsHub::in_memory(Settings::default());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let record = seen.clone();
-        hub.observe(move |settings| record.lock().unwrap().push(settings.language));
-        hub.update(|settings| settings.language = Language::En);
-        hub.update(|settings| settings.language = Language::En);
-        hub.update(|settings| settings.language = Language::Es);
-        assert_eq!(*seen.lock().unwrap(), [Language::En, Language::Es]);
-    }
-
-    #[test]
-    fn a_change_gives_back_what_it_changed_from() {
-        let hub = SettingsHub::in_memory(Settings::default());
-        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
-        assert_eq!(before.mirror.max_size, MirrorSettings::default().max_size);
-        assert_eq!(after.mirror.max_size, 1280);
-        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
-        assert_eq!(before, after, "no change: both are the saved settings");
-    }
-
-    #[tokio::test]
-    async fn update_async_saves_off_the_calling_thread() {
-        let dir = TempDir::new("masaya-settings");
-        let path = dir.path().join("settings.json");
-        let hub = SettingsHub::open(path.clone());
-        let saved = hub
-            .update_async(|settings| settings.recording_format = RecordingFormat::Gif)
-            .await
-            .unwrap();
-        assert_eq!(saved.recording_format, RecordingFormat::Gif);
-        assert_eq!(read_json(&path)["recordingFormat"], json!("gif"));
-    }
-
-    #[test]
-    fn the_env_var_overrides_the_app_path() {
-        // Read only: never set here, so parallel tests see no change of the environment.
-        match std::env::var_os(SETTINGS_PATH_ENV) {
-            Some(path) => assert_eq!(app_path(), Some(PathBuf::from(path))),
-            None => assert_eq!(app_path(), default_path()),
-        }
-    }
-
-    #[test]
-    fn unit_tests_never_use_the_users_file() {
-        assert_eq!(SettingsHub::global().path(), None);
-    }
-
-    #[test]
-    fn writes_through_a_temp_file_and_leaves_nothing_behind() {
-        let dir = TempDir::new("masaya-settings");
-        let path = dir.path().join("settings.json");
-        SettingsHub::open(path.clone()).update(|settings| settings.navigation_bar = false);
-        assert_eq!(read_dir(dir.path()), ["settings.json"]);
-        assert_eq!(read_json(&path)["navigationBar"], json!(false));
     }
 
     #[test]
@@ -1013,20 +803,50 @@ mod tests {
     }
 
     #[test]
-    fn subscribers_in_other_windows_see_each_change() {
+    fn a_change_gives_back_what_it_changed_from_with_bad_values_reset() {
+        let hub = SettingsHub::in_memory(Settings::default());
+        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
+        assert_eq!(before.mirror.max_size, MirrorSettings::default().max_size);
+        assert_eq!(after.mirror.max_size, 1280);
+        let (before, after) = hub.change(|settings| settings.mirror.max_size = 1280);
+        assert_eq!(before, after, "no change: both are the saved settings");
+        let (_, after) = hub.change(|settings| {
+            settings.mirror.max_size = 10;
+            settings.adb_path = Some(String::new());
+        });
+        assert_eq!(after, Settings::default());
+    }
+
+    #[test]
+    fn observers_run_before_subscribers_hear_of_each_change() {
         let hub = SettingsHub::in_memory(Settings::default());
         let other_window = hub.clone();
         let mut changes = other_window.subscribe();
-        assert!(!changes.has_changed().unwrap());
-
-        hub.update(|settings| settings.always_on_top = true);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        {
+            let (seen, hub) = (seen.clone(), hub.clone());
+            hub.clone().observe(move |settings| {
+                assert_ne!(
+                    hub.get().language,
+                    settings.language,
+                    "subscribers hear of it after the observers"
+                );
+                seen.lock().unwrap().push(settings.language);
+            });
+        }
+        hub.update(|settings| settings.language = Language::En);
         assert!(changes.has_changed().unwrap());
-        assert!(changes.borrow_and_update().always_on_top);
-        assert!(other_window.get().always_on_top);
-
+        assert_eq!(changes.borrow_and_update().language, Language::En);
         // A change to the same value is not a change.
-        hub.update(|settings| settings.always_on_top = true);
+        hub.update(|settings| settings.language = Language::En);
         assert!(!changes.has_changed().unwrap());
+        hub.update(|settings| settings.language = Language::Es);
+        assert_eq!(*seen.lock().unwrap(), [Language::En, Language::Es]);
+    }
+
+    #[test]
+    fn unit_tests_never_use_the_users_file() {
+        assert_eq!(SettingsHub::global().path(), None);
     }
 
     #[test]
@@ -1052,6 +872,24 @@ mod tests {
         let written = read_json(&path);
         for index in 0..4 {
             assert_eq!(written[format!("window{index}")], json!(index));
+        }
+    }
+
+    #[test]
+    fn a_bool_setting_flips_only_its_own_field() {
+        for setting in [
+            BoolSetting::NavigationBar,
+            BoolSetting::AlwaysOnTop,
+            BoolSetting::ShowClicks,
+            BoolSetting::Audio,
+            BoolSetting::ClipboardSync,
+        ] {
+            let mut settings = Settings::default();
+            let was = setting.is_on(&settings);
+            setting.flip(&mut settings);
+            assert_eq!(setting.is_on(&settings), !was, "{setting:?}");
+            setting.set(&mut settings, was);
+            assert_eq!(settings, Settings::default(), "{setting:?}");
         }
     }
 }

@@ -1,5 +1,4 @@
-//! Recording a mirror (ports `useRecording.ts`): the record button starts and stops it, as an
-//! MP4 or a GIF as the `recordingFormat` setting says, and the user picks where the file goes.
+//! Recording a mirror: the record button starts and stops it, as an MP4 or a GIF as the `recordingFormat` setting says, and the user picks where the file goes.
 //! It also ends, and is saved the same way, when the phone rotates, at its size limit and when
 //! the stream drops. A window that closes while recording saves it without asking, in the
 //! folder last saved to (or the Desktop).
@@ -20,19 +19,9 @@ use crate::macos::recorder::{self, Recorded, Recorder, Writer, save_in_backgroun
 use crate::media::{End, Saved, stamp_now};
 use crate::mirror::sink::{self, RecordSink};
 use crate::screens::capture::ask_where;
+use crate::screens::overlays::StatusLine;
 use crate::settings::{RecordingFormat, SettingsHub};
 use crate::tempfiles::{TempFile, TempKind, move_into, move_to};
-
-/// How the toolbar's status line is told what happens.
-#[derive(Clone)]
-pub struct Status {
-    /// A passing message.
-    pub show: Rc<dyn Fn(&str)>,
-    /// A message that stays until the next one.
-    pub hold: Rc<dyn Fn(&str)>,
-    /// No message.
-    pub clear: Rc<dyn Fn()>,
-}
 
 type Finished = oneshot::Receiver<Result<Recorded, String>>;
 
@@ -44,8 +33,7 @@ enum StopStatus {
     Show(Key),
 }
 
-/// A GIF still has to be made; a video says when it hit the limit. A full GIF just ends, as it
-/// did in Electron.
+/// A GIF still has to be made; a video says when it hit the limit. A full GIF just ends.
 fn status_after_stop(saved: Saved, why: End) -> Option<StopStatus> {
     match (saved, why) {
         (Saved::Gif, _) => Some(StopStatus::Hold(Key::MakingGif)),
@@ -116,12 +104,12 @@ pub struct Recordings {
     on: Signal<bool>,
     next_id: Rc<Cell<u64>>,
     owner: Owner,
-    status: Status,
+    status: StatusLine,
 }
 
 impl Recordings {
     /// Under the current owner (call it while the screen's component runs).
-    pub fn new(status: Status) -> Self {
+    pub fn new(status: StatusLine) -> Self {
         Self {
             active: Rc::default(),
             on: signal(false),
@@ -173,7 +161,7 @@ impl Recordings {
             Ok(recording) => recording,
             Err(error) => {
                 log::error!("recording: could not start: {error}");
-                return (self.status.show)(t(Key::RecordingSaveFailed));
+                return self.status.show(t(Key::RecordingSaveFailed));
             }
         };
         let recorder::Recording {
@@ -196,7 +184,7 @@ impl Recordings {
             finished: Some(finished),
         });
         self.on.set(true);
-        (self.status.hold)(t(Key::Recording));
+        self.status.hold(t(Key::Recording));
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {
@@ -230,8 +218,8 @@ impl Recordings {
             log::warn!("recording: ended by a failure");
         }
         match status_after_stop(saved, why) {
-            Some(StopStatus::Hold(key)) => (self.status.hold)(t(key)),
-            Some(StopStatus::Show(key)) => (self.status.show)(t(key)),
+            Some(StopStatus::Hold(key)) => self.status.hold(t(key)),
+            Some(StopStatus::Show(key)) => self.status.show(t(key)),
             None => {}
         }
         let Some(finished) = finished else { return };
@@ -240,14 +228,14 @@ impl Recordings {
             spawn(async move {
                 match finished.await {
                     Ok(Ok(Recorded::Saved(file))) => this.save(TempFile::new(file), saved).await,
-                    Ok(Ok(Recorded::Empty)) => (this.status.show)(t(Key::RecordingEmpty)),
+                    Ok(Ok(Recorded::Empty)) => this.status.show(t(Key::RecordingEmpty)),
                     Ok(Err(error)) => {
                         log::warn!("recording: could not be closed: {error}");
-                        (this.status.show)(t(Key::RecordingSaveFailed));
+                        this.status.show(t(Key::RecordingSaveFailed));
                     }
                     Err(_) => {
                         log::error!("recording: its thread ended without a file");
-                        (this.status.show)(t(Key::RecordingSaveFailed));
+                        this.status.show(t(Key::RecordingSaveFailed));
                     }
                 }
             })
@@ -259,7 +247,7 @@ impl Recordings {
     async fn save(&self, file: TempFile, saved: Saved) {
         let Some(target) = ask_where(saved, Key::SaveRecordingTitle).await else {
             drop(blocking(move || drop(file)));
-            return (self.status.clear)();
+            return self.status.clear();
         };
         let message = match blocking(move || move_to(file.path(), &target)).await {
             Ok(Ok(())) if saved == Saved::Gif => Key::GifSaved,
@@ -273,7 +261,7 @@ impl Recordings {
                 Key::RecordingSaveFailed
             }
         };
-        (self.status.show)(t(message));
+        self.status.show(t(message));
     }
 }
 
@@ -287,13 +275,14 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
+    use crate::screens::test_support::{
+        one_at_a_time, recorded_status, shown, wait_for_status, wait_until,
+    };
     use crate::settings::test_dir::TempDir;
     use crate::test_support::{PPS, SPS, h264, keyframe};
 
-    static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static KEY: Mutex<String> = Mutex::new(String::new());
     static FORMAT: Mutex<RecordingFormat> = Mutex::new(RecordingFormat::Video);
-    static START: Mutex<()> = Mutex::new(());
     const RECORD: &str = "Grabar (prueba)";
     const DROP_STREAM: &str = "Cortar (prueba)";
     const CLOSE: &str = "Cerrar (prueba)";
@@ -305,12 +294,7 @@ mod tests {
             .child(when(
                 move || open.get(),
                 move || {
-                    let shown = |message: &str| SHOWN.lock().unwrap().push(message.to_owned());
-                    let recordings = Recordings::new(Status {
-                        show: Rc::new(shown),
-                        hold: Rc::new(shown),
-                        clear: Rc::new(|| {}),
-                    });
+                    let recordings = Recordings::new(recorded_status());
                     let (dropped, recording) = (recordings.clone(), recordings.is_recording());
                     view()
                         .child(text(move || format!("grabando {}", recording.get())))
@@ -336,19 +320,19 @@ mod tests {
             )
     }
 
-    fn start(key: &str) -> (Headless, std::sync::MutexGuard<'static, ()>) {
-        let started = start_without_frames(key);
+    fn start(key: &str, format: RecordingFormat) -> (Headless, std::sync::MutexGuard<'static, ()>) {
+        let started = start_without_frames(key, format);
         sink::registry().frame(key, keyframe(0));
         started
     }
 
-    fn start_without_frames(key: &str) -> (Headless, std::sync::MutexGuard<'static, ()>) {
-        let guard = START
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        SHOWN.lock().unwrap().clear();
+    fn start_without_frames(
+        key: &str,
+        format: RecordingFormat,
+    ) -> (Headless, std::sync::MutexGuard<'static, ()>) {
+        let guard = one_at_a_time();
         *KEY.lock().unwrap() = key.to_owned();
-        *FORMAT.lock().unwrap() = RecordingFormat::Video;
+        *FORMAT.lock().unwrap() = format;
         sink::registry().open(key);
         sink::registry().configure(key, &h264(&[SPS, PPS]));
         let mut app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();
@@ -362,45 +346,38 @@ mod tests {
         }
     }
 
-    fn wait_for_status(app: &mut Headless, expected: &str) {
-        for _ in 0..300 {
-            if SHOWN.lock().unwrap().iter().any(|shown| shown == expected) {
-                return;
-            }
-            app.idle(Duration::from_millis(10)).unwrap();
-        }
-        panic!("never shown: {expected}; shown {:?}", SHOWN.lock().unwrap());
-    }
-
     fn is_mp4(path: &std::path::Path) -> bool {
         std::fs::read(path).is_ok_and(|bytes| bytes.len() > 8 && &bytes[4..8] == b"ftyp")
     }
 
     #[test]
-    fn a_stopped_recording_is_saved_where_the_user_says() {
-        let (mut app, _guard) = start("recording-test#stop");
+    fn a_stopped_recording_is_saved_where_the_user_says_even_of_a_still_screen() {
+        let (mut app, _guard) = start("recording-test#stop", RecordingFormat::Video);
         let dir = TempDir::new("recording");
-        let target = dir.path().join("mine.mp4");
-        app.on_pick_save_path(Some(target.clone())).unwrap();
+        let moving = dir.path().join("moving.mp4");
+        app.on_pick_save_path(Some(moving.clone())).unwrap();
         app.press(RECORD).unwrap();
         app.wait_for("grabando true").unwrap();
-        assert!(
-            SHOWN
-                .lock()
-                .unwrap()
-                .contains(&t(Key::Recording).to_owned())
-        );
+        assert!(shown().contains(&t(Key::Recording).to_owned()));
         pump_frames_after_the_start("recording-test#stop");
         app.press(RECORD).unwrap();
         wait_for_status(&mut app, t(Key::VideoSaved));
-        assert!(is_mp4(&target));
+        assert!(is_mp4(&moving));
         app.wait_for("grabando false").unwrap();
+
+        let still = dir.path().join("still.mp4");
+        app.on_pick_save_path(Some(still.clone())).unwrap();
+        app.press(RECORD).unwrap();
+        app.wait_for("grabando true").unwrap();
+        app.idle(Duration::from_millis(100)).unwrap();
+        app.press(RECORD).unwrap();
+        app.wait_for("grabando false").unwrap();
+        assert!(wait_until(&mut app, |_| is_mp4(&still)));
     }
 
     #[test]
     fn a_gif_is_made_then_saved() {
-        let (mut app, _guard) = start("recording-test#gif");
-        *FORMAT.lock().unwrap() = RecordingFormat::Gif;
+        let (mut app, _guard) = start("recording-test#gif", RecordingFormat::Gif);
         let dir = TempDir::new("recording");
         let target = dir.path().join("mine.gif");
         app.on_pick_save_path(Some(target.clone())).unwrap();
@@ -409,7 +386,7 @@ mod tests {
         pump_frames_after_the_start("recording-test#gif");
         app.press(RECORD).unwrap();
         wait_for_status(&mut app, t(Key::GifSaved));
-        let shown = SHOWN.lock().unwrap().clone();
+        let shown = shown();
         let making = shown.iter().position(|shown| shown == t(Key::MakingGif));
         let saved = shown.iter().position(|shown| shown == t(Key::GifSaved));
         assert!(making.is_some() && making < saved, "{shown:?}");
@@ -417,23 +394,8 @@ mod tests {
     }
 
     #[test]
-    fn a_still_screen_records_what_it_showed_at_the_press() {
-        let (mut app, _guard) = start("recording-test#still");
-        let dir = TempDir::new("recording");
-        let target = dir.path().join("still.mp4");
-        app.on_pick_save_path(Some(target.clone())).unwrap();
-        app.press(RECORD).unwrap();
-        app.wait_for("grabando true").unwrap();
-        app.idle(Duration::from_millis(100)).unwrap();
-        app.press(RECORD).unwrap();
-        wait_for_status(&mut app, t(Key::VideoSaved));
-        assert!(is_mp4(&target));
-    }
-
-    #[test]
     fn a_recording_of_a_stream_that_never_showed_a_frame_says_so_and_saves_nothing() {
-        let (mut app, _guard) = start_without_frames("recording-test#empty");
-        *FORMAT.lock().unwrap() = RecordingFormat::Gif;
+        let (mut app, _guard) = start_without_frames("recording-test#empty", RecordingFormat::Gif);
         let dir = TempDir::new("recording");
         app.on_pick_save_path(Some(dir.path().join("never.gif")))
             .unwrap();
@@ -462,7 +424,7 @@ mod tests {
 
     #[test]
     fn the_stream_dropping_ends_the_recording_and_saves_it() {
-        let (mut app, _guard) = start("recording-test#drop");
+        let (mut app, _guard) = start("recording-test#drop", RecordingFormat::Video);
         let dir = TempDir::new("recording");
         let target = dir.path().join("dropped.mp4");
         app.on_pick_save_path(Some(target.clone())).unwrap();
@@ -475,7 +437,7 @@ mod tests {
 
     #[test]
     fn a_window_closed_while_recording_saves_it_in_the_last_folder() {
-        let (mut app, _guard) = start("recording-test#close");
+        let (mut app, _guard) = start("recording-test#close", RecordingFormat::Video);
         let dir = TempDir::new("recording");
         let folder = dir.path().to_string_lossy().into_owned();
         SettingsHub::global().update(|settings| settings.save_directory = Some(folder));

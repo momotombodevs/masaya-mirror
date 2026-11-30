@@ -9,12 +9,11 @@ use nsh_base::{button, theme};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
-use crate::copy;
-use crate::i18n::{Key, t};
-use crate::screens::secondary_button;
+use crate::i18n::{self, Key, t};
+use crate::screens::ui::{self, Problem};
 use crate::screens::wifi::wifi_panel;
 use crate::source::DeviceSource;
-use crate::state::{DeviceRow, DevicesView, ViewKind};
+use crate::state::{DeviceRow, DevicesKind, DevicesView};
 use crate::store::DevicesStore;
 
 const ADB_DOWNLOAD_URL: &str = "https://developer.android.com/tools/releases/platform-tools";
@@ -24,17 +23,17 @@ const UNAVAILABLE_OPACITY: f32 = 0.6;
 
 /// The list screen. `mirroring` holds the phones whose mirror window is open (their rows say
 /// so); `wifi_open` shows the Wi-Fi panel over the list; `on_open` gets a phone that can be
-/// mirrored (its id and label). Pairing, disconnecting and choosing adb go through `source`.
+/// mirrored. Pairing, disconnecting and choosing adb go through `source`.
 pub fn devices_screen(
     store: DevicesStore,
     source: Arc<dyn DeviceSource>,
     mirroring: Signal<BTreeSet<String>>,
     wifi_open: Signal<bool>,
-    on_open: impl Fn(String, String) + 'static,
+    on_open: impl Fn(&DeviceRow) + 'static,
 ) -> impl IntoElement {
     let state = store.view();
     let kind = computed(move || state.with(DevicesView::kind));
-    let on_open = Rc::new(on_open);
+    let on_open: Rc<dyn Fn(&DeviceRow)> = Rc::new(on_open);
     let on_retry = {
         let store = store.clone();
         move || store.retry()
@@ -101,41 +100,49 @@ pub fn devices_screen(
     // The screen reader hears each change of state (not each refresh).
     effect(move || {
         let message = match kind.get() {
-            ViewKind::Loading => t(Key::Loading).to_owned(),
-            ViewKind::Empty => t(Key::EmptyTitle).to_owned(),
-            ViewKind::Error => t(Key::ListFailed).to_owned(),
-            ViewKind::Ready => {
-                copy::devices_announcement(state.with_untracked(|view| view.rows().len()))
+            DevicesKind::Loading => t(Key::Loading).to_owned(),
+            DevicesKind::Empty => t(Key::EmptyTitle).to_owned(),
+            DevicesKind::Error => t(Key::ListFailed).to_owned(),
+            DevicesKind::Ready => {
+                i18n::devices_announcement(state.with_untracked(|view| view.rows().len()))
             }
         };
         announce_for_accessibility(message);
+    });
+    on_key("escape", move |_| {
+        if wifi_open.get_untracked() {
+            wifi_open.set(false);
+        }
     });
 
     view()
         .flex_1()
         .bg(move || theme().background)
-        .child(header())
+        .child(ui::panel_header(Key::Devices, None))
         .child(when(
             move || adb_failure.with(Option::is_some),
-            move || failure_line(adb_failure),
+            move || {
+                view().px_4().pt_3().child(ui::error_text(move || {
+                    adb_failure.with(|failure| failure.clone().unwrap_or_default())
+                }))
+            },
         ))
         .child(dynamic(move || match kind.get() {
-            ViewKind::Loading => centered().child(muted(t(Key::Loading))).into_element(),
-            ViewKind::Empty => centered()
-                .child(title(t(Key::EmptyTitle)))
-                .child(muted(t(Key::EmptyHint)))
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .child(action(t(Key::ConnectWifi), show_wifi))
-                        .child(secondary_button(t(Key::Refresh), on_retry.clone())),
-                )
+            DevicesKind::Loading => ui::centered()
+                .child(ui::muted(t(Key::Loading)))
                 .into_element(),
-            ViewKind::Error => {
-                error_message(state, on_retry.clone(), on_choose_adb.clone()).into_element()
+            DevicesKind::Empty => ui::centered()
+                .child(ui::title(Key::EmptyTitle).text_center())
+                .child(ui::muted(t(Key::EmptyHint)).text_center())
+                .child(ui::actions([
+                    ui::primary_button(t(Key::ConnectWifi), show_wifi).into_element(),
+                    ui::secondary_button(t(Key::Refresh), on_retry.clone()).into_element(),
+                ]))
+                .into_element(),
+            DevicesKind::Error => {
+                list_problem(state, on_retry.clone(), on_choose_adb.clone()).into_element()
             }
-            ViewKind::Ready => {
+            DevicesKind::Ready => {
                 let (on_open, on_disconnect) = (on_open.clone(), on_disconnect.clone());
                 scroll()
                     .flex_1()
@@ -160,7 +167,7 @@ pub fn devices_screen(
                                 view()
                                     .items_center()
                                     .pt_2()
-                                    .child(link(t(Key::ConnectWifi), show_wifi)),
+                                    .child(ui::link_button(t(Key::ConnectWifi), show_wifi)),
                             ),
                     )
                     .into_element()
@@ -179,130 +186,46 @@ pub fn devices_screen(
         ))
 }
 
-fn failure_line(failure: Signal<Option<String>>) -> impl IntoElement {
-    view().px_4().pt_3().child(
-        text(move || failure.with(|failure| failure.clone().unwrap_or_default()))
-            .role(AccessibilityRole::Alert)
-            .text_size(px(13.0))
-            .text_color(move || theme().destructive),
-    )
-}
-
-fn header() -> impl IntoElement {
-    view()
-        .p_4()
-        .border_b_1()
-        .border_b_color(move || theme().border)
-        .child(
-            text(t(Key::DevicesTitle))
-                .role(AccessibilityRole::Header)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(18.0))
-                .text_color(move || theme().foreground),
-        )
-}
-
-fn centered() -> View {
-    view()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .p_6()
-}
-
-fn title(copy: &'static str) -> Text {
-    text(copy)
-        .role(AccessibilityRole::Header)
-        .text_center()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(move || theme().foreground)
-}
-
-fn muted(copy: &'static str) -> Text {
-    text(copy)
-        .text_center()
-        .text_color(move || theme().muted_foreground)
-}
-
-/// A missing adb offers to download it or pick one; any other failure shows a fixed header and
+/// A missing adb offers to download it or pick one; any other failure shows a fixed title and
 /// adb's detail. Both can try again.
-fn error_message(
+fn list_problem(
     state: Signal<DevicesView>,
     on_retry: impl Fn() + Clone + 'static,
     on_choose_adb: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let error = computed(move || state.with(DevicesView::error));
     let missing_adb =
-        move || error.with(|error| error.as_ref().is_some_and(|error| error.missing_adb));
+        computed(move || error.with(|error| error.as_ref().is_some_and(|error| error.missing_adb)));
     dynamic(move || {
-        if missing_adb() {
+        let problem = if missing_adb.get() {
             let on_choose_adb = on_choose_adb.clone();
-            centered()
-                .role(AccessibilityRole::Alert)
-                .child(title(t(Key::AdbMissingTitle)))
-                .child(muted(t(Key::AdbNotFound)).max_w(px(420.0)))
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap_2()
-                        .child(action(t(Key::AdbDownload), || {
-                            drop(open_url(ADB_DOWNLOAD_URL));
-                        }))
-                        .child(secondary_button(t(Key::AdbChoose), move || on_choose_adb()))
-                        .child(secondary_button(t(Key::Retry), on_retry.clone())),
-                )
-                .into_element()
-        } else {
-            centered()
-                .role(AccessibilityRole::Alert)
-                .child(
-                    text(t(Key::ListFailed))
-                        .text_center()
-                        .text_color(move || theme().destructive),
-                )
-                .child(
-                    text(move || {
-                        error.with(|error| {
-                            error.as_ref().map(|e| e.detail.clone()).unwrap_or_default()
-                        })
+            Problem {
+                title: Key::AdbMissingTitle,
+                detail: computed(String::new),
+                hint: Some(Key::AdbNotFound),
+                alert: true,
+                actions: vec![
+                    ui::primary_button(t(Key::AdbDownload), || {
+                        drop(open_url(ADB_DOWNLOAD_URL));
                     })
-                    .text_center()
-                    .text_size(px(12.0))
-                    .text_color(move || theme().muted_foreground),
-                )
-                .child(action(t(Key::Retry), on_retry.clone()))
-                .into_element()
-        }
+                    .into_element(),
+                    ui::secondary_button(t(Key::AdbChoose), move || on_choose_adb()).into_element(),
+                    ui::secondary_button(t(Key::Retry), on_retry.clone()).into_element(),
+                ],
+            }
+        } else {
+            Problem {
+                title: Key::ListFailed,
+                detail: computed(move || {
+                    error.with(|error| error.as_ref().map(|e| e.detail.clone()).unwrap_or_default())
+                }),
+                hint: None,
+                alert: true,
+                actions: vec![ui::primary_button(t(Key::Retry), on_retry.clone()).into_element()],
+            }
+        };
+        ui::problem(problem).into_element()
     })
-}
-
-fn link(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
-    button()
-        .on_press(on_press)
-        .px_2()
-        .py_1()
-        .active(|s| s.opacity(0.6))
-        .child(
-            text(label)
-                .text_size(px(13.0))
-                .text_color(move || theme().primary),
-        )
-        .into_element()
-}
-
-fn action(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
-    button()
-        .on_press(on_press)
-        .px_4()
-        .py_2()
-        .rounded(move || theme().radius)
-        .bg(move || theme().primary)
-        .active(|s| s.opacity(0.6))
-        .child(text(label).text_color(move || theme().primary_foreground))
-        .into_element()
 }
 
 /// A phone. Its bindings follow the row, so a phone that becomes authorized turns openable in
@@ -311,7 +234,7 @@ fn device_row(
     row: ReadSignal<DeviceRow>,
     mirroring: Signal<BTreeSet<String>>,
     disconnecting: Signal<BTreeSet<String>>,
-    on_open: Rc<dyn Fn(String, String)>,
+    on_open: Rc<dyn Fn(&DeviceRow)>,
     on_disconnect: Rc<dyn Fn(String)>,
 ) -> impl IntoElement {
     let pending = move || row.with(|row| disconnecting.with(|ids| ids.contains(&row.id)));
@@ -324,28 +247,14 @@ fn device_row(
             move || row.with(DeviceRow::disconnectable),
             move || {
                 let on_disconnect = on_disconnect.clone();
-                button()
-                    .accessibility_label(move || {
-                        Some(SharedString::from(
-                            row.with(|row| copy::disconnect_label(&row.label)),
-                        ))
-                    })
-                    .disabled(pending)
-                    .on_press(move || on_disconnect(row.with_untracked(|row| row.id.clone())))
-                    .flex_shrink_0()
-                    .px_3()
-                    .py_2()
-                    .rounded(move || theme().radius)
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .hover(|s| s.bg(theme().accent))
-                    .active(|s| s.opacity(0.6))
-                    .disabled_style(|s| s.opacity(0.35))
-                    .child(
-                        text(t(Key::Disconnect))
-                            .text_size(px(12.0))
-                            .text_color(move || theme().foreground),
-                    )
+                ui::secondary_button(t(Key::Disconnect), move || {
+                    on_disconnect(row.with_untracked(|row| row.id.clone()))
+                })
+                .accessibility_label(move || {
+                    Some(SharedString::from(row.with(DeviceRow::disconnect_label)))
+                })
+                .disabled(pending)
+                .flex_shrink_0()
             },
         ))
 }
@@ -353,7 +262,7 @@ fn device_row(
 fn open_button(
     row: ReadSignal<DeviceRow>,
     mirroring: Signal<BTreeSet<String>>,
-    on_open: Rc<dyn Fn(String, String)>,
+    on_open: Rc<dyn Fn(&DeviceRow)>,
 ) -> impl IntoElement {
     let openable = move || row.with(DeviceRow::openable);
     let open = move || row.with(|row| mirroring.with(|open| open.contains(&row.id)));
@@ -364,16 +273,14 @@ fn open_button(
         .disabled(move || !pressable())
         .accessibility_label(move || {
             Some(SharedString::from(if open() {
-                row.with(|row| copy::mirroring_label(&row.label))
+                row.with(DeviceRow::mirroring_label)
             } else {
                 row.with(DeviceRow::accessibility_label)
             }))
         })
         .on_press(move || {
             if pressable() {
-                let row = row.get_untracked();
-                let title = row.window_title();
-                on_open(row.id, title);
+                row.with_untracked(|row| on_open(row));
             }
         })
         .flex_1()
@@ -390,7 +297,8 @@ fn open_button(
                 UNAVAILABLE_OPACITY
             }
         })
-        .active(|s| s.bg(move || theme().muted))
+        .hover(|s| s.bg(theme().accent))
+        .active(|s| s.bg(theme().muted))
         .child(
             view()
                 .flex_row()
@@ -416,9 +324,7 @@ fn open_button(
                 .child(when(
                     move || !open(),
                     move || {
-                        text(move || row.with(DeviceRow::status_text))
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground)
+                        ui::muted(move || row.with(DeviceRow::status_text)).text_size(px(ui::SMALL))
                     },
                 )),
         )
@@ -427,16 +333,15 @@ fn open_button(
             move || {
                 text(move || row.with(|row| row.id.clone()))
                     .number_of_lines(1)
-                    .text_size(px(11.0))
+                    .text_size(px(ui::CAPTION))
                     .text_color(move || theme().muted_foreground.opacity(0.7))
             },
         ))
         .child(when(
             move || row.with(|row| row.hint().is_some()),
             move || {
-                text(move || row.with(|row| row.hint().unwrap_or_default()))
-                    .text_size(px(12.0))
-                    .text_color(move || theme().muted_foreground)
+                ui::muted(move || row.with(|row| row.hint().unwrap_or_default()))
+                    .text_size(px(ui::SMALL))
             },
         ))
 }
@@ -450,9 +355,7 @@ fn connection_chip(row: ReadSignal<DeviceRow>) -> impl IntoElement {
         .border_1()
         .border_color(move || theme().border)
         .child(
-            text(move || row.with(|row| row.connection().text()))
-                .text_size(px(11.0))
-                .text_color(move || theme().muted_foreground),
+            ui::muted(move || row.with(|row| row.connection().text())).text_size(px(ui::CAPTION)),
         )
 }
 
@@ -467,19 +370,10 @@ fn mirroring_badge() -> impl IntoElement {
         .py(px(2.0))
         .rounded_full()
         .bg(move || theme().muted)
-        .child(
-            view()
-                .size(px(6.0))
-                .rounded_full()
-                // nsh-base has no success token: an app theme may name one, else chart 2.
-                .bg(move || {
-                    let theme = theme();
-                    theme.color("success").unwrap_or(theme.chart_2)
-                }),
-        )
+        .child(view().size(px(6.0)).rounded_full().bg(ui::success_color))
         .child(
             text(t(Key::Mirroring))
-                .text_size(px(11.0))
+                .text_size(px(ui::CAPTION))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )

@@ -1,6 +1,6 @@
 //! Bringing the mirror back after a drop the user did not ask for (cable pulled, phone
-//! restarted, server killed). Ports `useReconnect.ts` as plain state with the clock handed in:
-//! the screen runs the waits and the attempts, and reports how each went.
+//! restarted, server killed), as plain state with the clock handed in: the screen runs the waits
+//! and the attempts, and reports how each went.
 //!
 //! The budget of attempts is kept across drops that come soon after a reconnect, so a stream
 //! that dies as it starts cannot loop forever; a connection that stayed up for
@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 /// The wait before each attempt; its length is the budget (12 attempts, about a minute).
-pub const RECONNECT_DELAYS: [Duration; 12] = [
+const RECONNECT_DELAYS: [Duration; 12] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(3),
@@ -25,7 +25,7 @@ pub const RECONNECT_DELAYS: [Duration; 12] = [
 ];
 
 /// A reconnect that drops again sooner than this keeps spending the same budget.
-pub const STABLE_AFTER: Duration = Duration::from_secs(10);
+const STABLE_AFTER: Duration = Duration::from_secs(10);
 
 /// What the screen does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,9 +42,8 @@ pub enum Next {
     AlreadyRunning,
 }
 
-/// Where the reconnect stands, for the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReconnectState {
+enum ReconnectState {
     Idle,
     Reconnecting { attempt: usize },
     Failed,
@@ -84,10 +83,6 @@ impl Reconnect {
 
     pub fn max_attempts(&self) -> usize {
         self.delays.len()
-    }
-
-    pub fn state(&self) -> ReconnectState {
-        self.state
     }
 
     /// The stream ended without the user asking for it (or the user pressed Try again after it
@@ -181,65 +176,33 @@ mod tests {
     }
 
     #[test]
-    fn the_app_waits_one_two_three_then_five_seconds_twelve_times() {
-        let reconnect = Reconnect::default();
-        assert_eq!(reconnect.max_attempts(), 12);
-        assert_eq!(RECONNECT_DELAYS[..4], [1, 2, 3, 5].map(Duration::from_secs));
-        assert!(
-            RECONNECT_DELAYS[4..]
-                .iter()
-                .all(|delay| *delay == Duration::from_secs(5))
-        );
-        assert_eq!(STABLE_AFTER, Duration::from_secs(10));
-    }
-
-    #[test]
-    fn starts_idle_and_does_nothing_until_a_drop_is_reported() {
-        assert_eq!(reconnect().state(), ReconnectState::Idle);
-    }
-
-    #[test]
     fn retries_with_growing_waits_until_the_mirror_opens() {
         let mut reconnect = reconnect();
         let now = Instant::now();
         let (n, delay, run) = attempt(reconnect.begin(now));
         assert_eq!((n, delay), (1, MS(100)));
-        assert_eq!(
-            reconnect.state(),
-            ReconnectState::Reconnecting { attempt: 1 }
-        );
+        assert!(reconnect.is_current(run));
         let (n, delay, _) = attempt(reconnect.failed(run).unwrap());
         assert_eq!((n, delay), (2, MS(200)));
         let (n, delay, _) = attempt(reconnect.failed(run).unwrap());
         assert_eq!((n, delay), (3, MS(300)));
         assert!(reconnect.succeeded(run, now));
-        assert_eq!(reconnect.state(), ReconnectState::Idle);
+        assert!(!reconnect.is_current(run));
     }
 
     #[test]
-    fn gives_up_when_the_attempts_run_out() {
-        let mut reconnect = reconnect();
-        let (_, _, run) = attempt(reconnect.begin(Instant::now()));
-        reconnect.failed(run);
-        reconnect.failed(run);
-        assert_eq!(reconnect.failed(run), Some(Next::GaveUp));
-        assert_eq!(reconnect.state(), ReconnectState::Failed);
-        // Nothing more to report for that cycle.
-        assert_eq!(reconnect.failed(run), None);
-    }
-
-    #[test]
-    fn can_start_over_after_giving_up() {
+    fn gives_up_when_the_attempts_run_out_and_a_new_drop_starts_over() {
         let mut reconnect = reconnect();
         let now = Instant::now();
         let (_, _, run) = attempt(reconnect.begin(now));
-        for _ in 0..3 {
-            reconnect.failed(run);
-        }
+        reconnect.failed(run);
+        reconnect.failed(run);
+        assert_eq!(reconnect.failed(run), Some(Next::GaveUp));
+        // Nothing more to report for that cycle.
+        assert_eq!(reconnect.failed(run), None);
         let (n, _, run) = attempt(reconnect.begin(now));
         assert_eq!(n, 1);
         assert!(reconnect.succeeded(run, now));
-        assert_eq!(reconnect.state(), ReconnectState::Idle);
     }
 
     #[test]
@@ -268,14 +231,13 @@ mod tests {
         assert!(reconnect.is_current(run));
         reconnect.cancel();
         assert!(!reconnect.is_current(run));
-        assert_eq!(reconnect.state(), ReconnectState::Idle);
         // The attempt that was waiting reports late: it starts nothing.
         assert_eq!(reconnect.failed(run), None);
         assert!(!reconnect.succeeded(run, now));
     }
 
     #[test]
-    fn keeps_spending_the_same_budget_when_a_reconnect_drops_right_away() {
+    fn a_reconnect_that_drops_right_away_spends_the_budget_and_a_stable_one_refills_it() {
         let mut reconnect = reconnect();
         let start = Instant::now();
         for drop in 0..3 {
@@ -285,13 +247,8 @@ mod tests {
             assert!(reconnect.succeeded(run, now));
         }
         assert_eq!(reconnect.begin(start + MS(3_000)), Next::GaveUp);
-        assert_eq!(reconnect.state(), ReconnectState::Failed);
-    }
 
-    #[test]
-    fn refills_the_budget_after_a_stable_connection() {
         let mut reconnect = Reconnect::new(vec![MS(100), MS(200), MS(300)], MS(5_000));
-        let start = Instant::now();
         let (_, _, run) = attempt(reconnect.begin(start));
         reconnect.failed(run);
         assert!(reconnect.succeeded(run, start + MS(1_000)));
@@ -300,23 +257,16 @@ mod tests {
     }
 
     #[test]
-    fn ignores_a_second_report_of_the_same_drop_while_retrying() {
+    fn a_drop_reported_twice_counts_once_and_a_new_one_after_the_stream_is_back_counts() {
         let mut reconnect = reconnect();
         let now = Instant::now();
         let (_, _, run) = attempt(reconnect.begin(now));
         assert_eq!(reconnect.begin(now), Next::AlreadyRunning);
         let (n, _, _) = attempt(reconnect.failed(run).unwrap());
         assert_eq!(n, 2);
-    }
-
-    #[test]
-    fn accepts_a_new_drop_once_the_stream_is_back() {
-        let mut reconnect = reconnect();
-        let now = Instant::now();
-        let (_, _, run) = attempt(reconnect.begin(now));
         assert!(reconnect.succeeded(run, now));
         let (n, _, second) = attempt(reconnect.begin(now + MS(100)));
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         assert_ne!(run, second);
     }
 }

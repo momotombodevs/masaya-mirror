@@ -1,28 +1,27 @@
 //! Masaya as a native macOS app on NSH: `nsh.json` `"root"` names [`App`].
 
 pub mod apk;
+pub(crate) mod choices;
 pub mod clipboard;
-pub mod copy;
-pub mod diagnostics;
+pub(crate) mod diagnostics;
 pub mod i18n;
 pub mod input;
-pub mod layout;
+pub(crate) mod layout;
 mod lock;
 pub mod logging;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod media;
-pub mod menu;
+pub(crate) mod menu;
 pub mod mirror;
-pub mod preferences;
-pub mod qr;
-pub mod reconnect;
+pub(crate) mod qr;
+pub(crate) mod reconnect;
 pub mod screens;
 pub mod settings;
 pub mod source;
-pub mod state;
-pub mod status;
-pub mod store;
+pub(crate) mod state;
+pub(crate) mod status;
+pub(crate) mod store;
 pub mod tempfiles;
 #[cfg(test)]
 mod test_support;
@@ -30,6 +29,7 @@ pub mod windows;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -61,13 +61,17 @@ fn components(components: &nsh_platform_macos::Components) {
 pub fn App() -> impl IntoElement {
     let source: Arc<dyn source::DeviceSource> = Arc::new(AdbSource::new(i18n::locale()));
     let mirrors = OpenMirrors::global().clone();
-    shell(source, mirrors)
+    shell(source, mirrors, store::REFRESH_EVERY)
 }
 
 /// The list with its device source and the windows it opens, so tests can give it fakes. The
-/// list's state and its refresh live here.
-pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> impl IntoElement {
-    let devices = DevicesStore::start(source.clone());
+/// list's state and its refresh, every `refresh_every`, live here.
+pub fn shell(
+    source: Arc<dyn source::DeviceSource>,
+    mirrors: OpenMirrors,
+    refresh_every: Duration,
+) -> impl IntoElement {
+    let devices = DevicesStore::start(source.clone(), refresh_every);
     // The phones with a window open, whichever thread their windows run on.
     // Subscribed before the first read, so a window that opens in between is not missed.
     let mut serials = mirrors.subscribe();
@@ -92,7 +96,8 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
             }
         });
     }
-    let language = screens::live_locale(screens::live_settings(settings::SettingsHub::global()));
+    let language =
+        screens::ui::live_locale(screens::ui::live_settings(settings::SettingsHub::global()));
     view()
         .flex_1()
         .bg(move || theme().background)
@@ -104,8 +109,8 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
                 source.clone(),
                 mirroring,
                 wifi_open,
-                move |id, label| {
-                    mirrors.open_or_focus(&id, &label);
+                move |row: &state::DeviceRow| {
+                    mirrors.open_or_focus(&row.id, &row.window_title());
                 },
             )
             .into_element()

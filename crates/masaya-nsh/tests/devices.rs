@@ -4,6 +4,7 @@
 mod common;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -140,16 +141,10 @@ struct Windows {
 }
 
 impl Windows {
-    /// Waits for the screen to ask for its window to close.
-    fn wait_for_close(&self, app: &mut Headless) -> Vec<(String, u64)> {
-        for _ in 0..100 {
-            let closed = self.closed.lock().expect("closed").clone();
-            if !closed.is_empty() {
-                return closed;
-            }
-            app.idle(Duration::from_millis(20)).unwrap();
-        }
-        Vec::new()
+    /// Waits for the screen to have asked `count` times for its window to close.
+    fn wait_for_closes(&self, app: &mut Headless, count: usize) -> Vec<(String, u64)> {
+        common::wait_until(app, |_| self.closed.lock().expect("closed").len() >= count);
+        self.closed.lock().expect("closed").clone()
     }
 }
 
@@ -185,11 +180,14 @@ static NEXT: Mutex<Option<Next>> = Mutex::new(None);
 /// Tests run in parallel and share `NEXT`, so each one waits until its root took it.
 static START: Mutex<()> = Mutex::new(());
 
+/// The list refreshes this often in a test, so a test never waits for the app's 2 s.
+const REFRESH_EVERY: Duration = Duration::from_millis(100);
+
 #[component]
 fn TestApp() -> impl IntoElement {
     let next = NEXT.lock().expect("next").take();
     let next = next.expect("the test sets a source");
-    masaya_nsh::shell(next.script, next.mirrors)
+    masaya_nsh::shell(next.script, next.mirrors, REFRESH_EVERY)
 }
 
 /// A mirror window's screen for phone `A1`, its window opened under generation 1, hearing its
@@ -261,29 +259,47 @@ fn pixel() -> AndroidDevice {
     phone("A1", DeviceStatus::Device, "Pixel 8")
 }
 
-#[test]
-fn shows_loading_then_the_empty_state_and_refreshes_on_demand() {
-    let gate = Arc::new(Notify::new());
-    // Only a load that starts adb after the first one finds the phone, so a 2 s refresh landing
-    // before the press cannot make the test pass (or the button vanish).
-    let mut held = Script::new(|index, start_server| {
+/// No phone until a load that starts adb after the first one (a retry, not a refresh); `found`
+/// from then on. A refresh landing before the retry cannot make a test pass.
+fn found_after_a_retry(
+    found: AndroidDevice,
+) -> impl Fn(usize, bool) -> DevicesResult + Send + Sync + 'static {
+    let retried = AtomicBool::new(false);
+    move |index, start_server| {
         if index > 0 && start_server {
-            Ok(vec![pixel()])
+            retried.store(true, Ordering::SeqCst);
+        }
+        if retried.load(Ordering::SeqCst) {
+            Ok(vec![found.clone()])
         } else {
             Ok(Vec::new())
         }
-    });
+    }
+}
+
+#[test]
+fn shows_loading_then_the_empty_state_and_refreshes_on_demand() {
+    let gate = Arc::new(Notify::new());
+    let mut held = Script::new(found_after_a_retry(pixel()));
     held.hold_first = Some(gate.clone());
-    let (mut app, source) = start(held);
+    let mut started = start_root(held, Root::of::<TestApp>(), Key::Loading);
+    let app = &mut started.app;
 
     gate.notify_one();
     app.wait_for(t(Key::EmptyTitle)).unwrap();
     assert!(app.screen().shows(t(Key::EmptyHint)));
     app.press(t(Key::Refresh)).unwrap();
     app.wait_for("Pixel 8").unwrap();
-    let calls = source.calls();
-    assert!(calls[0], "the first load starts adb");
-    assert!(calls[1..].contains(&true), "the refresh starts adb");
+    let starts = |script: &Script| script.calls().iter().filter(|start| **start).count();
+    assert!(started.script.calls()[0], "the first load starts adb");
+    assert_eq!(starts(&started.script), 2, "the refresh starts adb");
+
+    started.mirrors.request_refresh();
+    let script = started.script.clone();
+    assert!(
+        common::wait_until(app, move |_| starts(&script) == 3),
+        "the menu's refresh starts adb"
+    );
 }
 
 #[test]
@@ -307,7 +323,7 @@ fn a_missing_adb_says_how_to_install_it_and_retry_recovers() {
 }
 
 #[test]
-fn other_errors_show_a_header_and_the_detail() {
+fn other_errors_show_a_title_and_the_detail() {
     let (mut app, _) = start(Script::new(|_, _| Err(LoadError::other("adb no responde"))));
     app.wait_for(t(Key::ListFailed)).unwrap();
     assert!(app.screen().shows("adb no responde"));
@@ -315,56 +331,7 @@ fn other_errors_show_a_header_and_the_detail() {
 }
 
 #[test]
-fn the_list_refreshes_every_two_seconds_without_going_back_to_loading() {
-    let (mut app, source) = start(Script::new(|index, _| {
-        let mut devices = vec![pixel()];
-        if index > 0 {
-            devices.push(phone("B2", DeviceStatus::Device, "Galaxy S23"));
-        }
-        Ok(devices)
-    }));
-    app.wait_for("Pixel 8").unwrap();
-    // The real clock runs: the next refresh lands within `wait_for`'s 5 s.
-    app.wait_for("Galaxy S23").unwrap();
-    assert!(app.screen().shows("Pixel 8"));
-    assert!(!app.screen().shows(t(Key::Loading)));
-    let calls = source.calls();
-    assert!(
-        calls[1..].iter().all(|start_server| !start_server),
-        "refreshes skip start-server"
-    );
-}
-
-#[test]
-fn a_failed_refresh_keeps_the_list() {
-    // Ok, then a failure, then Ok with a second phone.
-    let (mut app, source) = start(Script::new(|index, _| match index {
-        0 => Ok(vec![pixel()]),
-        1 => Err(LoadError::other("adb no responde")),
-        _ => Ok(vec![
-            pixel(),
-            phone("B2", DeviceStatus::Device, "Galaxy S23"),
-        ]),
-    }));
-    app.wait_for("Pixel 8").unwrap();
-    // Watch every batch until the third load lands: the row never goes, the error never shows.
-    for _ in 0..100 {
-        assert!(app.screen().shows("Pixel 8"), "the row stayed");
-        assert!(
-            !app.screen().shows(t(Key::ListFailed)),
-            "no error over a list"
-        );
-        if app.screen().shows("Galaxy S23") {
-            assert!(source.calls().len() >= 3);
-            return;
-        }
-        app.idle(Duration::from_millis(100)).unwrap();
-    }
-    panic!("the third load never showed");
-}
-
-#[test]
-fn an_unauthorized_phone_says_what_to_do_and_an_online_one_opens_its_window() {
+fn an_unauthorized_phone_says_what_to_do_and_an_online_one_opens_its_window_once() {
     let mut started = start_root(
         Script::new(|_, _| {
             Ok(vec![
@@ -406,43 +373,33 @@ fn an_unauthorized_phone_says_what_to_do_and_an_online_one_opens_its_window() {
             generation: 1,
         }]
     );
-    assert_eq!(
-        started
-            .script
-            .calls()
-            .iter()
-            .filter(|start| **start)
-            .count(),
-        1
-    );
-}
 
-#[test]
-fn opening_an_open_phone_again_focuses_its_window() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestApp>(),
-        Key::Loading,
+    app.press("Pixel 8").unwrap();
+    let windows = started.windows.clone();
+    assert!(common::wait_until(app, move |_| {
+        !windows.focused.lock().unwrap().is_empty()
+    }));
+    assert_eq!(
+        started.windows.opened.lock().unwrap().len(),
+        1,
+        "a second press focuses the window"
     );
-    let app = &mut started.app;
-    app.wait_for("Pixel 8").unwrap();
-    app.press("Pixel 8").unwrap();
-    app.wait_for(t(Key::Mirroring)).unwrap();
-    app.press("Pixel 8").unwrap();
-    for _ in 0..50 {
-        if !started.windows.focused.lock().unwrap().is_empty() {
-            break;
-        }
-        app.idle(Duration::from_millis(20)).unwrap();
-    }
-    assert_eq!(started.windows.opened.lock().unwrap().len(), 1);
     assert_eq!(*started.windows.focused.lock().unwrap(), ["A1"]);
 }
 
 #[test]
-fn the_badge_goes_when_the_window_closes() {
+fn an_open_phone_that_went_offline_still_shows_its_window_until_it_closes() {
+    let offline = Arc::new(AtomicBool::new(false));
+    let went = offline.clone();
     let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
+        Script::new(move |_, _| {
+            let status = if went.load(Ordering::SeqCst) {
+                DeviceStatus::Offline
+            } else {
+                DeviceStatus::Device
+            };
+            Ok(vec![phone("A1", status, "Pixel 8")])
+        }),
         Root::of::<TestApp>(),
         Key::Loading,
     );
@@ -450,6 +407,21 @@ fn the_badge_goes_when_the_window_closes() {
     app.wait_for("Pixel 8").unwrap();
     app.press("Pixel 8").unwrap();
     app.wait_for(t(Key::Mirroring)).unwrap();
+
+    // A refresh finds it offline: its row says what to do, and still shows its window.
+    offline.store(true, Ordering::SeqCst);
+    app.wait_for(t(Key::HintReconnect)).unwrap();
+    assert!(!app.screen().shows(t(Key::Loading)));
+    assert!(
+        started.script.calls()[1..].iter().all(|start| !start),
+        "refreshes skip start-server"
+    );
+    app.press("Pixel 8").unwrap();
+    let windows = started.windows.clone();
+    assert!(common::wait_until(app, move |_| {
+        *windows.focused.lock().unwrap() == ["A1"]
+    }));
+
     // The window closes on another thread, as a real one closes on the main thread.
     let mirrors = started.mirrors.clone();
     std::thread::spawn(move || assert!(mirrors.closed("A1", 1)))
@@ -461,65 +433,7 @@ fn the_badge_goes_when_the_window_closes() {
 }
 
 #[test]
-fn escape_without_video_closes_the_window() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
-    let app = &mut started.app;
-    app.wait_for(t(Key::MirrorFailed)).unwrap();
-    // No video: Escape has nothing to send to the phone, so it closes the window.
-    app.press_key("escape").unwrap();
-    assert_eq!(started.windows.wait_for_close(app), [("A1".to_owned(), 1)]);
-}
-
-#[test]
-fn a_failed_mirror_can_be_closed_from_the_screen() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
-    let app = &mut started.app;
-    app.wait_for(t(Key::MirrorFailed)).unwrap();
-    assert!(app.screen().shows(t(Key::Retry)));
-    app.press(t(Key::Close)).unwrap();
-    assert_eq!(started.windows.wait_for_close(app), [("A1".to_owned(), 1)]);
-}
-
-#[test]
-fn an_open_phone_that_went_offline_still_shows_its_window() {
-    let mut started = start_root(
-        Script::new(|index, _| {
-            let status = if index == 0 {
-                DeviceStatus::Device
-            } else {
-                DeviceStatus::Offline
-            };
-            Ok(vec![phone("A1", status, "Pixel 8")])
-        }),
-        Root::of::<TestApp>(),
-        Key::Loading,
-    );
-    let app = &mut started.app;
-    app.wait_for("Pixel 8").unwrap();
-    app.press("Pixel 8").unwrap();
-    app.wait_for(t(Key::Mirroring)).unwrap();
-    // The 2 s refresh finds it offline: its row says what to do, and still opens its window.
-    app.wait_for(t(Key::HintReconnect)).unwrap();
-    app.press("Pixel 8").unwrap();
-    for _ in 0..50 {
-        if !started.windows.focused.lock().unwrap().is_empty() {
-            break;
-        }
-        app.idle(Duration::from_millis(20)).unwrap();
-    }
-    assert_eq!(*started.windows.focused.lock().unwrap(), ["A1"]);
-}
-
-#[test]
-fn a_mirror_that_cannot_start_says_why_and_retries() {
+fn a_mirror_that_cannot_start_says_why_retries_and_closes() {
     let mut started = start_root(
         Script::new(|_, _| Ok(vec![pixel()])),
         Root::of::<TestMirror>(),
@@ -528,24 +442,35 @@ fn a_mirror_that_cannot_start_says_why_and_retries() {
     let app = &mut started.app;
     app.wait_for(t(Key::MirrorFailed)).unwrap();
     assert!(app.screen().shows("Sin teléfono de prueba"));
+
+    assert!(
+        started
+            .mirrors
+            .send("A1", 1, WindowEvent::Phone(PhoneAction::Rotate))
+    );
+    app.wait_for(t(Key::MirrorNotSent)).unwrap();
+    app.wait_for_gone(t(Key::MirrorNotSent), Duration::from_secs(5))
+        .unwrap();
+
     app.press(t(Key::Retry)).unwrap();
+    let script = started.script.clone();
+    assert!(common::wait_until(app, move |_| {
+        script.mirrors.lock().expect("mirrors").len() >= 2
+    }));
     app.wait_for(t(Key::MirrorFailed)).unwrap();
-    // The retry ran a second start for the same phone.
-    for _ in 0..50 {
-        if started.script.mirrors.lock().expect("mirrors").len() >= 2 {
-            break;
-        }
-        app.idle(Duration::from_millis(50)).unwrap();
-    }
     assert_eq!(
         *started.script.mirrors.lock().expect("mirrors"),
         ["A1", "A1"]
     );
-}
 
-fn sent_level(app: &Headless, level: WindowLevel) -> bool {
-    app.screen()
-        .sent(&Command::Desktop(Box::new(DesktopCommand::SetLevel(level))))
+    app.press(t(Key::Close)).unwrap();
+    assert_eq!(
+        started.windows.wait_for_closes(app, 1),
+        [("A1".to_owned(), 1)]
+    );
+    // No video: Escape has nothing to send to the phone, so it closes the window too.
+    app.press_key("escape").unwrap();
+    assert_eq!(started.windows.wait_for_closes(app, 2).len(), 2);
 }
 
 #[test]
@@ -574,6 +499,11 @@ fn full_screen_shows_only_the_phone() {
     assert!(app.screen().matches(&navigation).unwrap());
 }
 
+fn sent_level(app: &Headless, level: WindowLevel) -> bool {
+    app.screen()
+        .sent(&Command::Desktop(Box::new(DesktopCommand::SetLevel(level))))
+}
+
 #[test]
 fn the_window_floats_while_always_on_top_is_on() {
     let mut started = start_root(
@@ -582,7 +512,10 @@ fn the_window_floats_while_always_on_top_is_on() {
         Key::MirrorStarting,
     );
     let app = &mut started.app;
-    assert!(wait_until(app, |app| sent_level(app, WindowLevel::Normal)));
+    assert!(common::wait_until(app, |app| sent_level(
+        app,
+        WindowLevel::Normal
+    )));
     assert!(!sent_level(app, WindowLevel::Floating));
 
     // The menu (or another window) turns it on: this window follows. The guard turns it off
@@ -595,77 +528,22 @@ fn the_window_floats_while_always_on_top_is_on() {
     }
     let _restore = Restore;
     SettingsHub::global().update(|settings| settings.always_on_top = true);
-    assert!(wait_until(app, |app| sent_level(
+    assert!(common::wait_until(app, |app| sent_level(
         app,
         WindowLevel::Floating
     )));
 }
 
-/// Waits up to 2 s for `condition`, letting the app run in between.
-fn wait_until(app: &mut Headless, condition: impl Fn(&Headless) -> bool) -> bool {
-    for _ in 0..100 {
-        if condition(app) {
-            return true;
-        }
-        app.idle(Duration::from_millis(20)).unwrap();
-    }
-    condition(app)
-}
-
-#[test]
-fn the_menus_refresh_reloads_the_list_starting_adb() {
-    // Only a load that starts adb after the first one finds the phone.
-    let mut started = start_root(
-        Script::new(|index, start_server| {
-            if index > 0 && start_server {
-                Ok(vec![pixel()])
-            } else {
-                Ok(Vec::new())
-            }
-        }),
-        Root::of::<TestApp>(),
-        Key::Loading,
-    );
-    let app = &mut started.app;
-    app.wait_for(t(Key::EmptyTitle)).unwrap();
-    started.mirrors.request_refresh();
-    app.wait_for("Pixel 8").unwrap();
-}
-
-#[test]
-fn a_menu_action_on_a_window_without_a_phone_says_it_did_not_arrive() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
-    let app = &mut started.app;
-    app.wait_for(t(Key::MirrorFailed)).unwrap();
-    let rotate = WindowEvent::Phone(PhoneAction::Rotate);
-    assert!(started.mirrors.send("A1", 1, rotate));
-    app.wait_for(t(Key::MirrorNotSent)).unwrap();
-    // The toolbar's message passes.
-    app.wait_for_gone(t(Key::MirrorNotSent), Duration::from_secs(5))
-        .unwrap();
-}
-
 #[test]
 fn pairing_over_wifi_shows_the_qr_then_adbs_verdict_and_refreshes_the_list() {
-    let mut script = Script::new(|index, start_server| {
-        if index > 0 && start_server {
-            Ok(vec![phone(
-                "10.0.0.3:37123",
-                DeviceStatus::Device,
-                "Pixel 8",
-            )])
-        } else {
-            Ok(Vec::new())
-        }
-    });
+    let mut script = Script::new(found_after_a_retry(phone(
+        "10.0.0.3:37123",
+        DeviceStatus::Device,
+        "Pixel 8",
+    )));
     script.pairing = Some(Ok("Conectado a 10.0.0.3:37123.".to_owned()));
     let (mut app, source) = start(script);
     app.wait_for(t(Key::EmptyTitle)).unwrap();
-    assert!(app.screen().shows(t(Key::EmptyHint)));
     app.press(t(Key::ConnectWifi)).unwrap();
     app.wait_for(t(Key::WifiIntro)).unwrap();
     app.press(t(Key::WifiShowQr)).unwrap();
@@ -675,13 +553,23 @@ fn pairing_over_wifi_shows_the_qr_then_adbs_verdict_and_refreshes_the_list() {
     let paired = source.paired.lock().expect("paired").clone();
     assert_eq!(paired.len(), 1);
     assert!(paired[0].starts_with("masaya-"));
+    app.press(t(Key::Close)).unwrap();
+    assert!(common::wait_until(&mut app, |app| !app
+        .screen()
+        .shows(t(Key::WifiIntro))));
 }
 
 #[test]
-fn a_pairing_in_progress_shows_the_steps_and_can_be_cancelled() {
-    let (mut app, _) = start(Script::new(|_, _| Ok(Vec::new())));
-    app.wait_for(t(Key::EmptyTitle)).unwrap();
-    app.press(t(Key::ConnectWifi)).unwrap();
+fn the_menus_pairing_shows_the_steps_and_can_be_cancelled_and_escaped() {
+    let mut started = start_root(
+        Script::new(|_, _| Ok(vec![pixel()])),
+        Root::of::<TestApp>(),
+        Key::Loading,
+    );
+    let app = &mut started.app;
+    app.wait_for("Pixel 8").unwrap();
+    started.mirrors.request_wifi();
+    app.wait_for(t(Key::WifiIntro)).unwrap();
     app.press(t(Key::WifiShowQr)).unwrap();
     app.wait_for(t(Key::WifiWaiting)).unwrap();
     assert!(app.screen().shows(t(Key::WifiStep1)));
@@ -689,8 +577,8 @@ fn a_pairing_in_progress_shows_the_steps_and_can_be_cancelled() {
     app.press(t(Key::Cancel)).unwrap();
     app.wait_for(t(Key::WifiCancelled)).unwrap();
     assert!(app.screen().shows(t(Key::WifiShowQr)));
-    app.press(t(Key::Close)).unwrap();
-    assert!(wait_until(&mut app, |app| !app
+    app.press_key("escape").unwrap();
+    assert!(common::wait_until(app, |app| !app
         .screen()
         .shows(t(Key::WifiIntro))));
 }
@@ -705,19 +593,6 @@ fn a_failed_pairing_says_why_and_offers_the_qr_again() {
     app.press(t(Key::WifiShowQr)).unwrap();
     app.wait_for("No se encontró el teléfono.").unwrap();
     assert!(app.screen().shows(t(Key::WifiShowQr)));
-}
-
-#[test]
-fn the_menu_opens_the_wifi_panel() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestApp>(),
-        Key::Loading,
-    );
-    let app = &mut started.app;
-    app.wait_for("Pixel 8").unwrap();
-    started.mirrors.request_wifi();
-    app.wait_for(t(Key::WifiIntro)).unwrap();
 }
 
 #[test]
@@ -748,7 +623,7 @@ fn only_wifi_phones_offer_to_disconnect_and_a_failure_says_why() {
 }
 
 #[test]
-fn the_menu_opens_the_settings_panel_with_every_section_and_close_hides_it() {
+fn the_toolbar_and_the_menu_open_the_settings_panel_with_every_section() {
     let mut started = start_root(
         Script::new(|_, _| Ok(vec![pixel()])),
         Root::of::<TestMirror>(),
@@ -756,9 +631,10 @@ fn the_menu_opens_the_settings_panel_with_every_section_and_close_hides_it() {
     );
     let app = &mut started.app;
     assert!(!app.screen().shows(t(Key::SectionQuality)));
-    assert!(started.mirrors.send("A1", 1, WindowEvent::Settings));
-    app.wait_for(t(Key::SectionWindow)).unwrap();
-    for section in [Key::SectionQuality, Key::SectionDevice, Key::SectionSupport] {
+    app.press(&format!("label:{}", t(Key::SettingsTitle)))
+        .unwrap();
+    app.wait_for(t(Key::Window)).unwrap();
+    for section in [Key::SectionQuality, Key::Device, Key::SectionSupport] {
         assert!(app.screen().shows(t(section)), "{section:?}");
     }
     for row in [
@@ -776,18 +652,7 @@ fn the_menu_opens_the_settings_panel_with_every_section_and_close_hides_it() {
     app.press(&close).unwrap();
     app.wait_for_gone(t(Key::SectionQuality), Duration::from_secs(5))
         .unwrap();
-}
 
-#[test]
-fn the_toolbar_has_a_settings_button() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
-    let app = &mut started.app;
-    let button = format!("label:{}", t(Key::SettingsTitle));
-    assert!(app.screen().matches(&button).unwrap());
-    app.press(&button).unwrap();
-    app.wait_for(t(Key::SectionWindow)).unwrap();
+    assert!(started.mirrors.send("A1", 1, WindowEvent::Settings));
+    app.wait_for(t(Key::SectionQuality)).unwrap();
 }

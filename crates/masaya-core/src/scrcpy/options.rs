@@ -1,6 +1,6 @@
 //! Launching the scrcpy server on the phone.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Must match the `scrcpy-server.jar` in `resources/scrcpy-server` (see `scripts/setup-scrcpy.sh`).
 pub const SERVER_VERSION: &str = "3.3.3";
@@ -8,7 +8,7 @@ pub const SERVER_VERSION: &str = "3.3.3";
 pub const SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
 
 /// Serializes as `"h264"` or `"h265"`, the value the app's settings file stores.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VideoCodec {
     H264,

@@ -86,17 +86,24 @@ const BUTTONS: [Key; 11] = [
     Key::ToolbarPower,
     Key::ToolbarRotate,
     Key::ToolbarCapture,
-    Key::ToolbarRecord,
+    Key::Record,
     Key::ToolbarFullScreen,
     Key::ToolbarInstallApk,
-    Key::NavigationBack,
-    Key::NavigationHome,
+    Key::Back,
+    Key::Home,
     Key::NavigationRecents,
 ];
 
 #[test]
-fn the_buttons_are_disabled_until_the_video_shows() {
+fn the_named_bars_keep_their_buttons_disabled_until_the_video_shows() {
     let (mut app, _guard) = start();
+    for (role, key) in [
+        ("toolbar", Key::ToolbarLabel),
+        ("navigation", Key::NavigationLabel),
+    ] {
+        let bar = format!("role:{role}[{}]", t(key));
+        assert!(app.screen().matches(&bar).unwrap(), "{bar}");
+    }
     for key in BUTTONS {
         assert!(!app.screen().enabled(&label(key)).unwrap(), "{key:?}");
     }
@@ -139,45 +146,28 @@ fn each_button_asks_for_its_own_action() {
 }
 
 #[test]
-fn install_apk_waits_for_the_install_running_to_end() {
+fn an_install_running_disables_install_and_a_recording_turns_record_into_stop() {
     let (mut app, _guard) = start();
     app.press(CONNECT).unwrap();
     app.wait_for("Listo").unwrap();
     let install = label(Key::ToolbarInstallApk);
     app.press(INSTALLING).unwrap();
-    app.idle(std::time::Duration::from_millis(50)).unwrap();
-    assert!(!app.screen().enabled(&install).unwrap());
+    assert!(common::wait_until(&mut app, |app| !app
+        .screen()
+        .enabled(&install)
+        .unwrap()));
     assert!(app.screen().enabled(&label(Key::ToolbarRotate)).unwrap());
     app.press(INSTALLING).unwrap();
-    app.idle(std::time::Duration::from_millis(50)).unwrap();
-    assert!(app.screen().enabled(&install).unwrap());
-}
+    assert!(common::wait_until(&mut app, |app| app
+        .screen()
+        .enabled(&install)
+        .unwrap()));
 
-#[test]
-fn the_record_button_stops_the_recording_while_one_runs() {
-    let (mut app, _guard) = start();
-    app.press(CONNECT).unwrap();
-    app.wait_for("Listo").unwrap();
     app.press(RECORDING).unwrap();
     app.wait_for(&label(Key::ToolbarStopRecording)).unwrap();
-    assert!(!app.screen().matches(&label(Key::ToolbarRecord)).unwrap());
+    assert!(!app.screen().matches(&label(Key::Record)).unwrap());
     app.press(&label(Key::ToolbarStopRecording)).unwrap();
     assert_eq!(*PRESSED.lock().unwrap(), [ToolbarAction::Record]);
     app.press(RECORDING).unwrap();
-    app.wait_for(&label(Key::ToolbarRecord)).unwrap();
-}
-
-#[test]
-fn the_bars_have_names_for_screen_readers() {
-    let (app, _guard) = start();
-    assert!(
-        app.screen()
-            .matches(&format!("role:toolbar[{}]", t(Key::ToolbarLabel)))
-            .unwrap()
-    );
-    assert!(
-        app.screen()
-            .matches(&format!("role:navigation[{}]", t(Key::NavigationLabel)))
-            .unwrap()
-    );
+    app.wait_for(&label(Key::Record)).unwrap();
 }

@@ -14,6 +14,7 @@ use crate::i18n::{Key, t};
 use crate::source::{DeviceSource, DevicesResult, LoadError};
 use crate::state::{DevicesModel, DevicesView};
 
+/// How often the list asks adb again.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 /// What the screens read and the retry they ask for. Cheap to clone.
@@ -32,9 +33,9 @@ struct RetryState {
 }
 
 impl DevicesStore {
-    /// Starts loading under the current owner: the task, and an adb call it is waiting for,
-    /// stop when the owner goes.
-    pub fn start(source: Arc<dyn DeviceSource>) -> Self {
+    /// Starts loading under the current owner, again every `refresh_every`: the task, and an adb
+    /// call it is waiting for, stop when the owner goes.
+    pub fn start(source: Arc<dyn DeviceSource>, refresh_every: Duration) -> Self {
         let store = Self {
             view: signal(DevicesView::Loading),
             model: Rc::new(RefCell::new(DevicesModel::default())),
@@ -77,7 +78,7 @@ impl DevicesStore {
                 start_server = tokio::select! {
                     biased;
                     () = task.retry.wake.notified() => true,
-                    () = timer(REFRESH_EVERY) => false,
+                    () = timer(refresh_every) => false,
                 };
             }
         });
