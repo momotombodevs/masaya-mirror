@@ -1,4 +1,4 @@
-// Masaya landing: OS-aware download button, ES/EN toggle and the phone menu.
+// Masaya landing: ES/EN toggle and the phone menu.
 // The page is complete without it: Spanish is the HTML, every link and <details> works natively.
 (function () {
   var root = document.documentElement;
@@ -6,14 +6,10 @@
   root.classList.add('js');
 
   // ---------- strings ----------
-  // Spanish comes from the HTML itself; only the strings JavaScript swaps in need a Spanish entry.
-  var ES = {
-    'dl.mac': 'Descargar para macOS',
-    'dl.win': 'Descargar para Windows',
-    'dl.linux': 'Descargar para Linux',
-  };
+  // Spanish comes from the HTML itself.
+  var ES = {};
   var EN = {
-    'meta.title': 'Masaya: see and control your Android from macOS, Windows and Linux',
+    'meta.title': 'Masaya: see and control your Android from your Mac',
     'nav.skip': 'Skip to content',
     'nav.label': 'Main',
     'nav.lang': 'Language',
@@ -24,13 +20,11 @@
 
     'hero.status': '<b>Galaxy S23 Ultra</b> connected over USB',
     'hero.title': 'Your Android, on the big screen.',
-    'hero.lead': 'Control your phone with mouse and keyboard from macOS, Windows or Linux.',
+    'hero.lead': 'Control your phone with mouse and keyboard from your Mac.',
     'dl.mac': 'Download for macOS',
-    'dl.win': 'Download for Windows',
-    'dl.linux': 'Download for Linux',
     'hero.downloads': 'See downloads',
     'hero.code': 'Code on GitHub',
-    'hero.note': 'For Android. <span>iOS coming soon.</span>',
+    'hero.note': 'macOS 14 or later on Apple Silicon. For Android; <span>iOS coming soon.</span>',
     'hero.winLabel': 'Masaya window mirroring a Galaxy S23 Ultra with the Despertá app open',
     'call.quality': 'Quality',
     'call.qualityV': '1920 px at 16 Mbps',
@@ -44,8 +38,8 @@
     'call.backV': 'right-click',
     'call.apk': 'Install an APK',
     'call.apkV': 'drop the .apk in',
-    'chip.shot': '⌘⇧4 screenshot',
-    'chip.rec': '⌘⇧5 record',
+    'chip.shot': '⇧⌘S screenshot',
+    'chip.rec': '⇧⌘R record',
 
     'perk.accounts': 'No accounts',
     'perk.accountsV': 'No sign-up, no email',
@@ -53,8 +47,8 @@
     'perk.adsV': 'No paid plans',
     'perk.local': 'No cloud',
     'perk.localV': 'No analytics, no telemetry',
-    'perk.os': 'Cross-platform',
-    'perk.osV': 'macOS, Windows and Linux',
+    'perk.os': 'Native',
+    'perk.osV': 'Built in Rust for the Mac',
 
     'feat.title': 'Built for testing apps on a real phone',
     'feat.sub':
@@ -67,56 +61,52 @@
     'ui.rec': 'record',
     'feat.capture': 'Screenshots and recording',
     'feat.captureV':
-      'From the toolbar or with shortcuts. Record video or a GIF, and choose whether each screenshot is previewed, copied or saved.',
+      'From the toolbar or with shortcuts. Record an MP4 or a GIF, and choose whether each screenshot is previewed, copied or saved.',
     'spec.control': 'Full control',
-    'spec.controlV': 'Taps, multitouch, dragging, scroll wheel and a keyboard that types accents.',
+    'spec.controlV': 'Taps, dragging, scroll wheel, trackpad and a keyboard that types accents.',
+    'spec.audio': 'Audio and clipboard',
+    'spec.audioV': 'Hear the phone on your Mac, and copy and paste text between the two.',
     'spec.apk': 'Install APKs',
     'spec.apkV': 'Drag the file onto the window.',
     'spec.quality': 'Adjustable quality',
-    'spec.qualityV': 'Presets, resolution, bit rate and codec.',
+    'spec.qualityV': 'Presets, resolution, bit rate and H.264 or H.265 codec.',
     'spec.theme': 'Light and dark',
-    'spec.themeV': 'Follows your system theme. In Spanish and English.',
+    'spec.themeV': 'Follows your system theme. In Spanish and English, switchable live.',
     'spec.private': 'Private',
-    'spec.privateV': 'What you see and type stays between your computer and your phone.',
+    'spec.privateV': 'What you see and type stays between your Mac and your phone.',
 
     'start.title': 'Up and running in three steps',
     'start.s1': 'Install',
     'start.s1V':
-      'Download the installer for your system. It isn’t signed yet, so the first time macOS and Windows ask you to confirm.',
+      'Download Masaya for macOS. It isn’t signed yet, so the first time macOS asks you to confirm.',
     'start.s2': 'Turn on USB debugging',
     'start.s2V':
       'On the phone: Developer options → USB debugging. If adb is missing, the app offers to download it.',
     'start.s3': 'Connect and open',
     'start.s3V':
-      'With a cable, or over Wi-Fi by scanning a QR code. Double-click the device to open its window.',
+      'With a cable, or over Wi-Fi by scanning a QR code. Click the device to see its screen in a window.',
     'term.title': 'terminal — example',
     'term.comment': '# Masaya sees them too:',
     'term.mirroring': 'mirroring',
     'req.phone': 'An Android phone',
     'req.phoneV': 'With Developer options and USB debugging turned on.',
     'req.adbV': 'If you don’t have it, the app offers to download it or lets you pick your own.',
-    'req.os': 'macOS, Windows or Linux',
-    'req.osV': 'Apple Silicon and Intel on Mac, x64 on Windows, x64 and arm64 on Linux.',
+    'req.os': 'A Mac with Apple Silicon',
+    'req.osV':
+      'With macOS 14 or later. On Windows, Linux or an Intel Mac? Their last version is <a href="https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3">v0.3.3</a>, which no longer gets fixes.',
     'soon.tag': 'Coming soon',
     'soon.text':
       '<b>iPhone and iPad.</b> iOS support is on the way. For now, Masaya works with Android.',
 
     'inst.title': 'The first time you open it',
-    'inst.sub': 'The installers aren’t signed yet, so your system asks you to confirm once.',
-    'inst.mac1': 'Open the <b>.dmg</b> and drag Masaya to Applications.',
-    'inst.mac2': 'The first time, <b>right-click → Open</b> on the app.',
-    'inst.mac3': 'Confirm with <b>Open</b>. After that it opens without asking.',
+    'inst.sub': 'The app isn’t signed yet, so macOS asks you to confirm once.',
+    'inst.mac1': 'Move Masaya to <b>Applications</b> and open it.',
+    'inst.mac2': 'If macOS blocks it, go to <b>System Settings → Privacy &amp; Security</b>.',
+    'inst.mac3': 'Click <b>Open Anyway</b> and confirm. After that it opens without asking.',
     'inst.macDlg': 'Open “Masaya”?',
     'inst.macDlgV': 'macOS cannot verify the developer.',
     'inst.cancel': 'Cancel',
-    'inst.open': 'Open',
-    'inst.win1': 'Run the <b>.exe</b> installer.',
-    'inst.win2': 'If “Windows protected your PC” appears, click <b>More info</b>.',
-    'inst.win3': 'Click <b>Run anyway</b>.',
-    'inst.winDlg': 'Windows protected your PC',
-    'inst.winDlgV': 'Unknown publisher.',
-    'inst.runAnyway': 'Run anyway',
-    'inst.dontRun': 'Don’t run',
+    'inst.open': 'Open Anyway',
 
     'keys.title': 'Keep your hands on the keyboard',
     'keys.refresh': 'Refresh device list',
@@ -124,9 +114,11 @@
     'keys.rec': 'Record or stop',
     'keys.wifi': 'Connect over Wi-Fi',
     'keys.settings': 'Settings',
+    'keys.rotate': 'Rotate the screen',
+    'keys.onTop': 'Always on top',
     'keys.back': '“Back” on the phone',
     'keys.rightClick': 'Right-click',
-    'keys.note': 'On Windows and Linux, ⌘ is Ctrl and ⇧ is Shift.',
+    'keys.note': 'While the video has the focus, every other key goes to the phone, and Esc is “Back”.',
 
     'vs.title': 'What Vysor charges for is included here',
     'vs.label': 'Comparison with Vysor',
@@ -135,7 +127,7 @@
     'vs.wifiUs': 'Included',
     'vs.wifiThem': 'Pro only',
     'vs.quality': 'Quality',
-    'vs.qualityUs': 'Adjustable, up to 2560 px',
+    'vs.qualityUs': 'Adjustable, up to 3840 px',
     'vs.qualityThem': 'Limited; HD in Pro',
     'vs.ads': 'Ads',
     'vs.adsUs': 'None',
@@ -156,10 +148,10 @@
       'Not yet. Support for iPhone and iPad (iOS) is on the way. For now, Masaya works with Android phones and tablets.',
     'faq.q4': 'Do I need a cable?',
     'faq.a4':
-      'No. You can pair over Wi-Fi by scanning a QR code. The phone and the computer must be on the same network.',
+      'No. You can pair over Wi-Fi by scanning a QR code. The phone and the Mac must be on the same network.',
     'faq.q5': 'Does it send my data to the internet?',
     'faq.a5':
-      'No. Your screen, your screenshots and what you type stay between your computer and your phone. The app only goes online to check GitHub for a new version, and that check carries none of your data.',
+      'No. Your screen, your screenshots and what you type stay between your Mac and your phone. The app doesn’t go online on its own; you download updates yourself from GitHub Releases.',
 
     'foot.label': 'Footer',
     'foot.guide': 'Guide',
@@ -211,20 +203,6 @@
     } catch (e) {
       /* private mode or blocked storage: the choice just won't persist */
     }
-  }
-
-  // ---------- download button for the visitor's OS ----------
-  // The HTML says macOS; Windows and Linux visitors get their own label.
-  var ua = navigator.userAgent;
-  var os = /Windows/.test(ua) ? 'win' : /Linux|CrOS/.test(ua) && !/Android/.test(ua) ? 'linux' : '';
-  if (os) {
-    document.querySelectorAll('[data-dl]').forEach(function (a) {
-      a.querySelector('[data-i18n]').setAttribute('data-i18n', 'dl.' + os);
-    });
-    // The secondary buttons offer the other two systems.
-    document.querySelectorAll('.d-dl [data-os]').forEach(function (a) {
-      a.hidden = a.getAttribute('data-os') === os;
-    });
   }
 
   var param = /[?&]lang=(en|es)\b/.exec(location.search);
