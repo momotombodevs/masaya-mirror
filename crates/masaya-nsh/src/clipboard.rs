@@ -1,8 +1,9 @@
 //! Keeps the Mac's and the phone's clipboards equal, for text (ports `clipboard-sync.ts`).
 //!
 //! The phone tells what it copies (scrcpy's `clipboard_autosync`); the Mac's text goes to the
-//! phone when the session starts, when its window becomes key, and just before a paste key, in
-//! the same batch so it lands first. [`ClipboardSync`] remembers the last text either side got,
+//! phone when the session starts, when its window becomes key, and just before Ctrl+V, in the
+//! same batch so it lands first. ⌘V becomes scrcpy's own paste: Android pastes on Ctrl+V only,
+//! so the Mac's text goes with the flag that has the phone paste it. [`ClipboardSync`] remembers the last text either side got,
 //! so one text is not bounced back to where it came from. Clipboard contents are never logged.
 //!
 //! Text an app marks as private (a password manager's) is never pushed on its own: only a paste
@@ -21,9 +22,10 @@ use crate::mirror::sink::SharedClipboard;
 const KEYCODE_V: u32 = 50;
 /// Android's `ACTION_DOWN`.
 const KEY_DOWN: u8 = 0;
-/// Any of Android's Ctrl or Meta bits (`META_CTRL_ON`, `META_CTRL_LEFT_ON`, `META_CTRL_RIGHT_ON`,
-/// `META_META_ON`, `META_META_LEFT_ON`, `META_META_RIGHT_ON`).
-const CTRL_OR_META: u32 = 0x7000 | 0x70000;
+/// Android's `META_CTRL_ON`, `META_CTRL_LEFT_ON` and `META_CTRL_RIGHT_ON`.
+const CTRL: u32 = 0x7000;
+/// Android's `META_META_ON`, `META_META_LEFT_ON` and `META_META_RIGHT_ON`: ⌘ on the Mac.
+const META: u32 = 0x70000;
 /// The pasteboard types (nspasteboard.org) by which apps mark text not to be shared:
 /// passwords, one-time codes, generated secrets.
 const PRIVATE_TYPES: [&str; 3] = [
@@ -82,6 +84,20 @@ impl ClipboardSync {
         })
     }
 
+    /// The user pressed ⌘V: the message that gives the phone `text` and has it paste, even when it
+    /// has the text already.
+    pub fn paste_on_phone(&mut self, text: String) -> Option<ControlMessage> {
+        if !crosses(&text) {
+            return None;
+        }
+        self.last = Some(text.clone());
+        Some(ControlMessage::SetClipboard {
+            text,
+            paste: true,
+            sequence: 0,
+        })
+    }
+
     /// A text given to the phone may not have arrived: the next one goes again.
     pub fn forget(&mut self) {
         self.last = None;
@@ -124,40 +140,64 @@ pub fn offer(
     }
 }
 
-/// Queues `messages` (one event) for the phone; a paste goes behind the Mac's text, in the same
-/// batch, so the phone pastes what the Mac holds.
+/// Queues `messages` (one event) for the phone. Ctrl+V goes behind the Mac's text, in the same
+/// batch, so the phone pastes what the Mac holds; ⌘V becomes the Mac's text with the paste flag.
 pub fn send(
     input: &UnboundedSender<InputBatch>,
     guard: Option<&SharedClipboard>,
     mac: impl FnOnce() -> Option<MacText>,
     mut messages: InputBatch,
 ) {
+    if let Some(guard) = guard {
+        if messages.iter().any(is_command_v) {
+            let pressed = messages.iter().any(|message| is_v_down_with(message, META));
+            messages.retain(|message| !is_command_v(message));
+            if pressed
+                && let Some(mac) = mac()
+                && let Some(message) = lock(guard).paste_on_phone(mac.text)
+            {
+                messages.insert(0, message);
+            }
+        } else if pastes(&messages)
+            && let Some(mac) = mac()
+            && let Some(message) = lock(guard).to_phone(mac.text)
+        {
+            messages.insert(0, message);
+        }
+    }
     if messages.is_empty() {
         return;
-    }
-    if let Some(guard) = guard
-        && pastes(&messages)
-        && let Some(mac) = mac()
-        && let Some(message) = lock(guard).to_phone(mac.text)
-    {
-        messages.insert(0, message);
     }
     deliver(input, guard, messages);
 }
 
-/// Whether `messages` press Ctrl+V or Meta+V on the phone: its clipboard must be the Mac's first.
+fn is_v_down_with(message: &ControlMessage, modifier: u32) -> bool {
+    matches!(
+        message,
+        ControlMessage::Key {
+            action: KEY_DOWN,
+            key_code: KEYCODE_V,
+            meta_state,
+            ..
+        } if meta_state & modifier != 0
+    )
+}
+
+/// ⌘V going down or up.
+fn is_command_v(message: &ControlMessage) -> bool {
+    matches!(
+        message,
+        ControlMessage::Key {
+            key_code: KEYCODE_V,
+            meta_state,
+            ..
+        } if meta_state & META != 0
+    )
+}
+
+/// Whether `messages` press Ctrl+V on the phone: its clipboard must be the Mac's first.
 pub fn pastes(messages: &[ControlMessage]) -> bool {
-    messages.iter().any(|message| {
-        matches!(
-            message,
-            ControlMessage::Key {
-                action: KEY_DOWN,
-                key_code: KEYCODE_V,
-                meta_state,
-                ..
-            } if meta_state & CTRL_OR_META != 0
-        )
-    })
+    messages.iter().any(|message| is_v_down_with(message, CTRL))
 }
 
 #[cfg(test)]
@@ -218,9 +258,9 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_v_and_meta_v_paste_but_plain_v_and_key_up_do_not() {
+    fn ctrl_v_pastes_but_plain_v_command_v_and_key_up_do_not() {
         assert!(pastes(&[key(0, 50, 0x1000)]));
-        assert!(pastes(&[key(0, 50, 0x10000 | 0x20000)]));
+        assert!(!pastes(&[key(0, 50, 0x10000 | 0x20000)]));
         assert!(!pastes(&[key(0, 50, 0)]));
         assert!(!pastes(&[key(1, 50, 0x1000)]));
         assert!(!pastes(&[key(0, 51, 0x1000)]));
@@ -235,7 +275,46 @@ mod tests {
     }
 
     fn paste_v() -> InputBatch {
-        vec![key(0, 50, 0x10000), key(1, 50, 0x10000)]
+        vec![key(0, 50, 0x3000), key(1, 50, 0x3000)]
+    }
+
+    fn command_v_down() -> InputBatch {
+        vec![key(0, 50, 0x30000)]
+    }
+
+    fn paste(text: &str) -> ControlMessage {
+        ControlMessage::SetClipboard {
+            text: text.to_owned(),
+            paste: true,
+            sequence: 0,
+        }
+    }
+
+    #[test]
+    fn command_v_has_the_phone_paste_the_macs_text_every_time() {
+        let (input, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        let guard = SharedClipboard::default();
+        for _ in 0..2 {
+            send(&input, Some(&guard), || mac("hola", &[]), command_v_down());
+            assert_eq!(sent.try_recv().unwrap(), [paste("hola")]);
+        }
+        send(
+            &input,
+            Some(&guard),
+            || mac("hola", &[]),
+            vec![key(1, 50, 0x30000)],
+        );
+        assert!(
+            sent.try_recv().is_err(),
+            "the key going up stays on the Mac"
+        );
+    }
+
+    #[test]
+    fn without_clipboard_sync_command_v_reaches_the_phone_as_a_key() {
+        let (input, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        send(&input, None, || mac("hola", &[]), command_v_down());
+        assert_eq!(sent.try_recv().unwrap(), command_v_down());
     }
 
     #[test]
@@ -261,6 +340,8 @@ mod tests {
         let secret = || mac("s3cret", &["org.nspasteboard.ConcealedType"]);
         send(&input, Some(&guard), secret, paste_v());
         assert_eq!(sent.try_recv().unwrap()[0], set("s3cret"));
+        send(&input, Some(&guard), secret, command_v_down());
+        assert_eq!(sent.try_recv().unwrap(), [paste("s3cret")]);
     }
 
     #[test]
