@@ -50,6 +50,7 @@ jobs:
           cp target/release/masaya-nsh "${staging}/masaya-nsh"
           chmod 755 "${staging}/masaya-nsh"
           cp resources/scrcpy-server/scrcpy-server.jar "${staging}/resources/scrcpy-server/scrcpy-server.jar"
+          cp LICENSE THIRD-PARTY-NOTICES.md "${staging}/"
           tar -czf "${name}.tar.gz" -C "${staging}" .
           tar -tvzf "${name}.tar.gz"
           echo "name=${name}" >> "$GITHUB_OUTPUT"

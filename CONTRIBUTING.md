@@ -65,5 +65,5 @@ Tipos habituales: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chor
 
 ## Licencia
 
-Masaya todavía no tiene una licencia publicada. Hasta que la tenga, abre un issue antes de invertir
-tiempo en un cambio grande.
+Masaya es software libre bajo la [licencia MIT](LICENSE). Al enviar un cambio aceptas que se publique
+bajo esa misma licencia. Para un cambio grande, abre un issue antes de invertir tiempo en él.

@@ -156,6 +156,7 @@
     'foot.label': 'Footer',
     'foot.guide': 'Guide',
     'foot.privacy': 'Privacy',
+    'foot.license': 'MIT License',
   };
 
   var textNodes = document.querySelectorAll('[data-i18n]');
