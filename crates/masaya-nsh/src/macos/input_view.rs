@@ -44,7 +44,7 @@ use objc2_core_graphics::CGColor;
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
 
 use super::mirror_view::unpack_size;
-use crate::clipboard;
+use crate::clipboard::{self, MacText};
 use crate::input::events::{Geometry, InputEvent, InputTranslator, KeyDown};
 use crate::input::indicators::{Indicators, RELEASE};
 use crate::mirror::control::InputBatch;
@@ -359,6 +359,21 @@ fn characters(event: &NSEvent) -> String {
         .unwrap_or_default()
 }
 
+/// The text on the Mac's clipboard and the types its item carries.
+fn mac_text() -> Option<MacText> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: a constant AppKit defines.
+    let text = pasteboard.stringForType(unsafe { NSPasteboardTypeString })?;
+    let types = pasteboard
+        .types()
+        .map(|types| types.iter().map(|kind| kind.to_string()).collect())
+        .unwrap_or_default();
+    Some(MacText {
+        text: text.to_string(),
+        types,
+    })
+}
+
 /// The path of the first file being dragged, if a file is.
 fn dropped_file(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<PathBuf> {
     let pasteboard = sender.draggingPasteboard();
@@ -425,22 +440,9 @@ impl MirrorNSView {
 
     /// Gives the phone the Mac's text, unless it has it already.
     fn offer_clipboard(&self) {
-        if let Some(message) = self.clipboard_message() {
-            self.send(vec![message]);
-        }
-    }
-
-    /// The message that gives the phone the Mac's text, when the clipboard syncs and the phone
-    /// does not have it.
-    fn clipboard_message(&self) -> Option<ControlMessage> {
-        let guard = self.ivars().clipboard.borrow().clone()?;
-        let pasteboard = NSPasteboard::generalPasteboard();
-        // SAFETY: a constant AppKit defines.
-        let text = pasteboard.stringForType(unsafe { NSPasteboardTypeString })?;
-        guard
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .to_phone(text.to_string())
+        let input = self.ivars().input.borrow();
+        let Some(input) = input.as_ref() else { return };
+        clipboard::offer(input, self.ivars().clipboard.borrow().as_ref(), mac_text);
     }
 
     /// Show clicks on or off (the `showClicks` setting).
@@ -586,26 +588,15 @@ impl MirrorNSView {
 
     /// Queues `messages` for the session, in order. Never blocks the main thread. A paste key
     /// goes behind the Mac's text, in the same batch.
-    fn send(&self, mut messages: Vec<ControlMessage>) {
-        if messages.is_empty() {
-            return;
-        }
-        if clipboard::pastes(&messages)
-            && let Some(message) = self.clipboard_message()
-        {
-            messages.insert(0, message);
-        }
+    fn send(&self, messages: Vec<ControlMessage>) {
         let input = self.ivars().input.borrow();
         let Some(input) = input.as_ref() else { return };
-        // One item per event; an error means the session ended, and the screen will say so.
-        if input.send(messages).is_err()
-            && let Some(guard) = self.ivars().clipboard.borrow().as_ref()
-        {
-            guard
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .forget();
-        }
+        clipboard::send(
+            input,
+            self.ivars().clipboard.borrow().as_ref(),
+            mac_text,
+            messages,
+        );
     }
 
     /// Releases the keys when the window this view is in stops being the key window, and

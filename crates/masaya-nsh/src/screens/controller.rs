@@ -335,14 +335,18 @@ impl<S: Session> Mirror<S> {
         });
     }
 
-    /// Puts each text the phone copies on the Mac's clipboard, unless it came from there, until
-    /// the session of `generation` ends.
+    /// Puts what the phone copies on the Mac's clipboard, unless it came from there, until the
+    /// session of `generation` ends. Only the newest of the texts waiting counts, so a phone
+    /// copying fast never piles them up here.
     fn copy_from_phone(self: &Rc<Self>, clipboard: PhoneClipboard, generation: u64) {
         let PhoneClipboard { mut texts, guard } = clipboard;
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {
-                while let Some(text) = texts.recv().await {
+                while let Some(mut text) = texts.recv().await {
+                    while let Ok(newer) = texts.try_recv() {
+                        text = newer;
+                    }
                     if this.running.borrow().generation != generation {
                         return;
                     }
