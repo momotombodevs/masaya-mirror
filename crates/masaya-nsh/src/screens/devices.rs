@@ -10,8 +10,7 @@ use nsh_base::{button, theme};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
-use crate::copy;
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
 use crate::screens::secondary_button;
 use crate::screens::wifi::wifi_panel;
 use crate::source::DeviceSource;
@@ -106,7 +105,7 @@ pub fn devices_screen(
             ViewKind::Empty => t(Key::EmptyTitle).to_owned(),
             ViewKind::Error => t(Key::ListFailed).to_owned(),
             ViewKind::Ready => {
-                copy::devices_announcement(state.with_untracked(|view| view.rows().len()))
+                i18n::devices_announcement(state.with_untracked(|view| view.rows().len()))
             }
         };
         announce_for_accessibility(message);
@@ -195,7 +194,7 @@ fn header() -> impl IntoElement {
         .border_b_1()
         .border_b_color(move || theme().border)
         .child(
-            text(t(Key::DevicesTitle))
+            text(t(Key::Devices))
                 .role(AccessibilityRole::Header)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(18.0))
@@ -328,9 +327,7 @@ fn device_row(
                 let on_disconnect = on_disconnect.clone();
                 button()
                     .accessibility_label(move || {
-                        Some(SharedString::from(
-                            row.with(|row| copy::disconnect_label(&row.label)),
-                        ))
+                        Some(SharedString::from(row.with(DeviceRow::disconnect_label)))
                     })
                     .disabled(pending)
                     .on_press(move || on_disconnect(row.with_untracked(|row| row.id.clone())))
@@ -366,7 +363,7 @@ fn open_button(
         .disabled(move || !pressable())
         .accessibility_label(move || {
             Some(SharedString::from(if open() {
-                row.with(|row| copy::mirroring_label(&row.label))
+                row.with(DeviceRow::mirroring_label)
             } else {
                 row.with(DeviceRow::accessibility_label)
             }))

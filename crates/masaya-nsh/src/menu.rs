@@ -235,14 +235,14 @@ pub fn menu_bar() -> Vec<Menu> {
                 item(Key::MenuRedo, Command::Redo, cmd_shift('z')),
                 Separator,
                 item(Key::MenuCut, Command::Cut, cmd('x')),
-                item(Key::MenuCopy, Command::Copy, cmd('c')),
+                item(Key::Copy, Command::Copy, cmd('c')),
                 item(Key::MenuPaste, Command::Paste, cmd('v')),
                 item(Key::MenuSelectAll, Command::SelectAll, cmd('a')),
             ],
             windows: false,
         },
         Menu {
-            title: Some(Key::MenuDevice),
+            title: Some(Key::Device),
             entries: vec![
                 item(Key::MenuRefresh, Command::Refresh, cmd('r')),
                 item(Key::ConnectWifi, Command::ConnectWifi, cmd_shift('w')),
@@ -265,11 +265,11 @@ pub fn menu_bar() -> Vec<Menu> {
                 Separator,
                 // ⇧⌘S and ⇧⌘R: ⇧⌘4 and ⇧⌘5 are macOS's own screenshot shortcuts.
                 item(Key::MenuCapture, Command::Capture, cmd_shift('s')),
-                item(Key::MenuRecord, Command::Record, cmd_shift('r')),
+                item(Key::Record, Command::Record, cmd_shift('r')),
                 Separator,
                 // Escape is Back on the video; Home and Recents have the navigation bar.
-                device_key(Key::MenuBack, DeviceKey::Back, None),
-                device_key(Key::MenuHome, DeviceKey::Home, None),
+                device_key(Key::Back, DeviceKey::Back, None),
+                device_key(Key::Home, DeviceKey::Home, None),
                 device_key(Key::MenuRecents, DeviceKey::Recents, None),
                 Separator,
                 item(
@@ -301,12 +301,12 @@ pub fn menu_bar() -> Vec<Menu> {
             windows: false,
         },
         Menu {
-            title: Some(Key::MenuWindow),
+            title: Some(Key::Window),
             entries: vec![
                 item(Key::MenuMinimize, Command::Minimize, cmd('m')),
-                item(Key::MenuClose, Command::Close, cmd('w')),
+                item(Key::Close, Command::Close, cmd('w')),
                 Separator,
-                item(Key::MenuDevices, Command::ShowDevices, cmd('0')),
+                item(Key::Devices, Command::ShowDevices, cmd('0')),
                 Separator,
                 item(Key::MenuBringAllToFront, Command::BringAllToFront, None),
             ],

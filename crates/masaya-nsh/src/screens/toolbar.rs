@@ -262,7 +262,7 @@ pub fn mirror_toolbar(
                         let (label, shapes) = if recording.get() {
                             (Key::ToolbarStopRecording, icons::RECORDING)
                         } else {
-                            (Key::ToolbarRecord, icons::RECORD)
+                            (Key::Record, icons::RECORD)
                         };
                         toggle_button(
                             label,
@@ -318,14 +318,14 @@ pub fn navigation_bar(
         .border_t_color(move || theme().border)
         .bg(move || theme().card)
         .child(icon_button(
-            Key::NavigationBack,
+            Key::Back,
             icons::BACK,
             enabled,
             key(DeviceKey::Back),
             on_action.clone(),
         ))
         .child(icon_button(
-            Key::NavigationHome,
+            Key::Home,
             icons::HOME,
             enabled,
             key(DeviceKey::Home),

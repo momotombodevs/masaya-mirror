@@ -17,8 +17,7 @@ use nsh_core::prelude::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::AbortHandle;
 
-use crate::copy;
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
 use crate::mirror::control::{self, InputBatch};
 use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
@@ -267,10 +266,10 @@ impl<S: Session> Mirror<S> {
             running: RefCell::new(Running::new(sink::registry())),
             reconnect: RefCell::new(reconnect),
             last_error: RefCell::new(None),
-            connecting: copy::mirror_connecting_announcement(label),
-            live: copy::mirror_live_announcement(label),
-            lost: copy::reconnecting_announcement(label),
-            gave_up: copy::gave_up_announcement(label),
+            connecting: i18n::mirror_connecting_announcement(label),
+            live: i18n::mirror_live_announcement(label),
+            lost: i18n::reconnecting_announcement(label),
+            gave_up: i18n::gave_up_announcement(label),
         });
         {
             let mirror = mirror.clone();

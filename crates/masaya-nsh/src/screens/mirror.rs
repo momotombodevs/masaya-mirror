@@ -17,7 +17,6 @@ use nsh_core::prelude::*;
 use serde_json::json;
 
 use crate::apk;
-use crate::copy;
 use crate::i18n::{self, Key, t};
 use crate::mirror::{actions, sink};
 use crate::reconnect::Reconnect;
@@ -107,7 +106,7 @@ pub fn mirror_screen(
             kind
         }
     });
-    let video_label = copy::mirror_label(&label);
+    let video_label = i18n::mirror_label(&label);
 
     let settings = live_settings(SettingsHub::global());
     let language = live_locale(settings);
@@ -470,7 +469,7 @@ fn reconnecting_overlay(state: Signal<MirrorView>, on_close: Rc<dyn Fn()>) -> im
             text(move || {
                 state.with(|view| match view {
                     MirrorView::Reconnecting { attempt, max } => {
-                        copy::reconnect_attempt(*attempt, *max)
+                        i18n::reconnect_attempt(*attempt, *max)
                     }
                     _ => String::new(),
                 })

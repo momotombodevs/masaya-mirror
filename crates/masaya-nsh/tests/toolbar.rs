@@ -86,11 +86,11 @@ const BUTTONS: [Key; 11] = [
     Key::ToolbarPower,
     Key::ToolbarRotate,
     Key::ToolbarCapture,
-    Key::ToolbarRecord,
+    Key::Record,
     Key::ToolbarFullScreen,
     Key::ToolbarInstallApk,
-    Key::NavigationBack,
-    Key::NavigationHome,
+    Key::Back,
+    Key::Home,
     Key::NavigationRecents,
 ];
 
@@ -160,11 +160,11 @@ fn the_record_button_stops_the_recording_while_one_runs() {
     app.wait_for("Listo").unwrap();
     app.press(RECORDING).unwrap();
     app.wait_for(&label(Key::ToolbarStopRecording)).unwrap();
-    assert!(!app.screen().matches(&label(Key::ToolbarRecord)).unwrap());
+    assert!(!app.screen().matches(&label(Key::Record)).unwrap());
     app.press(&label(Key::ToolbarStopRecording)).unwrap();
     assert_eq!(*PRESSED.lock().unwrap(), [ToolbarAction::Record]);
     app.press(RECORDING).unwrap();
-    app.wait_for(&label(Key::ToolbarRecord)).unwrap();
+    app.wait_for(&label(Key::Record)).unwrap();
 }
 
 #[test]

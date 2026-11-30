@@ -758,8 +758,8 @@ fn the_menu_opens_the_settings_panel_with_every_section_and_close_hides_it() {
     let app = &mut started.app;
     assert!(!app.screen().shows(t(Key::SectionQuality)));
     assert!(started.mirrors.send("A1", 1, WindowEvent::Settings));
-    app.wait_for(t(Key::SectionWindow)).unwrap();
-    for section in [Key::SectionQuality, Key::SectionDevice, Key::SectionSupport] {
+    app.wait_for(t(Key::Window)).unwrap();
+    for section in [Key::SectionQuality, Key::Device, Key::SectionSupport] {
         assert!(app.screen().shows(t(section)), "{section:?}");
     }
     for row in [
@@ -790,5 +790,5 @@ fn the_toolbar_has_a_settings_button() {
     let button = format!("label:{}", t(Key::SettingsTitle));
     assert!(app.screen().matches(&button).unwrap());
     app.press(&button).unwrap();
-    app.wait_for(t(Key::SectionWindow)).unwrap();
+    app.wait_for(t(Key::Window)).unwrap();
 }

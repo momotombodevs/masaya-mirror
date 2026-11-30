@@ -3,7 +3,6 @@
 pub mod apk;
 pub mod bench;
 pub mod clipboard;
-pub mod copy;
 pub mod diagnostics;
 pub mod i18n;
 pub mod input;

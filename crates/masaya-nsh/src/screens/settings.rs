@@ -357,7 +357,7 @@ fn window_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
             },
         )
     };
-    section(Key::SectionWindow)
+    section(Key::Window)
         .child(setting_switch(
             settings,
             save.clone(),
@@ -592,7 +592,7 @@ fn device_section(
             ),
         )
     };
-    section(Key::SectionDevice)
+    section(Key::Device)
         .child(setting_switch(
             settings,
             save.clone(),

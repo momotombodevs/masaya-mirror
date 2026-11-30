@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use masaya_core::adb::pairing::is_wifi_device_id;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
-use crate::copy;
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
 use crate::source::{DevicesResult, LoadError};
 
 /// The mirror screen's state.
@@ -164,23 +163,36 @@ impl DeviceRow {
         }
     }
 
-    /// What a screen reader says for the row.
     /// What its mirror window is titled: its name, and its serial when the list shows serials
     /// (two phones of the same model).
     pub fn window_title(&self) -> String {
         if self.show_id {
-            copy::mirror_title(&self.label, &self.id)
+            format!("{} · {}", self.label, self.id)
         } else {
             self.label.clone()
         }
     }
 
+    /// What a screen reader says for the row: how to open it, or its state and what to do.
     pub fn accessibility_label(&self) -> String {
         if self.openable() {
-            copy::open_label(&self.label)
-        } else {
-            copy::unavailable_label(&self.label, self.status_text(), self.hint())
+            return i18n::open_label(&self.label);
         }
+        let (label, status) = (&self.label, self.status_text());
+        match self.hint() {
+            Some(hint) => format!("{label}, {status}. {hint}"),
+            None => format!("{label}, {status}"),
+        }
+    }
+
+    /// What a screen reader says for the row while its mirror window is open.
+    pub fn mirroring_label(&self) -> String {
+        i18n::mirroring_label(&self.label)
+    }
+
+    /// What a screen reader says for its Disconnect button.
+    pub fn disconnect_label(&self) -> String {
+        i18n::disconnect_label(&self.label)
     }
 }
 
