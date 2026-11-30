@@ -3,9 +3,9 @@
 //! it arrives. The layer keeps the video's aspect ratio (`resizeAspect`), the same letterbox
 //! `input::mapping` maps through.
 //!
-//! Props: `session` (the key the screen registered the session under). Events: `attached`
-//! (`{ session }`), once the view takes that session's frames; `fileDropped` (`{ path }`), the
-//! first file dropped on the video.
+//! Props: `session` (the key the screen registered the session under), `inputEnabled` (off
+//! while a dialog covers the video). Events: `attached` (`{ session }`), once the view takes
+//! that session's frames; `fileDropped` (`{ path }`), the first file dropped on the video.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -472,6 +472,10 @@ impl NativeComponent for MirrorView {
         match name {
             "showClicks" => return self.view.set_show_clicks(on()),
             "reduceMotion" => return self.view.set_reduce_motion(on()),
+            "inputEnabled" => {
+                let enabled = value.and_then(Value::as_bool).unwrap_or(true);
+                return self.view.set_input_enabled(enabled);
+            }
             "session" => {}
             _ => return,
         }

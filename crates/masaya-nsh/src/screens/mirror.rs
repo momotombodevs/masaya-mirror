@@ -105,17 +105,6 @@ pub fn mirror_screen(
         }
     });
     let video_label = copy::mirror_label(&label);
-    {
-        // With the video showing (or frozen while reconnecting), its view has the keyboard and
-        // Escape goes to the phone; the check keeps Escape from closing the window if NSH's
-        // root has it then.
-        let on_close = on_close.clone();
-        on_key("escape", move |_| {
-            if !kind.get_untracked().shows_video() {
-                on_close();
-            }
-        });
-    }
 
     let settings = live_settings(SettingsHub::global());
     // In full screen only the phone shows: no toolbar, no navigation bar (as Electron's).
@@ -157,6 +146,21 @@ pub fn mirror_screen(
         });
     };
     let captures = Captures::new(Rc::new(show_status));
+    let previewing = captures.previewing();
+    {
+        // With the video showing (or frozen while reconnecting), its view has the keyboard and
+        // Escape goes to the phone; the check keeps Escape from closing the window if NSH's
+        // root has it then. A screenshot's preview takes the keyboard from the video, and
+        // Escape closes it.
+        let (on_close, captures) = (on_close.clone(), captures.clone());
+        on_key("escape", move |_| {
+            if previewing.get_untracked() {
+                captures.close_preview();
+            } else if !kind.get_untracked().shows_video() {
+                on_close();
+            }
+        });
+    }
     let recordings = Recordings::new(Status {
         show: Rc::new(show_status),
         hold: Rc::new(hold_status),
@@ -332,6 +336,7 @@ pub fn mirror_screen(
                             native(MIRROR_COMPONENT)
                                 .prop("session", move || json!(state.with(MirrorView::key)))
                                 .prop("showClicks", move || json!(show_clicks.get()))
+                                .prop("inputEnabled", move || json!(!previewing.get()))
                                 // Reactive: NSH's environment updates it when the system's
                                 // Reduce Motion changes.
                                 .prop("reduceMotion", move || json!(reduce_motion()))

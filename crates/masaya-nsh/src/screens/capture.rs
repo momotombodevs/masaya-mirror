@@ -53,25 +53,39 @@ impl Captures {
         }
     }
 
-    /// Takes a screenshot of the session of `key` and does `then` with it.
+    /// Whether a screenshot is previewed: the video takes no input meanwhile.
+    pub fn previewing(&self) -> Memo<bool> {
+        let preview = self.preview;
+        computed(move || preview.with(Option::is_some))
+    }
+
+    /// Closes the preview without copying or saving.
+    pub fn close_preview(&self) {
+        self.preview.set(None);
+    }
+
+    /// Takes a screenshot of the session of `key` and does `then` with it. One at a time: a
+    /// second press while one is taken, saved or previewed does nothing.
     pub fn take(&self, key: String, then: CaptureAction) {
+        if self.busy.get_untracked() || self.preview.with_untracked(Option::is_some) {
+            return;
+        }
+        self.busy.set(true);
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {
-                let png = match screenshot(key).await {
-                    Ok(png) => png,
-                    Err(message) => return (this.show_status)(message),
-                };
-                let shot = Shot { png, file: None };
-                match then {
-                    CaptureAction::Copy => {
-                        this.deliver(shot, Deliver::Copy).await;
+                match screenshot(key).await {
+                    Ok(png) => {
+                        let shot = Shot { png, file: None };
+                        match then {
+                            CaptureAction::Copy => drop(this.deliver(shot, Deliver::Copy).await),
+                            CaptureAction::Save => drop(this.deliver(shot, Deliver::Save).await),
+                            CaptureAction::Preview => this.preview(shot).await,
+                        }
                     }
-                    CaptureAction::Save => {
-                        this.deliver(shot, Deliver::Save).await;
-                    }
-                    CaptureAction::Preview => this.preview(shot).await,
+                    Err(message) => (this.show_status)(message),
                 }
+                this.busy.set(false);
             })
         });
     }
@@ -117,26 +131,27 @@ impl Captures {
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {
-                let done = this.deliver(shot, how).await;
+                let delivered = this.deliver(shot, how).await;
                 this.busy.set(false);
-                if done {
+                if delivered.is_ok() {
                     this.preview.set(None);
                 }
             })
         });
     }
 
-    /// Copies or saves `shot`, says how it went, and whether it went through.
-    async fn deliver(&self, shot: Shot, how: Deliver) -> bool {
-        let (message, done) = match how {
+    /// Copies or saves `shot` and shows how it went: `Ok` once it went through.
+    async fn deliver(&self, shot: Shot, how: Deliver) -> Result<String, String> {
+        let delivered = match how {
             Deliver::Copy => {
                 set_clipboard_image(frames::png_data_uri(&shot.png));
-                (t(Key::Copied).to_owned(), true)
+                Ok(t(Key::Copied).to_owned())
             }
             Deliver::Save => save_png(shot.png).await,
         };
-        (self.show_status)(&message);
-        done
+        let (Ok(message) | Err(message)) = &delivered;
+        (self.show_status)(message);
+        delivered
     }
 
     /// The preview dialog over the window, while a screenshot is previewed.
@@ -273,15 +288,15 @@ async fn screenshot(key: String) -> Result<Arc<Vec<u8>>, &'static str> {
     }
 }
 
-/// Saves `png` where the user says: the message to show, and whether it was saved.
-async fn save_png(png: Arc<Vec<u8>>) -> (String, bool) {
+/// Saves `png` where the user says: `Ok` with the message once saved.
+async fn save_png(png: Arc<Vec<u8>>) -> Result<String, String> {
     let Some(path) = ask_where(Saved::Screenshot, Key::SaveScreenshotTitle).await else {
-        return (t(Key::SaveCancelled).to_owned(), false);
+        return Err(t(Key::SaveCancelled).to_owned());
     };
     match blocking(move || std::fs::write(path, &*png)).await {
-        Ok(Ok(())) => (t(Key::ScreenshotSaved).to_owned(), true),
-        Ok(Err(error)) => (error.to_string(), false),
-        Err(error) => (error.to_string(), false),
+        Ok(Ok(())) => Ok(t(Key::ScreenshotSaved).to_owned()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -330,13 +345,14 @@ mod tests {
     const WITHOUT_VIDEO: &str = "capture-test#none";
     const TAKE: &str = "Tomar (prueba)";
     const TAKE_EARLY: &str = "Tomar sin video (prueba)";
+    const TAKE_AND_SAVE_TWICE: &str = "Tomar y guardar dos veces (prueba)";
 
     #[component]
     fn TestScreen() -> impl IntoElement {
         let captures = Captures::new(Rc::new(|message: &str| {
             SHOWN.lock().unwrap().push(message.to_owned());
         }));
-        let (early, overlay) = (captures.clone(), captures.overlay());
+        let (early, saving, overlay) = (captures.clone(), captures.clone(), captures.overlay());
         view()
             .flex_1()
             .child(
@@ -348,6 +364,14 @@ mod tests {
                 button()
                     .on_press(move || early.take(WITHOUT_VIDEO.into(), CaptureAction::Preview))
                     .child(text(TAKE_EARLY)),
+            )
+            .child(
+                button()
+                    .on_press(move || {
+                        saving.take(WITH_VIDEO.into(), CaptureAction::Save);
+                        saving.take(WITH_VIDEO.into(), CaptureAction::Save);
+                    })
+                    .child(text(TAKE_AND_SAVE_TWICE)),
             )
             .child(overlay)
     }
@@ -399,6 +423,21 @@ mod tests {
         app.wait_for_gone(t(Key::SaveEllipsis), Duration::from_secs(5))
             .unwrap();
         assert!(SHOWN.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn pressing_twice_asks_where_to_save_once() {
+        let (mut app, _guard) = start();
+        app.press(TAKE_AND_SAVE_TWICE).unwrap();
+        wait_for_status(&mut app, t(Key::SaveCancelled));
+        app.idle(Duration::from_millis(100)).unwrap();
+        let cancelled = SHOWN
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|shown| *shown == t(Key::SaveCancelled))
+            .count();
+        assert_eq!(cancelled, 1, "one dialog");
     }
 
     #[test]
