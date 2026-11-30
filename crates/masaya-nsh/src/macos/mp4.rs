@@ -1,8 +1,12 @@
 //! MP4 recordings without re-encoding: AVAssetWriter takes the phone's H.264 as it comes
 //! (`outputSettings` nil, passthrough), stamped with the phone's presentation times. No audio.
+//!
+//! The file starts at the keyframe before the press, so it decodes, but its session starts at
+//! the press: AVAssetWriter's edit list hides what came before. It ends at the stop, even on a
+//! still screen that sent no frame since.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -13,19 +17,22 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_media::CMFormatDescription;
 use objc2_foundation::{NSString, NSURL};
 
-use super::recorder::Writer;
-use super::sample::{format_description, pts_time, sample_buffer};
+use super::recorder::{Recorded, Writer};
+use super::sample::{Timing, format_description, pts_time, sample_buffer};
 use crate::media::{End, MAX_VIDEO_BYTES, Segment, Step};
 use crate::mirror::gop::Frame;
 use crate::mirror::h264;
 
-/// How long closing the file may take.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a frame waits for the writer to take more before deltas wait for a keyframe: the
+/// backlog arrives all at once when recording starts.
+const READY_TIMEOUT: Duration = Duration::from_millis(200);
 
-/// The writer and its one video input, from the first keyframe on.
 struct Writing {
     writer: Retained<AVAssetWriter>,
     input: Retained<AVAssetWriterInput>,
+    /// The presentation time of the last sample appended: samples must go forward.
+    last_pts: Option<u64>,
 }
 
 /// Records the stream to an MP4 file at `path`.
@@ -34,8 +41,8 @@ pub struct Mp4Writer {
     segment: Segment,
     format: Option<CFRetained<CMFormatDescription>>,
     writing: Option<Writing>,
-    /// The writer was not ready for a frame: deltas wait for the next keyframe.
     waiting_for_keyframe: bool,
+    failed: Option<String>,
     avcc: Vec<u8>,
 }
 
@@ -52,6 +59,7 @@ impl Mp4Writer {
             format: None,
             writing: None,
             waiting_for_keyframe: false,
+            failed: None,
             avcc: Vec::new(),
         }
     }
@@ -84,39 +92,59 @@ impl Mp4Writer {
             if !writer.startWriting() {
                 return Err(writer_error(&writer));
             }
-            writer.startSessionAtSourceTime(pts_time(frame.pts));
+            writer.startSessionAtSourceTime(pts_time(self.segment.plays_from(frame.pts)));
         }
-        self.writing = Some(Writing { writer, input });
+        self.writing = Some(Writing {
+            writer,
+            input,
+            last_pts: None,
+        });
         Ok(())
     }
 
     fn append(&mut self, frame: &Frame) -> Result<(), String> {
-        let (Some(writing), Some(format)) = (&self.writing, &self.format) else {
+        let (Some(writing), Some(format)) = (&mut self.writing, &self.format) else {
             return Err("not writing".to_owned());
         };
-        if self.waiting_for_keyframe && !frame.keyframe {
+        let behind = writing.last_pts.is_some_and(|last| frame.pts <= last);
+        if behind || (self.waiting_for_keyframe && !frame.keyframe) {
+            self.waiting_for_keyframe |= behind;
             return Ok(());
         }
-        // SAFETY: a writing input.
-        if !unsafe { writing.input.isReadyForMoreMediaData() } {
+        if !wait_until_ready(&writing.input) {
             self.waiting_for_keyframe = true;
             return Ok(());
         }
         h264::to_avcc(&frame.data, &mut self.avcc).map_err(|error| error.to_string())?;
-        let sample = sample_buffer(&self.avcc, format, Some(pts_time(frame.pts)))
+        let sample = sample_buffer(&self.avcc, format, Timing::Presented(pts_time(frame.pts)))
             .map_err(|error| error.to_string())?;
-        // SAFETY: a sample of the input's format, after the session started.
+        // SAFETY: a sample of the input's format, after the session started, later than the
+        // last one.
         if !unsafe { writing.input.appendSampleBuffer(&sample) } {
             return Err(writer_error(&writing.writer));
         }
+        writing.last_pts = Some(frame.pts);
         self.waiting_for_keyframe = false;
         Ok(())
     }
 
-    fn failed(&mut self, error: String) -> Option<End> {
+    fn fail(&mut self, error: String) -> Option<End> {
         log::warn!("recording: writing failed: {error}");
-        self.segment.end(End::Failed)
+        self.failed = Some(error);
+        self.segment.end(End::Failed, Instant::now())
     }
+}
+
+fn wait_until_ready(input: &AVAssetWriterInput) -> bool {
+    let deadline = Instant::now() + READY_TIMEOUT;
+    // SAFETY: a plain getter of a writing input.
+    while !unsafe { input.isReadyForMoreMediaData() } {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
 }
 
 fn writer_error(writer: &AVAssetWriter) -> String {
@@ -127,8 +155,12 @@ fn writer_error(writer: &AVAssetWriter) -> String {
 }
 
 impl Writer for Mp4Writer {
+    fn pressed(&mut self, pts: Option<u64>, at: Instant) {
+        self.segment.pressed(pts, at);
+    }
+
     fn configure(&mut self, config: &[u8]) -> Option<End> {
-        if let Some(end) = self.segment.configure(config) {
+        if let Some(end) = self.segment.configure(config, Instant::now()) {
             return Some(end);
         }
         if self.segment.started() || self.segment.config() != Some(config) {
@@ -142,35 +174,58 @@ impl Writer for Mp4Writer {
     }
 
     fn frame(&mut self, frame: &Frame) -> Option<End> {
-        let written = match self.segment.frame(frame.data.len(), frame.keyframe) {
+        let len = frame.data.len();
+        let written = match self
+            .segment
+            .frame(len, frame.keyframe, frame.pts, Instant::now())
+        {
             Step::Skip => return None,
             Step::End(end) => return Some(end),
             Step::Start => self.start(frame).and_then(|()| self.append(frame)),
             Step::Write => self.append(frame),
         };
-        written.err().and_then(|error| self.failed(error))
+        written.err().and_then(|error| self.fail(error))
     }
 
-    fn finish(self: Box<Self>) -> Result<Option<PathBuf>, String> {
+    fn finish(self: Box<Self>, now: Instant) -> Result<Recorded, String> {
         let Some(writing) = &self.writing else {
-            return Ok(None);
+            return match self.failed {
+                Some(error) => Err(error),
+                None => Ok(Recorded::Empty),
+            };
         };
+        // SAFETY: plain getters and calls of a writer this thread owns.
+        unsafe {
+            if self.failed.is_some() || writing.writer.status() != AVAssetWriterStatus::Writing {
+                let error = self
+                    .failed
+                    .clone()
+                    .unwrap_or_else(|| writer_error(&writing.writer));
+                writing.writer.cancelWriting();
+                remove(&self.path);
+                return Err(error);
+            }
+            let end = self
+                .segment
+                .end_pts(now)
+                .unwrap_or(0)
+                .max(writing.last_pts.unwrap_or(0));
+            writing.writer.endSessionAtSourceTime(pts_time(end));
+            writing.input.markAsFinished();
+        }
         let (done, finished) = std::sync::mpsc::sync_channel(1);
         let handler = RcBlock::new(move || {
             let _ = done.try_send(());
         });
         // SAFETY: the block only sends on a channel, so it is sendable.
-        unsafe {
-            writing.input.markAsFinished();
-            writing.writer.finishWritingWithCompletionHandler(&handler);
-        }
+        unsafe { writing.writer.finishWritingWithCompletionHandler(&handler) };
         if finished.recv_timeout(FINISH_TIMEOUT).is_err() {
             remove(&self.path);
             return Err("closing the recording timed out".to_owned());
         }
         // SAFETY: a plain getter.
         if unsafe { writing.writer.status() } == AVAssetWriterStatus::Completed {
-            Ok(Some(self.path.clone()))
+            Ok(Recorded::Saved(self.path.clone()))
         } else {
             remove(&self.path);
             Err(writer_error(&writing.writer))
@@ -185,7 +240,9 @@ fn remove(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, annexb, keyframe};
+    use crate::macos::frames::tests::{
+        MOVING_IDR, MOVING_P1, MOVING_P2, MOVING_PPS, MOVING_SPS, PPS, SPS, annexb, keyframe,
+    };
     use crate::macos::recorder::temp_path;
 
     fn delta(pts: u64) -> Frame {
@@ -196,22 +253,47 @@ mod tests {
         }
     }
 
+    fn saved(result: Result<Recorded, String>) -> PathBuf {
+        match result {
+            Ok(Recorded::Saved(path)) => path,
+            other => panic!("not saved: {other:?}"),
+        }
+    }
+
     #[test]
     fn the_stream_is_written_as_an_mp4_from_its_first_keyframe() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.pressed(None, Instant::now());
         assert_eq!(writer.configure(&annexb(&[SPS, PPS])), None);
-        assert_eq!(writer.frame(&delta(0)), None, "before a keyframe: skipped");
+        assert_eq!(writer.frame(&delta(0)), None);
         for index in 0..5 {
             assert_eq!(writer.frame(&keyframe(100_000 + index * 33_333)), None);
         }
-        let written = writer.finish().unwrap().unwrap();
+        let written = saved(writer.finish(Instant::now()));
         assert_eq!(written, path);
         let bytes = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(&bytes[4..8], b"ftyp");
         assert!(bytes.windows(4).any(|window| window == b"moov"));
         assert!(bytes.windows(4).any(|window| window == b"avc1"));
+    }
+
+    #[test]
+    fn real_delta_frames_are_written_after_their_keyframe() {
+        let path = temp_path("mp4");
+        let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.configure(&annexb(&[MOVING_SPS, MOVING_PPS]));
+        for (index, unit) in [MOVING_IDR, MOVING_P1, MOVING_P2].into_iter().enumerate() {
+            let frame = Frame {
+                data: annexb(&[unit]).into(),
+                keyframe: index == 0,
+                pts: index as u64 * 100_000,
+            };
+            assert_eq!(writer.frame(&frame), None);
+        }
+        saved(writer.finish(Instant::now()));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -224,7 +306,7 @@ mod tests {
         let other = annexb(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
         assert_eq!(writer.configure(&other), Some(End::NewStream));
         assert_eq!(writer.frame(&keyframe(66_666)), None);
-        assert!(writer.finish().unwrap().is_some());
+        saved(writer.finish(Instant::now()));
         std::fs::remove_file(&path).unwrap();
     }
 
@@ -234,7 +316,42 @@ mod tests {
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
         writer.configure(&annexb(&[SPS, PPS]));
         writer.frame(&delta(0));
-        assert_eq!(writer.finish(), Ok(None));
+        assert_eq!(writer.finish(Instant::now()), Ok(Recorded::Empty));
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn frames_going_back_in_time_are_skipped_not_handed_to_the_writer() {
+        let path = temp_path("mp4");
+        let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.configure(&annexb(&[SPS, PPS]));
+        assert_eq!(writer.frame(&keyframe(200_000)), None);
+        assert_eq!(writer.frame(&keyframe(100_000)), None);
+        assert_eq!(writer.frame(&keyframe(300_000)), None);
+        saved(writer.finish(Instant::now()));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_writer_that_failed_leaves_no_file_and_says_why() {
+        let path = temp_path("mp4");
+        let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.configure(&annexb(&[SPS, PPS]));
+        writer.frame(&keyframe(0));
+        // SAFETY: cancels the writer this test owns, as a failure inside AVFoundation would
+        // stop it.
+        unsafe { writer.writing.as_ref().unwrap().writer.cancelWriting() };
+        assert!(writer.finish(Instant::now()).is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_writer_that_cannot_start_fails_the_recording() {
+        let path = std::env::temp_dir().join("masaya-no-such-folder/recording.mp4");
+        let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.configure(&annexb(&[SPS, PPS]));
+        assert_eq!(writer.frame(&keyframe(0)), Some(End::Failed));
+        assert!(writer.finish(Instant::now()).is_err());
         assert!(!path.exists());
     }
 }

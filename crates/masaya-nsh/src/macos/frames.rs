@@ -6,12 +6,19 @@ use std::ptr::{self, NonNull};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
-use objc2_core_foundation::{CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::CGImage;
+use objc2_core_foundation::{
+    CFData, CFDictionary, CFMutableData, CFNumber, CFRetained, CFString, CFType,
+};
+use objc2_core_graphics::{
+    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo,
+};
 use objc2_core_media::{CMFormatDescription, CMTime, CMVideoFormatDescriptionGetDimensions};
 use objc2_core_video::{
-    CVImageBuffer, CVPixelBuffer, kCVPixelBufferHeightKey, kCVPixelBufferPixelFormatTypeKey,
-    kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
+    CVImageBuffer, CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelBufferHeightKey,
+    kCVPixelBufferPixelFormatTypeKey, kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
 };
 use objc2_foundation::{NSData, NSDataBase64EncodingOptions, NSTimeZone};
 use objc2_image_io::CGImageDestination;
@@ -19,7 +26,7 @@ use objc2_video_toolbox::{
     VTCreateCGImageFromCVPixelBuffer, VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession,
 };
 
-use super::sample::{SampleError, check, format_description, pts_time, sample_buffer};
+use super::sample::{SampleError, Timing, check, format_description, pts_time, sample_buffer};
 use crate::media::fit_within;
 use crate::mirror::h264;
 use crate::mirror::sink::Snapshot;
@@ -28,7 +35,6 @@ use crate::mirror::sink::Snapshot;
 pub struct FrameDecoder {
     session: CFRetained<VTDecompressionSession>,
     format: CFRetained<CMFormatDescription>,
-    /// The pictures' size.
     size: (u32, u32),
     /// One AVCC buffer, reused for every frame.
     avcc: Vec<u8>,
@@ -96,7 +102,6 @@ impl FrameDecoder {
         })
     }
 
-    /// The size of the pictures it gives.
     pub fn picture_size(&self) -> (u32, u32) {
         self.size
     }
@@ -105,7 +110,7 @@ impl FrameDecoder {
     /// when the decoder dropped it.
     pub fn decode(&mut self, data: &[u8], pts: u64) -> Result<Option<Picture>, SampleError> {
         h264::to_avcc(data, &mut self.avcc)?;
-        let sample = sample_buffer(&self.avcc, &self.format, Some(pts_time(pts)))?;
+        let sample = sample_buffer(&self.avcc, &self.format, Timing::Presented(pts_time(pts)))?;
         let out: Arc<Mutex<Option<Picture>>> = Arc::default();
         let decoded = out.clone();
         let handler: RcBlock<dyn Fn(i32, VTDecodeInfoFlags, *mut CVImageBuffer, CMTime, CMTime)> =
@@ -154,8 +159,7 @@ impl Drop for FrameDecoder {
     }
 }
 
-/// A picture as an image.
-pub fn image(picture: &Picture) -> Result<CFRetained<CGImage>, SampleError> {
+pub fn to_cg_image(picture: &Picture) -> Result<CFRetained<CGImage>, SampleError> {
     let mut image: *mut CGImage = ptr::null_mut();
     // SAFETY: a valid pixel buffer; `image` is written on success.
     let status =
@@ -169,15 +173,101 @@ pub fn image(picture: &Picture) -> Result<CFRetained<CGImage>, SampleError> {
     Ok(unsafe { CFRetained::from_raw(image) })
 }
 
+/// A picture copied out of the decoder's buffer (BGRA, rows packed): holding it keeps none of
+/// VideoToolbox's buffers, which a GIF of hundreds of frames would otherwise pin.
+pub struct Bitmap {
+    width: usize,
+    height: usize,
+    bytes: Vec<u8>,
+}
+
+impl Bitmap {
+    pub fn copy(picture: &Picture) -> Result<Self, SampleError> {
+        let buffer = &picture.0;
+        // SAFETY: a valid pixel buffer, unlocked below with the same flags.
+        let status =
+            unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+        check("CVPixelBufferLockBaseAddress", status)?;
+        let (width, height) = (
+            CVPixelBufferGetWidth(buffer),
+            CVPixelBufferGetHeight(buffer),
+        );
+        let stride = CVPixelBufferGetBytesPerRow(buffer);
+        let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
+        let row = width * 4;
+        let mut bytes = Vec::with_capacity(row * height);
+        if !base.is_null() && stride >= row {
+            for line in 0..height {
+                // SAFETY: the buffer is locked, BGRA (4 bytes a pixel, as the decoder was asked),
+                // `height` rows of `stride` bytes from `base`, each holding `row` bytes.
+                bytes.extend_from_slice(unsafe {
+                    std::slice::from_raw_parts(base.add(line * stride), row)
+                });
+            }
+        }
+        // SAFETY: locked above with these flags.
+        unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+        if bytes.len() != row * height {
+            return Err(SampleError::CoreMedia {
+                call: "CVPixelBufferGetBaseAddress",
+                status: -1,
+            });
+        }
+        Ok(Self {
+            width,
+            height,
+            bytes,
+        })
+    }
+
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+
+    pub fn to_cg_image(&self) -> Result<CFRetained<CGImage>, SampleError> {
+        let failed = |call| SampleError::CoreMedia { call, status: -1 };
+        let data = CFData::from_bytes(&self.bytes);
+        let provider =
+            CGDataProvider::with_cf_data(Some(&data)).ok_or(failed("CGDataProviderCreate"))?;
+        let space = CGColorSpace::new_device_rgb().ok_or(failed("CGColorSpaceCreate"))?;
+        let info =
+            CGBitmapInfo(CGImageAlphaInfo::NoneSkipFirst.0 | CGImageByteOrderInfo::Order32Little.0);
+        // SAFETY: `bytes` holds `height` packed rows of `width` BGRA pixels, which this layout
+        // (32-bit little-endian, alpha first and ignored) describes.
+        unsafe {
+            CGImage::new(
+                self.width,
+                self.height,
+                8,
+                32,
+                self.width * 4,
+                Some(&space),
+                info,
+                Some(&provider),
+                ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        }
+        .ok_or(failed("CGImageCreate"))
+    }
+}
+
 /// ImageIO properties of a file or of one of its images.
 pub type Properties = CFRetained<CFDictionary<CFString, CFType>>;
 
-/// Writes `images` with ImageIO as one file of the type `uti` (`public.png`,
-/// `com.compuserve.gif`): `properties` of the file, and of each image beside it.
+/// Writes `count` images with ImageIO as one file of the type `uti` (`public.png`,
+/// `com.compuserve.gif`): `properties` of the file, and of each image beside it. Each image is
+/// made as it is added.
 pub fn encode(
     uti: &'static str,
     properties: Option<&CFDictionary<CFString, CFType>>,
-    images: &[(CFRetained<CGImage>, Option<Properties>)],
+    count: usize,
+    images: impl Iterator<Item = Result<(CFRetained<CGImage>, Option<Properties>), SampleError>>,
 ) -> Result<Vec<u8>, SampleError> {
     let failed = SampleError::CoreMedia {
         call: "CGImageDestination",
@@ -189,25 +279,29 @@ pub fn encode(
     })?;
     let uti = CFString::from_static_str(uti);
     // SAFETY: a mutable data to write into and a known image type.
-    let destination = unsafe { CGImageDestination::with_data(&data, &uti, images.len(), None) }
-        .ok_or(SampleError::CoreMedia {
+    let destination = unsafe { CGImageDestination::with_data(&data, &uti, count, None) }.ok_or(
+        SampleError::CoreMedia {
             call: "CGImageDestinationCreateWithData",
             status: -1,
-        })?;
-    // SAFETY: dictionaries of ImageIO's property keys, and valid images.
-    unsafe {
-        if let Some(properties) = properties {
-            destination.set_properties(Some(properties.as_ref()));
-        }
-        for (image, properties) in images {
+        },
+    )?;
+    if let Some(properties) = properties {
+        // SAFETY: a dictionary of ImageIO's property keys.
+        unsafe { destination.set_properties(Some(properties.as_ref())) };
+    }
+    for image in images {
+        let (image, properties) = image?;
+        // SAFETY: a valid image and a dictionary of ImageIO's property keys.
+        unsafe {
             destination.add_image(
-                image,
+                &image,
                 properties.as_deref().map(|properties| properties.as_ref()),
             );
         }
-        if !destination.finalize() {
-            return Err(failed);
-        }
+    }
+    // SAFETY: every image was added.
+    if !unsafe { destination.finalize() } {
+        return Err(failed);
     }
     Ok(data.to_vec())
 }
@@ -233,8 +327,9 @@ pub fn screenshot(snapshot: &Snapshot) -> Result<Vec<u8>, ScreenshotError> {
         }
     }
     let picture = newest.ok_or(ScreenshotError::NoImage)?;
-    let image = image(&picture).map_err(ScreenshotError::Failed)?;
-    encode("public.png", None, &[(image, None)]).map_err(ScreenshotError::Failed)
+    let image = to_cg_image(&picture).map_err(ScreenshotError::Failed)?;
+    encode("public.png", None, 1, std::iter::once(Ok((image, None))))
+        .map_err(ScreenshotError::Failed)
 }
 
 /// `png` as the base64 `data:` URI NSH's `set_clipboard_image` takes.
@@ -265,6 +360,52 @@ pub(crate) mod tests {
         0xd7, 0x5d, 0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x80,
     ];
 
+    // ffmpeg's `testsrc` at 32×32 through x264 baseline: a keyframe and two P-frames, so delta
+    // frames really decode from it.
+    pub const MOVING_SPS: &[u8] = &[
+        0x67, 0x42, 0xc0, 0x0a, 0xd9, 0x09, 0x6c, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40, 0x00,
+        0x00, 0x05, 0x03, 0xc4, 0x89, 0x92,
+    ];
+    pub const MOVING_PPS: &[u8] = &[0x68, 0xcb, 0x83, 0xcb, 0x20];
+    pub const MOVING_IDR: &[u8] = &[
+        0x65, 0x88, 0x84, 0x19, 0xfb, 0x14, 0x42, 0xc0, 0x1f, 0x8d, 0x8a, 0x00, 0x02, 0x02, 0x30,
+        0x00, 0xcd, 0xb6, 0xf9, 0x4d, 0x80, 0x01, 0x00, 0x02, 0x9b, 0x22, 0x4c, 0x6f, 0x73, 0x27,
+        0xbf, 0xff, 0x8b, 0x00, 0x7e, 0xdb, 0x94, 0x11, 0x5e, 0x0f, 0x02, 0x31, 0x4d, 0x96, 0xe8,
+        0xbc, 0x08, 0x59, 0xb8, 0xdc, 0xec, 0xcd, 0x5c, 0x7f, 0xb0, 0x38, 0x70, 0x30, 0x00, 0x80,
+        0x38, 0x10, 0x10, 0x00, 0x16, 0x30, 0x0b, 0x00, 0x46, 0xc2, 0x75, 0xeb, 0x42, 0x61, 0xcb,
+        0x2f, 0x1c, 0xd6, 0x88, 0xb8, 0x6c, 0x17, 0x0d, 0x80, 0x00, 0xf9, 0x8d, 0x1a, 0x46, 0x70,
+        0x7b, 0x11, 0x1f, 0xcd, 0x8a, 0x6c, 0x3e, 0xfc, 0x2f, 0xb5, 0xcf, 0x08, 0x02, 0x02, 0x30,
+        0x20, 0x08, 0x08, 0xc7, 0xf4, 0x3f, 0xa4, 0xa3, 0xa3, 0xc0, 0x10, 0xa7, 0x85, 0x4b, 0x46,
+        0x4e, 0x01, 0xb8, 0xfc, 0x31, 0x5c, 0x4c, 0x98, 0x12, 0xed, 0x00, 0x00, 0x07, 0xa0, 0xae,
+        0xbb, 0x75, 0x60, 0x37, 0xe0, 0x02, 0xcc, 0xb2, 0xf3, 0x29, 0x80, 0xbe, 0xed, 0xbb, 0x3b,
+        0x22, 0x85, 0x56, 0x4b, 0x6b, 0x1f, 0xff, 0xd5, 0xdd, 0x40, 0xc0, 0x00, 0x58, 0x01, 0xc0,
+        0x00, 0x40, 0xb4, 0x20, 0x00, 0x24, 0x70, 0x0a, 0x45, 0x7a, 0x16, 0x94, 0x62, 0x16, 0x7d,
+        0x46, 0xbe, 0x22, 0x5b, 0xd7, 0x17, 0x0d, 0x82, 0xe1, 0xb1, 0x70, 0xd0, 0x78, 0xb8, 0x5e,
+        0x41, 0x13, 0x6d, 0x84, 0xf2, 0x7c, 0x80, 0x59, 0x17, 0x27, 0xf8, 0xb0, 0x10, 0x11, 0x81,
+        0x00, 0x40, 0x46, 0x21, 0x0f, 0xf5, 0x10, 0xd8, 0xfe, 0x00, 0x2e, 0x40, 0x77, 0x9c, 0x65,
+        0x72, 0xbd, 0xa7, 0xab, 0xde, 0x4c, 0x01, 0xa8, 0x13, 0x80, 0x53, 0x00, 0x74, 0xec, 0x10,
+        0x92, 0x12, 0xfc, 0x03, 0x1d, 0x99, 0x5d, 0x84, 0xec, 0xdf, 0xf0, 0x7a, 0xe2, 0x7e, 0x35,
+        0x85, 0x32, 0xa7, 0xd0, 0x79, 0x20, 0x20, 0xf2, 0xc1, 0x08, 0x00, 0x08, 0x08, 0x20, 0x00,
+        0x50, 0x80, 0x00, 0x40, 0x57, 0x80, 0x03, 0x56, 0x6d, 0x00, 0x88, 0x1a, 0x20, 0x30, 0xdd,
+        0x02, 0x58, 0x9a, 0x70, 0x80, 0xab, 0x4f, 0xdc, 0x00, 0x97, 0xb0, 0xe0, 0xd2, 0x51, 0xfe,
+        0xbf, 0x01, 0x2a, 0x68, 0x99, 0x14, 0x40, 0x0c, 0x29, 0xff, 0x7f, 0x88, 0x02, 0x0c, 0x42,
+        0xc2, 0x1c, 0x70, 0x01, 0x58, 0x5f, 0x1d, 0xcc, 0x22, 0xdf, 0x27, 0xab, 0xc0, 0xc0, 0x08,
+        0xa8, 0x03, 0xe0, 0x1d, 0x01, 0xab, 0x4e, 0x26, 0x60, 0xe0, 0x23, 0x18, 0x6b, 0x06, 0x59,
+        0x3d, 0xe5, 0x45, 0x20, 0x18, 0xe1, 0x3c, 0x94, 0xc2, 0x75, 0x33, 0x9d, 0x0f, 0x11, 0x9c,
+        0x34, 0xb0, 0x40, 0x00, 0x80, 0x0a, 0xe0, 0x60, 0x49, 0x26, 0xdd, 0xc1, 0x8c, 0xcd, 0xb7,
+        0x01, 0x80, 0x6b, 0xef, 0xc6, 0x31, 0x65, 0x88, 0x1b, 0xa6, 0x03, 0xba, 0x4b, 0x4e, 0x40,
+        0x3c, 0xa0, 0x1f, 0x54, 0x3a, 0x9b, 0xa8, 0x91, 0x4d, 0x18, 0x65, 0xa0,
+    ];
+    pub const MOVING_P1: &[u8] = &[
+        0x41, 0x9a, 0x38, 0x3b, 0xbe, 0x08, 0xe2, 0xe2, 0xde, 0x51, 0x2a, 0xf0, 0x51, 0x15, 0xb6,
+        0xf1, 0xca, 0x5f, 0x30, 0x99, 0x40,
+    ];
+    pub const MOVING_P2: &[u8] = &[
+        0x41, 0x9a, 0x54, 0x04, 0xbb, 0xf0, 0xc4, 0x5c, 0x8c, 0x86, 0x32, 0xdb, 0xae, 0x01, 0xc0,
+        0x17, 0x0d, 0xbe, 0x6f, 0xc4, 0x3a, 0x3f, 0xdf, 0x0d, 0xc5, 0x67, 0x64, 0xf7, 0x8b, 0x18,
+        0x0d, 0xc6, 0x39, 0xdf, 0xf0,
+    ];
+
     pub fn annexb(units: &[&[u8]]) -> Vec<u8> {
         let mut out = Vec::new();
         for unit in units {
@@ -287,7 +428,29 @@ pub(crate) mod tests {
         let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some(32)).unwrap();
         assert_eq!(decoder.picture_size(), (32, 32));
         let picture = decoder.decode(&annexb(&[IDR]), 0).unwrap().unwrap();
-        let image = image(&picture).unwrap();
+        let image = to_cg_image(&picture).unwrap();
+        assert_eq!(
+            (CGImage::width(Some(&image)), CGImage::height(Some(&image))),
+            (32, 32)
+        );
+    }
+
+    #[test]
+    fn delta_frames_decode_from_their_keyframe() {
+        let mut decoder = FrameDecoder::new(&annexb(&[MOVING_SPS, MOVING_PPS]), None).unwrap();
+        for unit in [MOVING_IDR, MOVING_P1, MOVING_P2] {
+            assert!(decoder.decode(&annexb(&[unit]), 0).unwrap().is_some());
+        }
+    }
+
+    #[test]
+    fn a_bitmap_holds_the_picture_after_its_buffer_is_gone() {
+        let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some(32)).unwrap();
+        let picture = decoder.decode(&annexb(&[IDR]), 0).unwrap().unwrap();
+        let bitmap = Bitmap::copy(&picture).unwrap();
+        drop((picture, decoder));
+        assert_eq!(bitmap.len(), 32 * 32 * 4);
+        let image = bitmap.to_cg_image().unwrap();
         assert_eq!(
             (CGImage::width(Some(&image)), CGImage::height(Some(&image))),
             (32, 32)

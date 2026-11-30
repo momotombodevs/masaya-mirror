@@ -25,24 +25,30 @@ pub struct Gop {
 }
 
 impl Gop {
-    /// A new configuration: what was kept belongs to the old stream.
-    pub fn clear(&mut self) {
-        self.frames.clear();
+    /// A new configuration: what was kept belongs to the old stream. The frames come back, so
+    /// the caller frees them after letting go of its lock.
+    pub fn clear(&mut self) -> Vec<Frame> {
         self.bytes = 0;
+        std::mem::take(&mut self.frames)
     }
 
-    pub fn push(&mut self, frame: Frame) {
-        if frame.keyframe {
-            self.clear();
+    /// Keeps `frame` if it decodes from the frames kept; gives back the frames it no longer keeps.
+    pub fn push(&mut self, frame: Frame) -> Vec<Frame> {
+        let stale = if frame.keyframe {
+            self.clear()
         } else if self.frames.is_empty() {
-            return;
-        }
+            return Vec::new();
+        } else {
+            Vec::new()
+        };
         if self.bytes + frame.data.len() > MAX_BYTES {
-            self.clear();
-            return;
+            let mut stale = stale;
+            stale.extend(self.clear());
+            return stale;
         }
         self.bytes += frame.data.len();
         self.frames.push(frame);
+        stale
     }
 
     pub fn frames(&self) -> &[Frame] {

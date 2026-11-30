@@ -34,7 +34,7 @@ use objc2_core_media::{
 };
 use serde_json::{Value, json};
 
-use super::sample::{SampleError, format_description, sample_buffer};
+use super::sample::{SampleError, Timing, format_description, sample_buffer};
 use crate::metrics;
 use crate::mirror::h264;
 use crate::mirror::sink::{self, FrameSink};
@@ -201,10 +201,9 @@ impl FrameSink for LayerSink {
             return;
         };
         let mut avcc = std::mem::take(&mut decoder.avcc);
-        // The phone's timing would add latency: the samples go untimed, shown as they come.
         let result = h264::to_avcc(data, &mut avcc)
             .map_err(SampleError::from)
-            .and_then(|()| sample_buffer(&avcc, &format, None));
+            .and_then(|()| sample_buffer(&avcc, &format, Timing::Immediate));
         decoder.avcc = avcc;
         match result {
             Ok(sample) => {
@@ -538,7 +537,8 @@ mod tests {
     #[test]
     fn frames_wait_for_a_configuration_and_then_a_keyframe() {
         let sink = sink();
-        sink.frame(&annexb(&[IDR]), true, 0); // no configuration yet
+        let keyframe_before_any_configuration = annexb(&[IDR]);
+        sink.frame(&keyframe_before_any_configuration, true, 0);
         assert_eq!(sink.stats().dropped, 1);
 
         sink.configure(&annexb(&[SPS, PPS]));
@@ -548,7 +548,8 @@ mod tests {
             (64, 64)
         );
 
-        sink.frame(&annexb(&[DELTA]), false, 0); // before the keyframe: undecodable
+        let delta_before_the_keyframe = annexb(&[DELTA]);
+        sink.frame(&delta_before_the_keyframe, false, 0);
         assert_eq!(sink.stats().dropped, 2);
         assert_eq!(sink.stats().enqueued, 0);
 
@@ -588,10 +589,12 @@ mod tests {
     #[test]
     fn a_bad_configuration_or_frame_is_counted_not_fatal() {
         let sink = sink();
-        sink.configure(&annexb(&[PPS])); // no SPS
+        let pps_without_sps = annexb(&[PPS]);
+        sink.configure(&pps_without_sps);
         assert_eq!(sink.stats().configurations, 0);
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&[0x65, 1, 2], true, 0); // no start code
+        let without_a_start_code = [0x65, 1, 2];
+        sink.frame(&without_a_start_code, true, 0);
         assert_eq!(sink.stats().invalid, 1);
         assert!(worth_logging(1) && worth_logging(2) && !worth_logging(3) && worth_logging(64));
     }

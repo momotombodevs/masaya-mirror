@@ -1,24 +1,25 @@
 //! What the mirror saves, apart from how it writes it: the names (ports `capture.handlers.ts`:
 //! a screenshot is `captura_<stamp>.png`, a recording `grabacion_<stamp>.mp4` or `.gif`, stamped
-//! with the local date and time) and when a recording starts and ends ([`Segment`]).
+//! with the local date and time) and what a recording holds ([`Segment`], [`GifTimeline`]).
+//!
+//! A recording holds what the phone showed from the moment record was pressed. The frames from
+//! the last keyframe up to that moment are written too, because the frames after them only
+//! decode from there, but they are not part of what plays.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// A video recording stops at this size and is saved as usual (`MAX_RECORDING_BYTES`).
+/// A video recording stops at this size and is saved as usual.
 pub const MAX_VIDEO_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Why a recording ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
-    /// The user stopped it.
     Stopped,
     /// The stream changed (the phone rotated): what was recorded is saved.
     NewStream,
-    /// It reached its size limit.
     Limit,
     /// The stream ended or the window closed.
     Gone,
-    /// Writing failed.
     Failed,
 }
 
@@ -34,6 +35,22 @@ pub enum Step {
     End(End),
 }
 
+/// The phone's presentation time (microseconds) at an instant of the Mac's. A still screen
+/// sends no frames, so the phone's time of a later instant (a recording's end) comes from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub pts: u64,
+    pub at: Instant,
+}
+
+impl Clock {
+    pub fn pts_at(&self, when: Instant) -> u64 {
+        let elapsed = when.saturating_duration_since(self.at).as_micros();
+        self.pts
+            .saturating_add(u64::try_from(elapsed).unwrap_or(u64::MAX))
+    }
+}
+
 /// One stream's worth of a recording: it starts at a keyframe, ends when the stream changes or
 /// it would pass `max_bytes`, and takes nothing after it ended.
 #[derive(Debug)]
@@ -43,6 +60,9 @@ pub struct Segment {
     bytes: u64,
     max_bytes: u64,
     ended: Option<End>,
+    pressed: Option<u64>,
+    clock: Option<Clock>,
+    ended_at: Option<Instant>,
 }
 
 impl Segment {
@@ -53,20 +73,37 @@ impl Segment {
             bytes: 0,
             max_bytes,
             ended: None,
+            pressed: None,
+            clock: None,
+            ended_at: None,
         }
     }
 
-    /// A codec configuration arrived: `Some` when it ends the recording (a different stream
-    /// once frames were written). Before that, the newest configuration is the one recorded.
-    pub fn configure(&mut self, config: &[u8]) -> Option<End> {
-        if self.ended.is_some() {
-            return None;
+    /// Record was pressed at `at`, while the newest frame shown was presented at `pts` (`None`:
+    /// no frame yet, so everything recorded comes after the press).
+    pub fn pressed(&mut self, pts: Option<u64>, at: Instant) {
+        self.pressed = pts;
+        if let Some(pts) = pts {
+            self.clock = Some(Clock { pts, at });
         }
-        if self.config.as_deref() == Some(config) {
+    }
+
+    /// The presentation time the recording plays from, once known: the press, or the first
+    /// frame written when that came later.
+    pub fn plays_from(&self, first_written: u64) -> u64 {
+        self.pressed
+            .map_or(first_written, |pressed| pressed.max(first_written))
+    }
+
+    /// A codec configuration arrived at `at`: `Some` when it ends the recording (a different
+    /// stream once frames were written). Before that, the newest configuration is the one
+    /// recorded.
+    pub fn configure(&mut self, config: &[u8], at: Instant) -> Option<End> {
+        if self.ended.is_some() || self.config.as_deref() == Some(config) {
             return None;
         }
         if self.started {
-            return self.end(End::NewStream);
+            return self.end(End::NewStream, at);
         }
         self.config = Some(config.to_vec());
         None
@@ -77,13 +114,13 @@ impl Segment {
         self.config.as_deref()
     }
 
-    /// A frame of `len` bytes arrived.
-    pub fn frame(&mut self, len: usize, keyframe: bool) -> Step {
+    /// A frame of `len` bytes presented at `pts` arrived at `at`.
+    pub fn frame(&mut self, len: usize, keyframe: bool, pts: u64, at: Instant) -> Step {
         if self.ended.is_some() || self.config.is_none() {
             return Step::Skip;
         }
         if self.bytes + len as u64 > self.max_bytes {
-            return self.end(End::Limit).map_or(Step::Skip, Step::End);
+            return self.end(End::Limit, at).map_or(Step::Skip, Step::End);
         }
         let step = match (self.started, keyframe) {
             (false, false) => return Step::Skip,
@@ -92,21 +129,37 @@ impl Segment {
         };
         self.started = true;
         self.bytes += len as u64;
+        if self.clock.is_none() {
+            self.clock = Some(Clock { pts, at });
+        }
         step
     }
 
-    /// Ends it for `why`, unless it ended already: the first reason is the one that counts.
-    pub fn end(&mut self, why: End) -> Option<End> {
+    /// Ends it for `why` at `at`, unless it ended already: the first reason is the one that
+    /// counts.
+    pub fn end(&mut self, why: End, at: Instant) -> Option<End> {
         if self.ended.is_some() {
             return None;
         }
         self.ended = Some(why);
+        self.ended_at = Some(at);
         Some(why)
+    }
+
+    /// Whether it ended for `why`.
+    pub fn ended(&self, why: End) -> bool {
+        self.ended == Some(why)
     }
 
     /// Whether anything was written.
     pub fn started(&self) -> bool {
         self.started
+    }
+
+    /// The presentation time it ends at: when it ended, or `now` if it runs still.
+    pub fn end_pts(&self, now: Instant) -> Option<u64> {
+        self.clock
+            .map(|clock| clock.pts_at(self.ended_at.unwrap_or(now)))
     }
 }
 
@@ -118,8 +171,8 @@ const GIF_INTERVAL_US: u64 = 100_000;
 pub const GIF_MAX_FRAMES: usize = 300;
 /// The GIF stops once its frames take this much raw (RGBA), whatever the screen's shape.
 pub const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
-const GIF_MIN_DELAY_MS: u64 = 20;
-const GIF_LAST_DELAY_MS: u64 = 100;
+const GIF_MIN_DELAY: Duration = Duration::from_millis(20);
+const GIF_LAST_DELAY: Duration = Duration::from_millis(100);
 
 /// `width`×`height` scaled to fit `max_edge` (never up), keeping its shape.
 pub fn fit_within(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
@@ -145,20 +198,31 @@ pub enum Sample {
 /// Which pictures of the stream a GIF keeps and how long each shows (ports `gif-recorder.ts`).
 #[derive(Debug, Default)]
 pub struct GifTimeline {
+    /// Pictures presented before this (the backlog before the press) are not kept.
+    from: Option<u64>,
     /// The presentation time of each frame kept, in microseconds.
     taken: Vec<u64>,
     bytes: u64,
 }
 
 impl GifTimeline {
+    /// Keeps pictures presented at `from` and after.
+    pub fn from(from: Option<u64>) -> Self {
+        Self {
+            from,
+            ..Self::default()
+        }
+    }
+
     /// A picture presented at `pts`, `raw_bytes` big as RGBA.
     pub fn offer(&mut self, pts: u64, raw_bytes: u64) -> Sample {
+        let early = self.from.is_some_and(|from| pts < from);
         let full = self.taken.len() >= GIF_MAX_FRAMES || self.bytes >= GIF_MAX_BYTES;
         let soon = self
             .taken
             .last()
             .is_some_and(|last| pts.saturating_sub(*last) < GIF_INTERVAL_US);
-        if full || soon {
+        if early || full || soon {
             return Sample::Skip;
         }
         self.taken.push(pts);
@@ -168,16 +232,19 @@ impl GifTimeline {
         }
     }
 
-    /// How long each frame kept shows, in milliseconds: until the next one (at least 20 ms),
-    /// and the last one 100 ms.
-    pub fn delays_ms(&self) -> Vec<u64> {
-        let mut delays: Vec<u64> = self
+    /// How long each frame kept shows: until the next one (at least 20 ms), and the last one
+    /// until `end` (a presentation time; at least 100 ms), so a still screen lasts as long as
+    /// it was recorded.
+    pub fn delays(&self, end: Option<u64>) -> Vec<Duration> {
+        let between = |from: u64, to: u64| Duration::from_micros(to.saturating_sub(from));
+        let mut delays: Vec<Duration> = self
             .taken
             .windows(2)
-            .map(|pair| ((pair[1] - pair[0]) / 1000).max(GIF_MIN_DELAY_MS))
+            .map(|pair| between(pair[0], pair[1]).max(GIF_MIN_DELAY))
             .collect();
-        if !self.taken.is_empty() {
-            delays.push(GIF_LAST_DELAY_MS);
+        if let Some(last) = self.taken.last() {
+            let held = end.map_or(Duration::ZERO, |end| between(*last, end));
+            delays.push(held.max(GIF_LAST_DELAY));
         }
         delays
     }
@@ -270,41 +337,77 @@ mod tests {
         assert_eq!(stamp(LEAP_DAY_2024_UTC, 0), "2024-02-29_00-00-00");
     }
 
+    fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
     #[test]
     fn a_segment_starts_at_a_keyframe_of_the_newest_configuration() {
+        let now = Instant::now();
         let mut segment = Segment::new(100);
-        assert_eq!(segment.frame(10, true), Step::Skip, "no configuration yet");
-        assert_eq!(segment.configure(b"a"), None);
-        assert_eq!(segment.configure(b"b"), None, "nothing written yet");
+        let no_configuration = segment.frame(10, true, 0, now);
+        assert_eq!(no_configuration, Step::Skip);
+        assert_eq!(segment.configure(b"a", now), None);
+        let nothing_written_yet = segment.configure(b"b", now);
+        assert_eq!(nothing_written_yet, None);
         assert_eq!(segment.config(), Some(&b"b"[..]));
-        assert_eq!(segment.frame(10, false), Step::Skip);
+        assert_eq!(segment.frame(10, false, 1, now), Step::Skip);
         assert!(!segment.started());
-        assert_eq!(segment.frame(10, true), Step::Start);
-        assert_eq!(segment.frame(10, false), Step::Write);
-        assert_eq!(segment.frame(10, true), Step::Write);
+        assert_eq!(segment.frame(10, true, 2, now), Step::Start);
+        assert_eq!(segment.frame(10, false, 3, now), Step::Write);
+        assert_eq!(segment.frame(10, true, 4, now), Step::Write);
         assert!(segment.started());
     }
 
     #[test]
     fn a_new_stream_ends_it_but_the_same_one_again_does_not() {
+        let now = Instant::now();
         let mut segment = Segment::new(100);
-        segment.configure(b"a");
-        segment.frame(10, true);
-        assert_eq!(segment.configure(b"a"), None);
-        assert_eq!(segment.configure(b"b"), Some(End::NewStream));
-        assert_eq!(segment.frame(10, true), Step::Skip);
-        assert_eq!(segment.configure(b"c"), None);
+        segment.configure(b"a", now);
+        segment.frame(10, true, 0, now);
+        assert_eq!(segment.configure(b"a", now), None);
+        assert_eq!(segment.configure(b"b", now), Some(End::NewStream));
+        assert_eq!(segment.frame(10, true, 1, now), Step::Skip);
+        assert_eq!(segment.configure(b"c", now), None);
+        assert!(segment.ended(End::NewStream));
     }
 
     #[test]
     fn the_limit_ends_it_before_the_frame_that_would_pass_it() {
+        let now = Instant::now();
         let mut segment = Segment::new(25);
-        segment.configure(b"a");
-        assert_eq!(segment.frame(10, true), Step::Start);
-        assert_eq!(segment.frame(15, false), Step::Write);
-        assert_eq!(segment.frame(1, false), Step::End(End::Limit));
-        assert_eq!(segment.frame(1, false), Step::Skip);
-        assert_eq!(segment.end(End::Stopped), None, "the first reason counts");
+        segment.configure(b"a", now);
+        assert_eq!(segment.frame(10, true, 0, now), Step::Start);
+        assert_eq!(segment.frame(15, false, 1, now), Step::Write);
+        assert_eq!(segment.frame(1, false, 2, now), Step::End(End::Limit));
+        assert_eq!(segment.frame(1, false, 3, now), Step::Skip);
+        let first_reason_counts = segment.end(End::Stopped, now);
+        assert_eq!(first_reason_counts, None);
+    }
+
+    #[test]
+    fn it_plays_from_the_press_and_lasts_as_long_as_it_ran_on_a_still_screen() {
+        let pressed_at = Instant::now();
+        let mut segment = Segment::new(100);
+        segment.pressed(Some(5_000_000), pressed_at);
+        segment.configure(b"a", pressed_at);
+        segment.frame(10, true, 4_000_000, pressed_at);
+        assert_eq!(segment.plays_from(4_000_000), 5_000_000);
+        assert_eq!(segment.end_pts(pressed_at + ms(3000)), Some(8_000_000));
+        segment.end(End::NewStream, pressed_at + ms(1000));
+        assert_eq!(segment.end_pts(pressed_at + ms(3000)), Some(6_000_000));
+    }
+
+    #[test]
+    fn without_a_frame_at_the_press_it_plays_from_the_first_one_written() {
+        let start = Instant::now();
+        let mut segment = Segment::new(100);
+        segment.pressed(None, start);
+        assert_eq!(segment.end_pts(start), None, "nothing written");
+        segment.configure(b"a", start);
+        segment.frame(10, true, 7_000_000, start + ms(500));
+        assert_eq!(segment.plays_from(7_000_000), 7_000_000);
+        assert_eq!(segment.end_pts(start + ms(1500)), Some(8_000_000));
     }
 
     #[test]
@@ -324,8 +427,25 @@ mod tests {
         assert_eq!(timeline.offer(1_050_000, 1), Sample::Skip);
         assert_eq!(timeline.offer(1_100_000, 1), take);
         assert_eq!(timeline.offer(1_350_000, 1), take);
-        assert_eq!(timeline.delays_ms(), [100, 250, 100]);
-        assert_eq!(GifTimeline::default().delays_ms(), Vec::<u64>::new());
+        assert_eq!(timeline.delays(None), [ms(100), ms(250), ms(100)]);
+        assert_eq!(
+            timeline.delays(Some(1_400_000)),
+            [ms(100), ms(250), ms(100)]
+        );
+        let still_until = 3_350_000;
+        assert_eq!(
+            timeline.delays(Some(still_until)),
+            [ms(100), ms(250), ms(2000)]
+        );
+        assert!(GifTimeline::default().delays(Some(1)).is_empty());
+    }
+
+    #[test]
+    fn a_gif_starts_at_the_picture_shown_at_the_press() {
+        let mut timeline = GifTimeline::from(Some(2_000_000));
+        assert_eq!(timeline.offer(1_900_000, 1), Sample::Skip);
+        assert_eq!(timeline.offer(2_000_000, 1), Sample::Take { last: false });
+        assert_eq!(timeline.delays(Some(2_000_000)), [ms(100)]);
     }
 
     #[test]

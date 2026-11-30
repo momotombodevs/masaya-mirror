@@ -68,13 +68,23 @@ pub fn format_description(config: &[u8]) -> Result<CFRetained<CMFormatDescriptio
     Ok(unsafe { CFRetained::from_raw(out) })
 }
 
-/// One AVCC frame as a sample buffer, presented at `pts` (a `CMTime`) or untimed.
+/// When a sample shows.
+#[derive(Debug, Clone, Copy)]
+pub enum Timing {
+    /// At the phone's presentation time, as a file or a decoder needs.
+    Presented(CMTime),
+    /// As soon as it is decoded: the mirror wants the newest frame now, and the phone's timing
+    /// would only add latency.
+    Immediate,
+}
+
+/// One AVCC frame as a sample buffer shown as `timing` says. The block buffer owns a copy of
+/// `avcc`, which the caller can reuse at once.
 pub fn sample_buffer(
     avcc: &[u8],
     format: &CMFormatDescription,
-    pts: Option<CMTime>,
+    timing: Timing,
 ) -> Result<CFRetained<CMSampleBuffer>, SampleError> {
-    // The block buffer allocates and owns a copy, so `avcc` can be reused at once.
     let mut block: *mut CMBlockBuffer = ptr::null_mut();
     // SAFETY: no memory block given, so CoreMedia allocates `avcc.len()` bytes; `block` is
     // written on success.
@@ -111,6 +121,10 @@ pub fn sample_buffer(
 
     // Decoded in the order presented, as scrcpy's own recorder writes them (`dts = pts`): the
     // phone's encoder sends no B-frames.
+    let pts = match timing {
+        Timing::Presented(pts) => Some(pts),
+        Timing::Immediate => None,
+    };
     let timing = pts.map(|pts| CMSampleTimingInfo {
         // SAFETY: a constant CoreMedia defines.
         duration: unsafe { kCMTimeInvalid },

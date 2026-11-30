@@ -8,9 +8,9 @@
 //! still decode. So are the frames since the last keyframe ([`Gop`]), which a screenshot decodes
 //! and a recording starts from.
 //!
-//! A recording is a second sink of the session ([`Registry::record`]). It is fed on the pump's
-//! thread from the packet after it was asked for: first the configuration and the frames since
-//! the last keyframe, then each packet after the view's.
+//! A recording is a second sink of the session ([`Registry::record`]): it hears when record was
+//! pressed, gets the configuration and the frames since the last keyframe at once, then each
+//! packet after the view's.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +35,19 @@ pub trait FrameSink: Send + Sync {
     fn frame(&self, data: &[u8], keyframe: bool, pts: u64);
 }
 
+/// What records a session. Its calls must only queue: the registry makes some with its lock held.
+pub trait RecordSink: Send + Sync {
+    /// Record was pressed while the newest frame shown was presented at `pts` (`None`: no frame
+    /// yet).
+    fn pressed(&self, pts: Option<u64>);
+    fn configure(&self, config: &[u8]);
+    fn frame(&self, frame: &Frame);
+}
+
+/// The session is not open (it ended): nothing to record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoSession;
+
 /// What a screenshot decodes: the stream's configuration and its frames from the last keyframe.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
@@ -48,9 +61,9 @@ struct Slot {
     sink: Option<Arc<dyn FrameSink>>,
     config: Option<Vec<u8>>,
     gop: Gop,
-    recorder: Option<Arc<dyn FrameSink>>,
-    /// A recorder asked for, fed from the next packet on.
-    pending: Option<Arc<dyn FrameSink>>,
+    /// The presentation time of the newest frame.
+    newest: Option<u64>,
+    recorder: Option<Arc<dyn RecordSink>>,
     /// Where the view sends its input, in order ([`crate::mirror::control`]).
     input: Option<UnboundedSender<InputBatch>>,
     /// Set while the session syncs the clipboard.
@@ -142,89 +155,69 @@ impl Registry {
     }
 
     pub fn configure(&self, key: &str, config: &[u8]) {
-        let (sink, recorder) = {
+        let (sink, recorder, _stale) = {
             let mut slots = self.slots();
             let Some(slot) = slots.get_mut(key) else {
                 return;
             };
             slot.config = Some(config.to_vec());
-            slot.gop.clear();
-            if let Some(pending) = slot.pending.take() {
-                slot.recorder = Some(pending);
-            }
-            (slot.sink.clone(), slot.recorder.clone())
+            let stale = slot.gop.clear();
+            (slot.sink.clone(), slot.recorder.clone(), stale)
         };
         // Outside the lock: decoding must not hold up the view attaching.
-        for sink in [sink, recorder].into_iter().flatten() {
+        if let Some(sink) = sink {
             sink.configure(config);
+        }
+        if let Some(recorder) = recorder {
+            recorder.configure(config);
         }
     }
 
     /// Hands a frame to the view, or drops it while none is attached; and to the recorder.
     pub fn frame(&self, key: &str, frame: Frame) {
-        let (sink, recording) = {
+        let (sink, recorder, _stale) = {
             let mut slots = self.slots();
             let Some(slot) = slots.get_mut(key) else {
                 return;
             };
-            slot.gop.push(frame.clone());
-            let recording = match slot.pending.take() {
-                Some(pending) => {
-                    slot.recorder = Some(pending.clone());
-                    let kept = slot.gop.frames();
-                    let frames = if kept
-                        .last()
-                        .is_some_and(|last| Arc::ptr_eq(&last.data, &frame.data))
-                    {
-                        kept.to_vec()
-                    } else {
-                        vec![frame.clone()]
-                    };
-                    Some((pending, slot.config.clone(), frames))
-                }
-                None => slot
-                    .recorder
-                    .clone()
-                    .map(|recorder| (recorder, None, vec![frame.clone()])),
-            };
-            (slot.sink.clone(), recording)
+            let stale = slot.gop.push(frame.clone());
+            slot.newest = Some(frame.pts);
+            (slot.sink.clone(), slot.recorder.clone(), stale)
         };
         if let Some(sink) = sink {
             sink.frame(&frame.data, frame.keyframe, frame.pts);
         }
-        if let Some((recorder, config, frames)) = recording {
-            if let Some(config) = config {
-                recorder.configure(&config);
-            }
-            for frame in frames {
-                recorder.frame(&frame.data, frame.keyframe, frame.pts);
-            }
+        if let Some(recorder) = recorder {
+            recorder.frame(&frame);
         }
     }
 
-    /// Feeds `recorder` the stream of `key` from its next packet on, starting with the
-    /// configuration and the frames since the last keyframe. Whether the session is open.
-    pub fn record(&self, key: &str, recorder: Arc<dyn FrameSink>) -> bool {
-        match self.slots().get_mut(key) {
-            Some(slot) => {
-                slot.pending = Some(recorder);
-                true
-            }
-            None => false,
+    /// Records the stream of `key` with `recorder`: it hears the press now, then the
+    /// configuration and the frames since the last keyframe, then every packet that follows.
+    /// The replay runs under the lock, so no packet of the pump can come between.
+    pub fn record(&self, key: &str, recorder: Arc<dyn RecordSink>) -> Result<(), NoSession> {
+        let mut slots = self.slots();
+        let slot = slots.get_mut(key).ok_or(NoSession)?;
+        recorder.pressed(slot.newest);
+        if let Some(config) = &slot.config {
+            recorder.configure(config);
         }
+        for frame in slot.gop.frames() {
+            recorder.frame(frame);
+        }
+        slot.recorder = Some(recorder);
+        Ok(())
     }
 
     /// Stops feeding `recorder`.
-    pub fn stop_recording(&self, key: &str, recorder: &Arc<dyn FrameSink>) {
-        if let Some(slot) = self.slots().get_mut(key) {
-            for held in [&mut slot.pending, &mut slot.recorder] {
-                if held
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, recorder))
-                {
-                    *held = None;
-                }
-            }
+    pub fn stop_recording(&self, key: &str, recorder: &Arc<dyn RecordSink>) {
+        if let Some(slot) = self.slots().get_mut(key)
+            && slot
+                .recorder
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, recorder))
+        {
+            slot.recorder = None;
         }
     }
 
@@ -258,6 +251,7 @@ mod tests {
     use masaya_core::scrcpy::ControlMessage;
 
     use super::*;
+    use crate::mirror::gop;
 
     #[derive(Default)]
     struct Recorder {
@@ -276,6 +270,18 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("frame {} {keyframe} {pts}", data.len()));
+        }
+    }
+
+    impl RecordSink for Recorder {
+        fn pressed(&self, pts: Option<u64>) {
+            self.seen.lock().unwrap().push(format!("pressed {pts:?}"));
+        }
+        fn configure(&self, config: &[u8]) {
+            FrameSink::configure(self, config);
+        }
+        fn frame(&self, frame: &Frame) {
+            FrameSink::frame(self, &frame.data, frame.keyframe, frame.pts);
         }
     }
 
@@ -308,7 +314,7 @@ mod tests {
         let registry = Registry::default();
         registry.open("a");
         registry.configure("a", &[1, 2, 3]);
-        registry.frame("a", frame(1, true, 0)); // nobody to show it
+        registry.frame("a", frame(1, true, 0));
         let recorder = Arc::new(Recorder::default());
         registry.attach("a", recorder.clone());
         assert_eq!(seen(&recorder), ["config 3"]);
@@ -381,8 +387,9 @@ mod tests {
         registry.open("a");
         assert!(registry.snapshot("a").is_none());
         registry.configure("a", &[1]);
-        registry.frame("a", frame(1, false, 1));
-        assert!(registry.snapshot("a").is_none(), "no keyframe yet");
+        let before_any_keyframe = frame(1, false, 1);
+        registry.frame("a", before_any_keyframe);
+        assert!(registry.snapshot("a").is_none());
         registry.frame("a", frame(4, true, 2));
         registry.frame("a", frame(2, false, 3));
         let snapshot = registry.snapshot("a").unwrap();
@@ -393,46 +400,76 @@ mod tests {
         assert!(registry.snapshot("a").is_none());
     }
 
+    fn recorder_of(registry: &Registry, key: &str) -> Arc<Recorder> {
+        let recorder = Arc::new(Recorder::default());
+        registry.record(key, recorder.clone()).unwrap();
+        recorder
+    }
+
     #[test]
-    fn a_recording_starts_from_the_last_keyframe_then_follows_the_stream() {
+    fn a_recording_hears_the_press_and_the_last_keyframe_at_once_then_follows_the_stream() {
         let registry = Registry::default();
         registry.open("a");
         registry.configure("a", &[7]);
         registry.frame("a", frame(4, true, 1));
         registry.frame("a", frame(2, false, 2));
-        let recorder = Arc::new(Recorder::default());
-        assert!(registry.record("a", recorder.clone()));
-        assert!(seen(&recorder).is_empty(), "fed from the next packet");
-        registry.frame("a", frame(3, false, 3));
-        registry.frame("a", frame(5, false, 4));
+        let recorder = recorder_of(&registry, "a");
         assert_eq!(
             seen(&recorder),
             [
+                "pressed Some(2)",
                 "config 1",
                 "frame 4 true 1",
-                "frame 2 false 2",
-                "frame 3 false 3",
-                "frame 5 false 4"
+                "frame 2 false 2"
             ]
         );
-        let as_sink: Arc<dyn FrameSink> = recorder.clone();
+        registry.frame("a", frame(3, false, 3));
+        assert_eq!(seen(&recorder).last().unwrap(), "frame 3 false 3");
+        let as_sink: Arc<dyn RecordSink> = recorder.clone();
         registry.stop_recording("a", &as_sink);
         registry.frame("a", frame(6, false, 5));
         assert_eq!(seen(&recorder).len(), 5);
     }
 
     #[test]
-    fn a_recording_asked_for_before_a_new_stream_starts_with_it() {
+    fn a_recording_follows_the_stream_into_a_new_configuration() {
         let registry = Registry::default();
         registry.open("a");
         registry.configure("a", &[1]);
         registry.frame("a", frame(4, true, 1));
-        let recorder = Arc::new(Recorder::default());
-        registry.record("a", recorder.clone());
+        let recorder = recorder_of(&registry, "a");
         registry.configure("a", &[2, 2]);
         registry.frame("a", frame(9, true, 2));
-        assert_eq!(seen(&recorder), ["config 2", "frame 9 true 2"]);
-        assert!(!registry.record("closed", recorder));
+        assert_eq!(
+            seen(&recorder)[3..],
+            ["config 2".to_owned(), "frame 9 true 2".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_recording_without_a_keyframe_kept_waits_for_the_next_one() {
+        let registry = Registry::default();
+        registry.open("a");
+        registry.configure("a", &[1]);
+        registry.frame("a", frame(1, false, 1));
+        let empty = recorder_of(&registry, "a");
+        assert_eq!(seen(&empty), ["pressed Some(1)", "config 1"]);
+
+        registry.open("b");
+        registry.configure("b", &[1]);
+        registry.frame("b", frame(gop::MAX_BYTES / 2, true, 1));
+        registry.frame("b", frame(gop::MAX_BYTES / 2 + 1, false, 2));
+        let overflowed = recorder_of(&registry, "b");
+        assert_eq!(seen(&overflowed), ["pressed Some(2)", "config 1"]);
+        registry.frame("b", frame(3, true, 3));
+        assert_eq!(seen(&overflowed).last().unwrap(), "frame 3 true 3");
+    }
+
+    #[test]
+    fn a_closed_session_cannot_be_recorded() {
+        let registry = Registry::default();
+        let recorder = Arc::new(Recorder::default());
+        assert_eq!(registry.record("closed", recorder), Err(NoSession));
     }
 
     #[test]

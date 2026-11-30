@@ -166,7 +166,7 @@ pub fn mirror_screen(
         let recordings = recordings.clone();
         effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
     }
-    let recording = recordings.recording();
+    let recording = recordings.is_recording();
     let installing = signal(false);
     let busy = computed(move || Busy {
         installing: installing.get(),

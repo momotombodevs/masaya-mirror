@@ -107,11 +107,12 @@ pub enum Key {
     RecordingSaveFailed,
     MakingGif,
     GifSaved,
+    RecordingEmpty,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 93] = [
+    pub const ALL: [Key; 94] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -205,6 +206,7 @@ impl Key {
         Key::RecordingSaveFailed,
         Key::MakingGif,
         Key::GifSaved,
+        Key::RecordingEmpty,
     ];
 }
 
@@ -423,6 +425,8 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::MakingGif, En) => "Making GIF…",
         (Key::GifSaved, Es) => "GIF guardado",
         (Key::GifSaved, En) => "GIF saved",
+        (Key::RecordingEmpty, Es) => "No se grabó nada",
+        (Key::RecordingEmpty, En) => "Nothing was recorded",
     }
 }
 
@@ -716,7 +720,8 @@ mod tests {
             Key::VideoSaved => Key::RecordingSaveFailed,
             Key::RecordingSaveFailed => Key::MakingGif,
             Key::MakingGif => Key::GifSaved,
-            Key::GifSaved => return None,
+            Key::GifSaved => Key::RecordingEmpty,
+            Key::RecordingEmpty => return None,
         })
     }
 
