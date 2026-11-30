@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 /// At most this much video is kept (about 13 s at the default 16 Mbit/s); past it the frames go
 /// and none is kept until the next keyframe.
-pub const MAX_BYTES: usize = 24 * 1024 * 1024;
+pub(crate) const MAX_BYTES: usize = 24 * 1024 * 1024;
 
 /// One frame of the stream (Annex-B), as the phone stamped it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +19,7 @@ pub struct Frame {
 
 /// The frames from the last keyframe on: empty, or a keyframe and the deltas after it.
 #[derive(Debug, Default)]
-pub struct Gop {
+pub(crate) struct Gop {
     frames: Vec<Frame>,
     bytes: usize,
 }
@@ -27,13 +27,13 @@ pub struct Gop {
 impl Gop {
     /// A new configuration: what was kept belongs to the old stream. The frames come back, so
     /// the caller frees them after letting go of its lock.
-    pub fn clear(&mut self) -> Vec<Frame> {
+    pub(crate) fn clear(&mut self) -> Vec<Frame> {
         self.bytes = 0;
         std::mem::take(&mut self.frames)
     }
 
     /// Keeps `frame` if it decodes from the frames kept; gives back the frames it no longer keeps.
-    pub fn push(&mut self, frame: Frame) -> Vec<Frame> {
+    pub(crate) fn push(&mut self, frame: Frame) -> Vec<Frame> {
         let mut stale = if frame.keyframe {
             self.clear()
         } else {
@@ -52,7 +52,7 @@ impl Gop {
         stale
     }
 
-    pub fn frames(&self) -> &[Frame] {
+    pub(crate) fn frames(&self) -> &[Frame] {
         &self.frames
     }
 }

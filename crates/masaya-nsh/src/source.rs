@@ -55,7 +55,7 @@ pub type DevicesResult = Result<Vec<AndroidDevice>, LoadError>;
 pub type DevicesFuture = Pin<Box<dyn Future<Output = DevicesResult> + Send>>;
 
 /// A started mirror, or the text to show the user.
-pub type MirrorResult = Result<ScrcpySession, String>;
+pub(crate) type MirrorResult = Result<ScrcpySession, String>;
 
 /// The future of a mirror start. `Send`: it runs off the engine thread.
 pub type MirrorFuture = Pin<Box<dyn Future<Output = MirrorResult> + Send>>;

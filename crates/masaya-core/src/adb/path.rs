@@ -12,7 +12,7 @@ const SYSTEM_BIN_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 
 /// The environment a lookup reads, so it can be tested without touching the real one.
 #[derive(Debug, Clone, Default)]
-pub struct PathEnv {
+pub(super) struct PathEnv {
     pub adb_path: Option<OsString>,
     pub android_home: Option<OsString>,
     pub android_sdk_root: Option<OsString>,
@@ -21,7 +21,7 @@ pub struct PathEnv {
 }
 
 impl PathEnv {
-    pub fn from_process() -> Self {
+    pub(super) fn from_process() -> Self {
         Self {
             adb_path: std::env::var_os("ADB_PATH"),
             android_home: std::env::var_os("ANDROID_HOME"),
@@ -85,7 +85,7 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// The first candidate that exists and can run, or `None` when `adb` is not installed.
-pub async fn resolve_adb_path(env: PathEnv, custom: Option<PathBuf>) -> Option<PathBuf> {
+pub(super) async fn resolve_adb_path(env: PathEnv, custom: Option<PathBuf>) -> Option<PathBuf> {
     // Probing the disk blocks, so it runs off the async threads.
     tokio::task::spawn_blocking(move || {
         candidate_paths(&env, custom.as_deref())

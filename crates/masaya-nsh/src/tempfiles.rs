@@ -47,14 +47,14 @@ fn unique(prefix: &str) -> String {
 /// A file removed when this goes, unless it was moved away first: a recording the user did not
 /// keep (cancelled, failed, or its window closed while asking where) leaves nothing behind.
 #[derive(Debug)]
-pub struct TempFile(PathBuf);
+pub(crate) struct TempFile(PathBuf);
 
 impl TempFile {
-    pub fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self(path)
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -66,7 +66,7 @@ impl Drop for TempFile {
 }
 
 /// Removes `path`; one already gone is fine.
-pub fn remove(path: &Path) {
+pub(crate) fn remove(path: &Path) {
     if let Err(error) = std::fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
@@ -84,7 +84,7 @@ fn stage(file: &Path, folder: &Path) -> io::Result<TempFile> {
 
 /// Moves `file` into `folder` as `name`, or `name_2`, `name_3`… when taken: no file there is
 /// ever replaced, even by another save in the same second. Where it went.
-pub fn move_into(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
+pub(crate) fn move_into(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> {
     let mut staged: Option<TempFile> = None;
     loop {
         let target = folder.join(crate::media::free_name(name, |taken| {
@@ -104,7 +104,7 @@ pub fn move_into(file: &Path, folder: &Path, name: &str) -> io::Result<PathBuf> 
 }
 
 /// Moves `file` to `target`, which the user picked in the save dialog and agreed to replace.
-pub fn move_to(file: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn move_to(file: &Path, target: &Path) -> io::Result<()> {
     if std::fs::rename(file, target).is_ok() {
         return Ok(());
     }

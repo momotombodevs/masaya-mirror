@@ -151,19 +151,19 @@ impl Ledger {
         result
     }
 
-    pub fn add(&self, started: Started) {
+    pub(crate) fn add(&self, started: Started) {
         if is_recordable(&started.serial) {
             self.change(|entries| entries.push(started));
         }
     }
 
-    pub fn remove(&self, scid: Scid) {
+    pub(crate) fn remove(&self, scid: Scid) {
         self.change(|entries| entries.retain(|entry| entry.scid != scid));
     }
 
     /// Drops the servers of `serial` whose app is gone (`alive` says which processes run) and
     /// returns them.
-    pub fn take_stale(&self, serial: &str, alive: impl Fn(u32) -> bool) -> Vec<Scid> {
+    pub(crate) fn take_stale(&self, serial: &str, alive: impl Fn(u32) -> bool) -> Vec<Scid> {
         self.change(|entries| {
             let (stale, kept) = split_stale(std::mem::take(entries), serial, alive);
             *entries = kept;
@@ -173,7 +173,7 @@ impl Ledger {
 }
 
 /// Whether process `pid` runs (any user's).
-pub fn process_alive(pid: u32) -> bool {
+pub(crate) fn process_alive(pid: u32) -> bool {
     unsafe extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
     }
@@ -187,14 +187,14 @@ pub fn process_alive(pid: u32) -> bool {
 
 /// The entry of a server being started. Dropped before [`Self::keep`] (the start failed or was
 /// cancelled, and the session already stopped its server), it goes.
-pub struct Starting {
+pub(crate) struct Starting {
     ledger: Option<Ledger>,
     scid: Scid,
 }
 
 impl Starting {
     /// The session started: its entry stays until [`shutdown`].
-    pub fn keep(mut self) {
+    pub(crate) fn keep(mut self) {
         self.ledger = None;
     }
 }
@@ -209,7 +209,7 @@ impl Drop for Starting {
 
 /// Before starting the server `scid` on `serial`: kills there the servers left by apps that are
 /// gone, then records `scid` as this process's.
-pub async fn begin(adb: &AdbServer, serial: &str, scid: Scid) -> Starting {
+pub(crate) async fn begin(adb: &AdbServer, serial: &str, scid: Scid) -> Starting {
     let ledger = Ledger::app();
     if let Some(ledger) = &ledger {
         for stale in ledger.take_stale(serial, process_alive) {

@@ -11,12 +11,12 @@ pub const MAX_TEXT_BYTES: usize = 300;
 pub const MAX_CLIPBOARD_BYTES: usize = (1 << 18) - 14;
 
 mod kind {
-    pub const INJECT_KEYCODE: u8 = 0;
-    pub const INJECT_TEXT: u8 = 1;
-    pub const INJECT_TOUCH: u8 = 2;
-    pub const INJECT_SCROLL: u8 = 3;
-    pub const SET_CLIPBOARD: u8 = 9;
-    pub const ROTATE_DEVICE: u8 = 11;
+    pub(super) const INJECT_KEYCODE: u8 = 0;
+    pub(super) const INJECT_TEXT: u8 = 1;
+    pub(super) const INJECT_TOUCH: u8 = 2;
+    pub(super) const INJECT_SCROLL: u8 = 3;
+    pub(super) const SET_CLIPBOARD: u8 = 9;
+    pub(super) const ROTATE_DEVICE: u8 = 11;
 }
 
 /// Android `MotionEvent` actions scrcpy uses.
@@ -116,7 +116,7 @@ fn put_position(out: &mut Vec<u8>, x: i32, y: i32, width: u16, height: u16) {
 impl ControlMessage {
     /// Whether it is a pointer move, which the next one supersedes. A device that falls behind
     /// may drop these; presses, releases and typing are never dropped.
-    pub fn is_touch_move(&self) -> bool {
+    pub(crate) fn is_touch_move(&self) -> bool {
         matches!(self, Self::Touch { action, .. } if *action == motion::MOVE)
     }
 
@@ -212,7 +212,7 @@ impl ControlMessage {
 
 /// What the phone reports on the control socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeviceMessage {
+pub(crate) enum DeviceMessage {
     /// The device clipboard changed.
     Clipboard(String),
     /// The device applied a `SetClipboard` that asked for an acknowledgement.
@@ -223,7 +223,7 @@ pub enum DeviceMessage {
 const MAX_DEVICE_MESSAGE: usize = 1 << 20;
 
 /// Reads one device message; `None` when the socket closed between messages.
-pub async fn read_device_message<R: AsyncRead + Unpin>(
+pub(crate) async fn read_device_message<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<DeviceMessage>, AdbError> {
     let invalid = |what: &str| AdbError::Failed(format!("invalid device message: {what}"));

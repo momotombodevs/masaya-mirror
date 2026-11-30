@@ -5,10 +5,10 @@
 use std::time::Duration;
 
 /// How long a message stays.
-pub const STATUS_TIMEOUT: Duration = Duration::from_millis(2500);
+pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_millis(2500);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct StatusMessage {
+pub(crate) struct StatusMessage {
     message: Option<String>,
     /// Bumped by every show and clear.
     token: u64,
@@ -17,7 +17,7 @@ pub struct StatusMessage {
 impl StatusMessage {
     /// Shows `message`, replacing the one shown. Clear it with [`Self::expire`] and the token
     /// returned once [`STATUS_TIMEOUT`] passed.
-    pub fn show(&mut self, message: impl Into<String>) -> u64 {
+    pub(crate) fn show(&mut self, message: impl Into<String>) -> u64 {
         self.token = self.token.wrapping_add(1);
         self.message = Some(message.into());
         self.token
@@ -25,7 +25,7 @@ impl StatusMessage {
 
     /// The time of the message shown under `token` is up: it goes, unless another message (or a
     /// clear) came since. Whether it went.
-    pub fn expire(&mut self, token: u64) -> bool {
+    pub(crate) fn expire(&mut self, token: u64) -> bool {
         if token != self.token || self.message.is_none() {
             return false;
         }
@@ -34,13 +34,13 @@ impl StatusMessage {
     }
 
     /// Clears the message at once.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.token = self.token.wrapping_add(1);
         self.message = None;
     }
 
     /// The message shown, empty for none.
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         self.message.clone().unwrap_or_default()
     }
 }

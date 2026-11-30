@@ -36,7 +36,7 @@ const INITIAL_SIZE: (f64, f64) = (420.0, 860.0);
 const GAP: f64 = 12.0;
 
 /// The macOS [`WindowHost`]: hops to the main queue and makes or focuses the window there.
-pub struct MacWindows;
+pub(crate) struct MacWindows;
 
 impl WindowHost for MacWindows {
     fn open(&self, mirrors: OpenMirrors, request: MirrorRequest) {
@@ -125,7 +125,7 @@ thread_local! {
     static LIST: RefCell<Option<Retained<NSWindow>>> = const { RefCell::new(None) };
 }
 
-pub struct DelegateIvars {
+pub(crate) struct DelegateIvars {
     serial: String,
     generation: u64,
 }
@@ -270,7 +270,7 @@ fn open(mtm: MainThreadMarker, mirrors: OpenMirrors, request: MirrorRequest) {
 /// The video of the mirror shown in `window` is now `video` (its first configuration, or
 /// the phone turned): sizes the window to it, keeping its top left corner and keeping it on its
 /// screen. A window the user made full screen or zoomed keeps its size. Main thread only.
-pub fn fit_to_video(window: &NSWindow, video: VideoSize) {
+pub(crate) fn fit_to_video(window: &NSWindow, video: VideoSize) {
     let VideoSize { width, height } = video;
     let content = window.contentRectForFrameRect(window.frame()).size;
     // A window off every screen (moved away, a display unplugged) fits the main screen.
@@ -384,7 +384,7 @@ fn clamp(origin: NSPoint, size: NSSize, area: NSRect) -> NSPoint {
 
 /// Remembers the list's window: the one window open now that is not a mirror's. Call it on the
 /// main queue once NSH's app runs (`macos::menu::install` does).
-pub fn remember_list(mtm: MainThreadMarker) {
+pub(crate) fn remember_list(mtm: MainThreadMarker) {
     let mirrors: Vec<Retained<NSWindow>> = WINDOWS.with(|windows| {
         windows
             .borrow()
@@ -400,7 +400,7 @@ pub fn remember_list(mtm: MainThreadMarker) {
 }
 
 /// Window > Dispositivos: shows the list's window again, even after it was closed.
-pub fn show_devices(mtm: MainThreadMarker) {
+pub(crate) fn show_devices(mtm: MainThreadMarker) {
     let Some(list) = LIST.with(|list| list.borrow().clone()) else {
         return;
     };
@@ -413,7 +413,7 @@ pub fn show_devices(mtm: MainThreadMarker) {
 
 /// The mirror window that is key now: its phone, its generation and where to tell its screen.
 /// `None` while the list (or no window of the app) is key.
-pub fn key_mirror(mtm: MainThreadMarker) -> Option<(String, u64, OpenMirrors)> {
+pub(crate) fn key_mirror(mtm: MainThreadMarker) -> Option<(String, u64, OpenMirrors)> {
     let key = NSApplication::sharedApplication(mtm).keyWindow()?;
     WINDOWS.with(|windows| {
         windows

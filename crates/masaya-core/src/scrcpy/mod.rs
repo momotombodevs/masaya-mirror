@@ -10,7 +10,7 @@ pub mod session;
 pub mod stream;
 pub mod validate;
 
-pub use control::{ControlMessage, DeviceMessage};
+pub use control::ControlMessage;
 pub use options::{MirrorOptions, VideoCodec};
 pub use session::{ScrcpySession, StartConfig};
 pub use stream::{AudioCodec, MediaPacket, VideoCodecId};

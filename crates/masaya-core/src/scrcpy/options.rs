@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// Must match the `scrcpy-server.jar` in `resources/scrcpy-server` (see `scripts/setup-scrcpy.sh`).
 pub const SERVER_VERSION: &str = "3.3.3";
 /// Where the jar is pushed on the device.
-pub const SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
+pub(crate) const SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
 
 /// Serializes as `"h264"` or `"h265"`, the value the app's settings file stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,7 +74,7 @@ impl Scid {
     }
 
     /// The abstract socket the server listens on: `scrcpy_` plus the id as 8 hex digits.
-    pub fn socket_name(self) -> String {
+    pub(crate) fn socket_name(self) -> String {
         format!("scrcpy_{:08x}", self.0)
     }
 
@@ -86,7 +86,7 @@ impl Scid {
 
     /// A shell command that kills the server of this session, and only it. The `[s]` keeps
     /// `pkill -f` from matching the shell that runs it, whose own command line holds the pattern.
-    pub fn kill_command(self) -> String {
+    pub(crate) fn kill_command(self) -> String {
         format!("pkill -f '[s]cid={:x} '", self.0)
     }
 }
@@ -97,7 +97,7 @@ impl Scid {
 /// The tunnel is always `forward`: the client connects to the device, which needs no reverse
 /// tunnel support (and so works on every adb), and the server sends a dummy byte on the first
 /// connection to say it is really listening.
-pub fn server_args(scid: Scid, options: &MirrorOptions) -> Vec<String> {
+pub(crate) fn server_args(scid: Scid, options: &MirrorOptions) -> Vec<String> {
     let flag = |value: bool| if value { "true" } else { "false" };
     let mut args = vec![
         scid.server_arg(),
@@ -124,7 +124,7 @@ pub fn server_args(scid: Scid, options: &MirrorOptions) -> Vec<String> {
 
 /// The shell command that starts the server, as the official client does: `CLASSPATH` in the
 /// environment and `app_process` with a dummy parent directory.
-pub fn launch_command(scid: Scid, options: &MirrorOptions) -> String {
+pub(crate) fn launch_command(scid: Scid, options: &MirrorOptions) -> String {
     let args = server_args(scid, options).join(" ");
     format!(
         "CLASSPATH={SERVER_REMOTE_PATH} app_process / com.genymobile.scrcpy.Server {SERVER_VERSION} {args}"

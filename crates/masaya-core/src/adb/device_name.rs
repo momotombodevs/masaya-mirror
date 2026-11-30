@@ -3,7 +3,7 @@
 /// Properties that hold a phone's marketing name, best first. Xiaomi fills the `marketname` pair,
 /// Oppo/OnePlus/Realme the `oplus` one and Huawei `marketing_name`. `ro.product.model` is the last
 /// resort: friendly on Pixels and Motorolas, a code ("SM-S918B") on Samsungs.
-pub const DEVICE_NAME_PROPS: [&str; 5] = [
+pub(crate) const DEVICE_NAME_PROPS: [&str; 5] = [
     "ro.product.marketname",
     "ro.product.vendor.marketname",
     "ro.vendor.oplus.market.name",
@@ -12,7 +12,7 @@ pub const DEVICE_NAME_PROPS: [&str; 5] = [
 ];
 
 /// One `adb shell` call that prints `prop=value` for every name property, empty when unset.
-pub fn device_name_shell_command() -> String {
+pub(crate) fn device_name_shell_command() -> String {
     format!(
         "for p in {}; do echo \"$p=$(getprop $p)\"; done",
         DEVICE_NAME_PROPS.join(" ")
@@ -97,7 +97,7 @@ fn samsung_code(model: &str) -> Option<String> {
 }
 
 /// The marketing name for a model code, or the model itself when it is not a known Samsung.
-pub fn friendly_model_name(model: &str) -> String {
+pub(crate) fn friendly_model_name(model: &str) -> String {
     samsung_code(model)
         .and_then(|code| {
             SAMSUNG_MODELS
@@ -109,7 +109,7 @@ pub fn friendly_model_name(model: &str) -> String {
 }
 
 /// Picks the best name from the output of [`device_name_shell_command`], if any.
-pub fn parse_device_name(stdout: &str) -> Option<String> {
+pub(crate) fn parse_device_name(stdout: &str) -> Option<String> {
     let values: Vec<(&str, &str)> = stdout
         .lines()
         .filter_map(|line| {

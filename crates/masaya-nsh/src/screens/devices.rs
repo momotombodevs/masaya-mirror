@@ -24,7 +24,7 @@ const UNAVAILABLE_OPACITY: f32 = 0.6;
 /// The list screen. `mirroring` holds the phones whose mirror window is open (their rows say
 /// so); `wifi_open` shows the Wi-Fi panel over the list; `on_open` gets a phone that can be
 /// mirrored. Pairing, disconnecting and choosing adb go through `source`.
-pub fn devices_screen(
+pub(crate) fn devices_screen(
     store: DevicesStore,
     source: Arc<dyn DeviceSource>,
     mirroring: Signal<BTreeSet<String>>,

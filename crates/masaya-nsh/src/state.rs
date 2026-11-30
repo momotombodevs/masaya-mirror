@@ -11,7 +11,7 @@ use crate::source::{DevicesResult, LoadError};
 
 /// The mirror screen's state.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MirrorView {
+pub(crate) enum MirrorView {
     Starting,
     /// The text is meant for the user.
     Failed(String),
@@ -32,7 +32,7 @@ pub enum MirrorView {
 }
 
 impl MirrorView {
-    pub fn kind(&self) -> MirrorKind {
+    pub(crate) fn kind(&self) -> MirrorKind {
         match self {
             Self::Starting => MirrorKind::Starting,
             Self::Failed(_) => MirrorKind::Failed,
@@ -43,14 +43,14 @@ impl MirrorView {
     }
 
     /// The detail under a failure or an end.
-    pub fn detail(&self) -> String {
+    pub(crate) fn detail(&self) -> String {
         match self {
             Self::Failed(detail) | Self::GaveUp(Some(detail)) => detail.clone(),
             _ => String::new(),
         }
     }
 
-    pub fn key(&self) -> Option<SessionKey> {
+    pub(crate) fn key(&self) -> Option<SessionKey> {
         match self {
             Self::Running { key, .. } => Some(key.clone()),
             _ => None,
@@ -59,7 +59,7 @@ impl MirrorView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MirrorKind {
+pub(crate) enum MirrorKind {
     Starting,
     Failed,
     Running,
@@ -69,14 +69,14 @@ pub enum MirrorKind {
 
 impl MirrorKind {
     /// The video's view shows: live, or frozen on its last frame while reconnecting.
-    pub fn shows_video(self) -> bool {
+    pub(crate) fn shows_video(self) -> bool {
         matches!(self, Self::Running | Self::Reconnecting)
     }
 }
 
 /// How a phone reaches adb, which the list shows beside its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Connection {
+pub(crate) enum Connection {
     Usb,
     Wifi,
     Emulator,
@@ -84,7 +84,7 @@ pub enum Connection {
 
 impl Connection {
     /// From the id adb lists: `host:port` over the network, `emulator-<port>` for an emulator.
-    pub fn of(id: &str) -> Self {
+    pub(crate) fn of(id: &str) -> Self {
         if is_wifi_device_id(id) || is_mdns_device_id(id) || is_ipv6_device_id(id) {
             Self::Wifi
         } else if id
@@ -97,7 +97,7 @@ impl Connection {
         }
     }
 
-    pub fn text(self) -> &'static str {
+    pub(crate) fn text(self) -> &'static str {
         match self {
             Self::Usb => "USB",
             Self::Wifi => "Wi-Fi",
@@ -122,7 +122,7 @@ fn is_ipv6_device_id(id: &str) -> bool {
 
 /// One phone in the list, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceRow {
+pub(crate) struct DeviceRow {
     pub id: String,
     pub label: String,
     pub status: DeviceStatus,
@@ -132,11 +132,11 @@ pub struct DeviceRow {
 
 impl DeviceRow {
     /// Only a phone adb can talk to can be mirrored.
-    pub fn openable(&self) -> bool {
+    pub(crate) fn openable(&self) -> bool {
         self.status == DeviceStatus::Device
     }
 
-    pub fn status_text(&self) -> &'static str {
+    pub(crate) fn status_text(&self) -> &'static str {
         match self.status {
             DeviceStatus::Device => t(Key::StatusDevice),
             DeviceStatus::Unauthorized => t(Key::StatusUnauthorized),
@@ -145,18 +145,18 @@ impl DeviceRow {
         }
     }
 
-    pub fn connection(&self) -> Connection {
+    pub(crate) fn connection(&self) -> Connection {
         Connection::of(&self.id)
     }
 
     /// Only a phone adb connected to by `host:port` can be disconnected, in any state: `adb
     /// disconnect` takes an address.
-    pub fn disconnectable(&self) -> bool {
+    pub(crate) fn disconnectable(&self) -> bool {
         is_wifi_device_id(&self.id)
     }
 
     /// What the user can do about a phone that cannot be opened.
-    pub fn hint(&self) -> Option<&'static str> {
+    pub(crate) fn hint(&self) -> Option<&'static str> {
         match self.status {
             DeviceStatus::Device => None,
             DeviceStatus::Unauthorized => Some(t(Key::HintUnauthorized)),
@@ -166,7 +166,7 @@ impl DeviceRow {
 
     /// What its mirror window is titled: its name, and its serial when the list shows serials
     /// (two phones of the same model).
-    pub fn window_title(&self) -> String {
+    pub(crate) fn window_title(&self) -> String {
         if self.show_id {
             format!("{} · {}", self.label, self.id)
         } else {
@@ -175,7 +175,7 @@ impl DeviceRow {
     }
 
     /// What a screen reader says for the row: how to open it, or its state and what to do.
-    pub fn accessibility_label(&self) -> String {
+    pub(crate) fn accessibility_label(&self) -> String {
         if self.openable() {
             return i18n::open_label(&self.label);
         }
@@ -187,12 +187,12 @@ impl DeviceRow {
     }
 
     /// What a screen reader says for the row while its mirror window is open.
-    pub fn mirroring_label(&self) -> String {
+    pub(crate) fn mirroring_label(&self) -> String {
         i18n::mirroring_label(&self.label)
     }
 
     /// What a screen reader says for its Disconnect button.
-    pub fn disconnect_label(&self) -> String {
+    pub(crate) fn disconnect_label(&self) -> String {
         i18n::disconnect_label(&self.label)
     }
 }
@@ -235,7 +235,7 @@ fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
 
 /// The device list screen's state.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DevicesView {
+pub(crate) enum DevicesView {
     Loading,
     Empty,
     Error(LoadError),
@@ -252,7 +252,7 @@ impl DevicesView {
     }
 
     /// Which of the four states it is, so a change of rows alone keeps the screen in place.
-    pub fn kind(&self) -> DevicesKind {
+    pub(crate) fn kind(&self) -> DevicesKind {
         match self {
             Self::Loading => DevicesKind::Loading,
             Self::Empty => DevicesKind::Empty,
@@ -266,14 +266,14 @@ impl DevicesView {
         matches!(self, Self::Empty | Self::Ready(_))
     }
 
-    pub fn rows(&self) -> Vec<DeviceRow> {
+    pub(crate) fn rows(&self) -> Vec<DeviceRow> {
         match self {
             Self::Ready(rows) => rows.clone(),
             _ => Vec::new(),
         }
     }
 
-    pub fn error(&self) -> Option<LoadError> {
+    pub(crate) fn error(&self) -> Option<LoadError> {
         match self {
             Self::Error(error) => Some(error.clone()),
             _ => None,
@@ -282,7 +282,7 @@ impl DevicesView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DevicesKind {
+pub(crate) enum DevicesKind {
     Loading,
     Empty,
     Error,
@@ -294,7 +294,7 @@ const FAILURES_BEFORE_ERROR: u32 = 3;
 
 /// The list's state across loads: what shows, and what is worth logging.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DevicesModel {
+pub(crate) struct DevicesModel {
     pub view: DevicesView,
     failures: u32,
     last_logged: Option<String>,
@@ -315,7 +315,7 @@ impl DevicesModel {
     /// [`FAILURES_BEFORE_ERROR`] fail in a row; with no list yet the error shows at once. Answers
     /// the failure to log, only when its text changed, so a 2 s refresh does not flood the log.
     /// Equal results leave an equal view, which the screen does not redraw.
-    pub fn apply(&mut self, result: DevicesResult) -> Option<String> {
+    pub(crate) fn apply(&mut self, result: DevicesResult) -> Option<String> {
         match result {
             Ok(devices) => {
                 self.failures = 0;
@@ -340,7 +340,7 @@ impl DevicesModel {
 
     /// The user asked to load again. Without a list to keep showing, the screen goes back to
     /// loading; with one, it stays as it is until the new list arrives.
-    pub fn retry(&mut self) {
+    pub(crate) fn retry(&mut self) {
         if !self.view.has_data() {
             self.view = DevicesView::Loading;
         }

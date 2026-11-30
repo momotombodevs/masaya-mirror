@@ -99,18 +99,18 @@ impl LayerSink {
 
     /// Calls `listener` with the video's size each time a configuration changes it (the first
     /// one, and each rotation), until [`Self::clear_size_listener`].
-    pub fn on_size_change(&self, listener: impl Fn(VideoSize) + Send + Sync + 'static) {
+    pub(crate) fn on_size_change(&self, listener: impl Fn(VideoSize) + Send + Sync + 'static) {
         *self.size_listener.lock_ok() = Some(Box::new(listener));
     }
 
     /// Drops the listener, on the caller's thread: the view clears it on the main thread, so
     /// what the listener holds of the view is never released on the pump's thread.
-    pub fn clear_size_listener(&self) {
+    pub(crate) fn clear_size_listener(&self) {
         self.size_listener.lock_ok().take();
     }
 
     /// The video's size as the stream describes it, shared with the view.
-    pub fn video_size(&self) -> Arc<SharedSize> {
+    pub(crate) fn video_size(&self) -> Arc<SharedSize> {
         self.video_size.clone()
     }
 

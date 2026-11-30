@@ -10,7 +10,7 @@ const LOG_LINES: usize = 200;
 
 /// What the report says, gathered from the app, adb and the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Report {
+pub(crate) struct Report {
     pub generated: String,
     pub app_version: String,
     pub scrcpy_version: String,
@@ -39,7 +39,7 @@ fn last_lines(text: &str, count: usize) -> Vec<&str> {
 
 impl Report {
     /// The report as text, with `home` hidden.
-    pub fn render(&self, home: &str) -> String {
+    pub(crate) fn render(&self, home: &str) -> String {
         let mut out = vec![
             "Masaya diagnostic report".to_owned(),
             format!("Generated: {}", self.generated),

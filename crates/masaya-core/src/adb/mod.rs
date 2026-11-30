@@ -9,5 +9,5 @@ mod path;
 pub mod protocol;
 
 pub use cli::AdbCli;
-pub use device::{AndroidDevice, DeviceSettingKey, DeviceSettings, DeviceStatus, MdnsService};
+pub use device::{AndroidDevice, DeviceSettingKey, DeviceSettings, DeviceStatus};
 pub use protocol::AdbServer;

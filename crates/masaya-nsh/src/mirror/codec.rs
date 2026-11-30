@@ -33,7 +33,7 @@ pub enum Codec {
 
 impl Codec {
     /// The codec the stream's header names, `None` for one the mirror cannot decode (AV1).
-    pub fn from_stream(id: VideoCodecId) -> Option<Self> {
+    pub(crate) fn from_stream(id: VideoCodecId) -> Option<Self> {
         match id {
             VideoCodecId::H264 => Some(Self::H264),
             VideoCodecId::H265 => Some(Self::H265),
@@ -103,7 +103,7 @@ pub enum CodecError {
 
 /// The NAL units of an Annex-B stream, without their start codes or the zero bytes that pad
 /// them. Bytes before the first start code are ignored; empty units are skipped.
-pub fn split_annexb(data: &[u8]) -> Result<Vec<&[u8]>, CodecError> {
+pub(crate) fn split_annexb(data: &[u8]) -> Result<Vec<&[u8]>, CodecError> {
     let mut starts = Vec::new();
     let mut i = 0;
     while i + 3 <= data.len() {
@@ -142,11 +142,11 @@ fn trim_trailing_zeros(unit: &[u8]) -> &[u8] {
 /// The parameter sets of a stream, from scrcpy's codec configuration packet, in the order
 /// CoreMedia takes them: SPS and PPS for H.264; VPS, SPS and PPS for H.265.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParameterSets(Vec<Vec<u8>>);
+pub(crate) struct ParameterSets(Vec<Vec<u8>>);
 
 impl ParameterSets {
     /// The first parameter set of each kind in the configuration packet.
-    pub fn from_config(config: &CodecConfig) -> Result<Self, CodecError> {
+    pub(crate) fn from_config(config: &CodecConfig) -> Result<Self, CodecError> {
         let codec = config.codec;
         let units = split_annexb(&config.data)?;
         let sets = codec
@@ -167,7 +167,7 @@ impl ParameterSets {
     }
 
     /// The sets, none empty.
-    pub fn units(&self) -> Vec<&[u8]> {
+    pub(crate) fn units(&self) -> Vec<&[u8]> {
         self.0.iter().map(Vec::as_slice).collect()
     }
 }
@@ -176,7 +176,7 @@ impl ParameterSets {
 /// each NAL unit after its length. Access unit delimiters and repeated parameter sets are
 /// dropped: the format description already carries the parameter sets, and a new configuration
 /// packet replaces it.
-pub fn to_length_prefixed(
+pub(crate) fn to_length_prefixed(
     codec: Codec,
     annexb: &[u8],
     out: &mut Vec<u8>,

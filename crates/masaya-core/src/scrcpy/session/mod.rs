@@ -24,7 +24,8 @@ mod control_handle;
 mod reader;
 mod server;
 
-pub use control_handle::{ControlError, ControlHandle, SendOutcome, MAX_PENDING_CONTROLS};
+use control_handle::MAX_PENDING_CONTROLS;
+pub use control_handle::{ControlError, ControlHandle, SendOutcome};
 pub use reader::PacketReader;
 pub use server::kill_server;
 

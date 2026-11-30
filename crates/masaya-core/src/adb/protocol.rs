@@ -61,7 +61,11 @@ impl AdbServer {
 
     /// Starts `command` in a shell on the device and returns the raw output stream. The command
     /// ends when the stream closes; dropping the stream stops it.
-    pub async fn shell_stream(&self, serial: &str, command: &str) -> Result<TcpStream, AdbError> {
+    pub(crate) async fn shell_stream(
+        &self,
+        serial: &str,
+        command: &str,
+    ) -> Result<TcpStream, AdbError> {
         let mut stream = self.transport(serial).await?;
         send_request(&mut stream, &format!("shell:{command}")).await?;
         Ok(stream)
@@ -76,7 +80,7 @@ impl AdbServer {
     }
 
     /// Connects to an abstract unix socket on the device (scrcpy's tunnel, in forward mode).
-    pub async fn open_local_abstract(
+    pub(crate) async fn open_local_abstract(
         &self,
         serial: &str,
         name: &str,

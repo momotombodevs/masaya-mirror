@@ -41,7 +41,7 @@ pub enum CaptureAction {
 }
 
 impl CaptureAction {
-    pub const ALL: [Self; 3] = [Self::Preview, Self::Copy, Self::Save];
+    pub(crate) const ALL: [Self; 3] = [Self::Preview, Self::Copy, Self::Save];
 }
 
 /// What the record button produces.
@@ -54,7 +54,7 @@ pub enum RecordingFormat {
 }
 
 impl RecordingFormat {
-    pub const ALL: [Self; 2] = [Self::Video, Self::Gif];
+    pub(crate) const ALL: [Self; 2] = [Self::Video, Self::Gif];
 }
 
 /// The language the user picked: a fixed one, or the system's.
@@ -68,7 +68,7 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 3] = [Self::System, Self::Es, Self::En];
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Es, Self::En];
 }
 
 /// The video settings a mirror starts with.
@@ -139,7 +139,7 @@ impl Default for Settings {
 
 /// A setting that is on or off: the menu's check marks and the settings panel's switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoolSetting {
+pub(crate) enum BoolSetting {
     NavigationBar,
     AlwaysOnTop,
     ShowClicks,
@@ -149,7 +149,7 @@ pub enum BoolSetting {
 }
 
 impl BoolSetting {
-    pub fn is_on(self, settings: &Settings) -> bool {
+    pub(crate) fn is_on(self, settings: &Settings) -> bool {
         match self {
             Self::NavigationBar => settings.navigation_bar,
             Self::AlwaysOnTop => settings.always_on_top,
@@ -159,7 +159,7 @@ impl BoolSetting {
         }
     }
 
-    pub fn set(self, settings: &mut Settings, on: bool) {
+    pub(crate) fn set(self, settings: &mut Settings, on: bool) {
         let field = match self {
             Self::NavigationBar => &mut settings.navigation_bar,
             Self::AlwaysOnTop => &mut settings.always_on_top,
@@ -171,7 +171,7 @@ impl BoolSetting {
     }
 
     /// Turns it the other way.
-    pub fn flip(self, settings: &mut Settings) {
+    pub(crate) fn flip(self, settings: &mut Settings) {
         self.set(settings, !self.is_on(settings));
     }
 }
@@ -216,7 +216,7 @@ impl Settings {
     }
 
     /// What scrcpy is asked for, from the saved video settings.
-    pub fn mirror_options(&self) -> MirrorOptions {
+    pub(crate) fn mirror_options(&self) -> MirrorOptions {
         MirrorOptions {
             max_size: self.mirror.max_size,
             video_bit_rate: self.mirror.video_bit_rate,
@@ -434,14 +434,14 @@ impl SettingsHub {
     }
 
     /// Notified on every change, from any window.
-    pub fn subscribe(&self) -> watch::Receiver<Settings> {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<Settings> {
         self.inner.sender.subscribe()
     }
 
     /// Runs `observer` on each change, before the subscribers hear of it (so the app's language
     /// is already the new one when windows redraw), on the thread that made it. It runs inside
     /// [`SettingsHub::update`]: it must be quick and must not call `update` (that deadlocks).
-    pub fn observe(&self, observer: impl Fn(&Settings) + Send + Sync + 'static) {
+    pub(crate) fn observe(&self, observer: impl Fn(&Settings) + Send + Sync + 'static) {
         self.inner.observers.lock_ok().push(Box::new(observer));
     }
 
@@ -457,7 +457,7 @@ impl SettingsHub {
 
     /// [`SettingsHub::update`], also giving back the settings it changed: both read under the same
     /// lock, so two changes at once never both see the old value.
-    pub fn change(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
+    pub(crate) fn change(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
         let mut writing = self.inner.writing.lock_ok();
         let before = self.get();
         let mut next = before.clone();
@@ -477,7 +477,7 @@ impl SettingsHub {
     }
 
     /// [`SettingsHub::change`] on Tokio's blocking pool.
-    pub async fn change_async(
+    pub(crate) async fn change_async(
         &self,
         change: impl FnOnce(&mut Settings) + Send + 'static,
     ) -> Result<(Settings, Settings), tokio::task::JoinError> {
@@ -518,10 +518,10 @@ pub(crate) mod test_dir {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// A fresh folder under the system temp folder, removed when dropped.
-    pub struct TempDir(PathBuf);
+    pub(crate) struct TempDir(PathBuf);
 
     impl TempDir {
-        pub fn new(prefix: &str) -> Self {
+        pub(crate) fn new(prefix: &str) -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let path = std::env::temp_dir().join(format!(
                 "{prefix}-{}-{}",
@@ -533,7 +533,7 @@ pub(crate) mod test_dir {
             Self(path)
         }
 
-        pub fn path(&self) -> &Path {
+        pub(crate) fn path(&self) -> &Path {
             &self.0
         }
     }

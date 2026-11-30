@@ -5,7 +5,7 @@ unsafe extern "C" {
 }
 
 /// A uniform random number in `0..upper`.
-pub fn random_below(upper: u32) -> u32 {
+pub(crate) fn random_below(upper: u32) -> u32 {
     // SAFETY: `arc4random_uniform` takes any bound and has no preconditions.
     unsafe { arc4random_uniform(upper) }
 }

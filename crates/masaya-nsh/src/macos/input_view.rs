@@ -53,7 +53,7 @@ use crate::mirror::sink::SharedClipboard;
 /// Hears the file dropped on the video.
 type DropListener = Box<dyn Fn(PathBuf)>;
 
-pub struct Ivars {
+pub(crate) struct Ivars {
     translator: RefCell<InputTranslator>,
     input: RefCell<Option<UnboundedSender<InputBatch>>>,
     /// The session's clipboard guard, while it syncs the clipboard.
@@ -73,7 +73,7 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
     #[name = "MasayaMirrorView"]
-    pub struct MirrorNSView;
+    pub(crate) struct MirrorNSView;
 
     unsafe impl NSObjectProtocol for MirrorNSView {}
 
@@ -389,7 +389,7 @@ fn text_of(string: &AnyObject) -> String {
 }
 
 impl MirrorNSView {
-    pub fn new(mtm: MainThreadMarker, video_size: Arc<SharedSize>) -> Retained<Self> {
+    pub(crate) fn new(mtm: MainThreadMarker, video_size: Arc<SharedSize>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             translator: RefCell::new(InputTranslator::default()),
             input: RefCell::new(None),
@@ -415,7 +415,7 @@ impl MirrorNSView {
 
     /// Input on or off. Off, whatever is held on the phone is released and NSH's root takes the
     /// keyboard; on again, the video takes it back.
-    pub fn set_input_enabled(&self, on: bool) {
+    pub(crate) fn set_input_enabled(&self, on: bool) {
         if self.ivars().input_enabled.replace(on) == on {
             return;
         }
@@ -455,13 +455,13 @@ impl MirrorNSView {
     }
 
     /// Calls `on_drop` with the file dropped on the video.
-    pub fn on_file_dropped(&self, on_drop: impl Fn(PathBuf) + 'static) {
+    pub(crate) fn on_file_dropped(&self, on_drop: impl Fn(PathBuf) + 'static) {
         *self.ivars().on_drop.borrow_mut() = Some(Box::new(on_drop));
     }
 
     /// Where input goes: the session's channel, or nowhere while there is none; and the
     /// session's clipboard guard when it syncs the clipboard, which gets the Mac's text at once.
-    pub fn set_input(
+    pub(crate) fn set_input(
         &self,
         input: Option<UnboundedSender<InputBatch>>,
         clipboard: Option<SharedClipboard>,
@@ -484,12 +484,12 @@ impl MirrorNSView {
     }
 
     /// Show clicks on or off (the `showClicks` setting).
-    pub fn set_show_clicks(&self, on: bool) {
+    pub(crate) fn set_show_clicks(&self, on: bool) {
         self.ivars().clicks.borrow_mut().set_show(on);
     }
 
     /// Reduce Motion on or off (the system's accessibility setting).
-    pub fn set_reduce_motion(&self, on: bool) {
+    pub(crate) fn set_reduce_motion(&self, on: bool) {
         self.ivars().clicks.borrow_mut().set_reduce_motion(on);
     }
 

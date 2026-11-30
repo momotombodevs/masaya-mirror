@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A video recording stops at this size and is saved as usual.
-pub const MAX_VIDEO_BYTES: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_VIDEO_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Why a recording ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub enum End {
 
 /// What a recording does with the next frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
+pub(crate) enum Step {
     /// Nothing written yet and this is not a keyframe: it would not decode.
     Skip,
     /// The first frame, a keyframe: the file starts at it.
@@ -54,7 +54,7 @@ impl Clock {
 /// One stream's worth of a recording: it starts at a keyframe, ends when the stream changes or
 /// it would pass `max_bytes`, and takes nothing after it ended.
 #[derive(Debug)]
-pub struct Segment {
+pub(crate) struct Segment {
     config: Option<Vec<u8>>,
     started: bool,
     bytes: u64,
@@ -66,7 +66,7 @@ pub struct Segment {
 }
 
 impl Segment {
-    pub fn new(max_bytes: u64) -> Self {
+    pub(crate) fn new(max_bytes: u64) -> Self {
         Self {
             config: None,
             started: false,
@@ -81,7 +81,7 @@ impl Segment {
 
     /// Record was pressed at `at`, while the newest frame shown was presented at `pts` (`None`:
     /// no frame yet, so everything recorded comes after the press).
-    pub fn pressed(&mut self, pts: Option<u64>, at: Instant) {
+    pub(crate) fn pressed(&mut self, pts: Option<u64>, at: Instant) {
         self.pressed = pts;
         if let Some(pts) = pts {
             self.clock = Some(Clock { pts, at });
@@ -90,7 +90,7 @@ impl Segment {
 
     /// The presentation time the recording plays from, once known: the press, or the first
     /// frame written when that came later.
-    pub fn plays_from(&self, first_written: u64) -> u64 {
+    pub(crate) fn plays_from(&self, first_written: u64) -> u64 {
         self.pressed
             .map_or(first_written, |pressed| pressed.max(first_written))
     }
@@ -98,7 +98,7 @@ impl Segment {
     /// A codec configuration arrived at `at`: `Some` when it ends the recording (a different
     /// stream once frames were written). Before that, the newest configuration is the one
     /// recorded.
-    pub fn configure(&mut self, config: &[u8], at: Instant) -> Option<End> {
+    pub(crate) fn configure(&mut self, config: &[u8], at: Instant) -> Option<End> {
         if self.ended.is_some() || self.config.as_deref() == Some(config) {
             return None;
         }
@@ -111,12 +111,12 @@ impl Segment {
 
     /// Whether a writer sets itself up for `config`: the one recorded, before anything was
     /// written.
-    pub fn wants(&self, config: &[u8]) -> bool {
+    pub(crate) fn wants(&self, config: &[u8]) -> bool {
         !self.started && self.config.as_deref() == Some(config)
     }
 
     /// A frame of `len` bytes presented at `pts` arrived at `at`.
-    pub fn frame(&mut self, len: usize, keyframe: bool, pts: u64, at: Instant) -> Step {
+    pub(crate) fn frame(&mut self, len: usize, keyframe: bool, pts: u64, at: Instant) -> Step {
         if self.ended.is_some() || self.config.is_none() {
             return Step::Skip;
         }
@@ -138,7 +138,7 @@ impl Segment {
 
     /// Ends it for `why` at `at`, unless it ended already: the first reason is the one that
     /// counts.
-    pub fn end(&mut self, why: End, at: Instant) -> Option<End> {
+    pub(crate) fn end(&mut self, why: End, at: Instant) -> Option<End> {
         if self.ended.is_some() {
             return None;
         }
@@ -148,24 +148,26 @@ impl Segment {
     }
 
     /// Whether it ended for `why`.
-    pub fn ended(&self, why: End) -> bool {
+    #[cfg(test)]
+    pub(crate) fn ended(&self, why: End) -> bool {
         self.ended == Some(why)
     }
 
     /// Whether anything was written.
-    pub fn started(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn started(&self) -> bool {
         self.started
     }
 
     /// The presentation time it ends at: when it ended, or `now` if it runs still.
-    pub fn end_pts(&self, now: Instant) -> Option<u64> {
+    pub(crate) fn end_pts(&self, now: Instant) -> Option<u64> {
         self.clock
             .map(|clock| clock.pts_at(self.ended_at.unwrap_or(now)))
     }
 }
 
 /// Longest edge of a GIF's frames: a phone screen becomes about 224×480. Never upscaled.
-pub const GIF_MAX_EDGE: u32 = 480;
+pub(crate) const GIF_MAX_EDGE: u32 = 480;
 /// A GIF keeps a picture every 100 ms of the phone's time (10 fps).
 const GIF_INTERVAL_US: u64 = 100_000;
 /// 30 s at 10 fps: longer GIFs make files and encoding times unreasonable.
@@ -176,7 +178,7 @@ const GIF_MIN_DELAY: Duration = Duration::from_millis(20);
 const GIF_LAST_DELAY: Duration = Duration::from_millis(100);
 
 /// `width`×`height` scaled to fit `max_edge` (never up), keeping its shape.
-pub fn fit_within(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+pub(crate) fn fit_within(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
     let longest = width.max(height);
     if longest <= max_edge || longest == 0 {
         return (width, height);
@@ -188,7 +190,7 @@ pub fn fit_within(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
 
 /// Whether a GIF keeps a picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sample {
+pub(crate) enum Sample {
     Skip,
     /// It becomes a frame; `last` when the GIF is full with it.
     Take {
@@ -198,7 +200,7 @@ pub enum Sample {
 
 /// Which pictures of the stream a GIF keeps and how long each shows.
 #[derive(Debug, Default)]
-pub struct GifTimeline {
+pub(crate) struct GifTimeline {
     /// Pictures presented before this (the backlog before the press) are not kept.
     from: Option<u64>,
     /// The presentation time of each frame kept, in microseconds.
@@ -208,7 +210,7 @@ pub struct GifTimeline {
 
 impl GifTimeline {
     /// Keeps pictures presented at `from` and after.
-    pub fn from(from: Option<u64>) -> Self {
+    pub(crate) fn from(from: Option<u64>) -> Self {
         Self {
             from,
             ..Self::default()
@@ -216,7 +218,7 @@ impl GifTimeline {
     }
 
     /// A picture presented at `pts`, `raw_bytes` big as RGBA.
-    pub fn offer(&mut self, pts: u64, raw_bytes: u64) -> Sample {
+    pub(crate) fn offer(&mut self, pts: u64, raw_bytes: u64) -> Sample {
         let early = self.from.is_some_and(|from| pts < from);
         let full = self.taken.len() >= GIF_MAX_FRAMES || self.bytes >= GIF_MAX_BYTES;
         let soon = self
@@ -236,7 +238,7 @@ impl GifTimeline {
     /// How long each frame kept shows: until the next one (at least 20 ms), and the last one
     /// until `end` (a presentation time; at least 100 ms), so a still screen lasts as long as
     /// it was recorded.
-    pub fn delays(&self, end: Option<u64>) -> Vec<Duration> {
+    pub(crate) fn delays(&self, end: Option<u64>) -> Vec<Duration> {
         let between = |from: u64, to: u64| Duration::from_micros(to.saturating_sub(from));
         let mut delays: Vec<Duration> = self
             .taken
@@ -252,7 +254,7 @@ impl GifTimeline {
 }
 
 /// `name`, or `name_2`, `name_3`… before its extension: the first one `taken` says is free.
-pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
     if !taken(name) {
         return name.to_owned();
     }
@@ -275,7 +277,7 @@ pub enum Saved {
 }
 
 impl Saved {
-    pub fn extension(self) -> &'static str {
+    pub(crate) fn extension(self) -> &'static str {
         match self {
             Self::Screenshot => "png",
             Self::Video => "mp4",
@@ -284,7 +286,7 @@ impl Saved {
     }
 
     /// The name the save dialog proposes, from a [`stamp`].
-    pub fn file_name(self, stamp: &str) -> String {
+    pub(crate) fn file_name(self, stamp: &str) -> String {
         let prefix = match self {
             Self::Screenshot => "captura",
             Self::Video | Self::Gif => "grabacion",
@@ -294,7 +296,7 @@ impl Saved {
 }
 
 /// `YYYY-MM-DD_HH-mm-ss` of the instant `unix_seconds`, `utc_offset` seconds east of UTC.
-pub fn stamp(unix_seconds: i64, utc_offset: i64) -> String {
+pub(crate) fn stamp(unix_seconds: i64, utc_offset: i64) -> String {
     let local = unix_seconds + utc_offset;
     let (days, seconds) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     let (year, month, day) = civil_date(days);
@@ -307,7 +309,7 @@ pub fn stamp(unix_seconds: i64, utc_offset: i64) -> String {
 }
 
 /// The stamp of now, `utc_offset` seconds east of UTC.
-pub fn stamp_now(utc_offset: i64) -> String {
+pub(crate) fn stamp_now(utc_offset: i64) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);

@@ -99,7 +99,7 @@ fn default_folder() -> Option<PathBuf> {
 
 /// A window's recording (see the module docs).
 #[derive(Clone)]
-pub struct Recordings {
+pub(crate) struct Recordings {
     active: Rc<RefCell<Option<Active>>>,
     on: Signal<bool>,
     next_id: Rc<Cell<u64>>,
@@ -109,7 +109,7 @@ pub struct Recordings {
 
 impl Recordings {
     /// Under the current owner (call it while the screen's component runs).
-    pub fn new(status: StatusLine) -> Self {
+    pub(crate) fn new(status: StatusLine) -> Self {
         Self {
             active: Rc::default(),
             on: signal(false),
@@ -119,12 +119,12 @@ impl Recordings {
         }
     }
 
-    pub fn is_recording(&self) -> Signal<bool> {
+    pub(crate) fn is_recording(&self) -> Signal<bool> {
         self.on
     }
 
     /// Stops the recording running, or starts one of the session of `key` as `format`.
-    pub fn toggle(&self, key: Option<SessionKey>, format: RecordingFormat) {
+    pub(crate) fn toggle(&self, key: Option<SessionKey>, format: RecordingFormat) {
         if self.active.borrow().is_some() {
             return self.stop(End::Stopped);
         }
@@ -135,7 +135,7 @@ impl Recordings {
 
     /// The session shown is `key` now (`None` while there is none): a recording of another one
     /// ends.
-    pub fn follow_session(&self, key: Option<&SessionKey>) {
+    pub(crate) fn follow_session(&self, key: Option<&SessionKey>) {
         let other = self
             .active
             .borrow()

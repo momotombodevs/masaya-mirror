@@ -3,6 +3,8 @@
 //! Desktop shells are thin layers over this crate. Keeping the core free of UI code lets it be
 //! compiled and tested anywhere, including CI machines without windowing libraries.
 
+#![warn(unreachable_pub)]
+
 pub mod adb;
 pub mod error;
 pub mod i18n;

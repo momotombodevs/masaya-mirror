@@ -7,11 +7,11 @@ use crate::mirror::actions::{DeviceKey, PhoneAction};
 use crate::settings::BoolSetting;
 
 /// The app's name, as the first menu's title.
-pub const APP_NAME: &str = "Masaya";
+pub(crate) const APP_NAME: &str = "Masaya";
 
 /// What an item does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
+pub(crate) enum Command {
     // AppKit's own, sent down the responder chain.
     About,
     Hide,
@@ -50,7 +50,7 @@ pub enum Command {
 
 impl Command {
     /// It acts on the key mirror window: disabled while the list (or nothing) is key.
-    pub fn mirror_only(self) -> bool {
+    pub(crate) fn mirror_only(self) -> bool {
         matches!(
             self,
             Self::Phone(_) | Self::Capture | Self::Record | Self::Settings
@@ -61,7 +61,7 @@ impl Command {
 /// A key equivalent: `key` (a character, or one of AppKit's function-key characters such as
 /// [`RIGHT_ARROW`]) with Command and the modifiers set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Shortcut {
+pub(crate) struct Shortcut {
     pub key: char,
     pub shift: bool,
     pub option: bool,
@@ -77,7 +77,7 @@ const RIGHT_ARROW: char = '\u{F703}';
 
 impl Shortcut {
     /// How macOS writes it: the modifiers in their order (⌃⌥⇧⌘), then the key ("⇧⌘P").
-    pub fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         let mut label = String::new();
         for (on, symbol) in [
             (self.control, '⌃'),
@@ -137,7 +137,7 @@ const fn cmd_control(key: char) -> Option<Shortcut> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Entry {
+pub(crate) enum Entry {
     Item {
         title: Key,
         command: Command,
@@ -170,7 +170,7 @@ const fn device_key(title: Key, key: DeviceKey, shortcut: Option<Shortcut>) -> E
 
 /// A menu of the bar. The first one is titled with the app's name (`title` `None`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Menu {
+pub(crate) struct Menu {
     pub title: Option<Key>,
     pub entries: Vec<Entry>,
     /// The Window menu: AppKit lists the open windows in it.
@@ -178,7 +178,7 @@ pub struct Menu {
 }
 
 /// The menu bar: the standard macOS menus plus the Device menu's mirror actions.
-pub fn menu_bar() -> Vec<Menu> {
+pub(crate) fn menu_bar() -> Vec<Menu> {
     use Entry::Separator;
     vec![
         Menu {
@@ -284,7 +284,7 @@ pub fn menu_bar() -> Vec<Menu> {
 }
 
 /// Every item of the bar, in order.
-pub fn items() -> Vec<(Key, Command, Option<Shortcut>)> {
+pub(crate) fn items() -> Vec<(Key, Command, Option<Shortcut>)> {
     menu_bar()
         .into_iter()
         .flat_map(|menu| menu.entries)
@@ -300,7 +300,7 @@ pub fn items() -> Vec<(Key, Command, Option<Shortcut>)> {
 }
 
 /// The shortcut of the item that does `command` (the toolbar's tooltips show it).
-pub fn shortcut_of(command: Command) -> Option<Shortcut> {
+pub(crate) fn shortcut_of(command: Command) -> Option<Shortcut> {
     items()
         .into_iter()
         .find(|(_, found, _)| *found == command)
@@ -314,7 +314,7 @@ mod tests {
     use super::*;
 
     /// Every shortcut of the bar, the hidden ones too, with what it does.
-    pub fn shortcuts() -> Vec<(Shortcut, Command)> {
+    pub(super) fn shortcuts() -> Vec<(Shortcut, Command)> {
         menu_bar()
             .into_iter()
             .flat_map(|menu| menu.entries)
