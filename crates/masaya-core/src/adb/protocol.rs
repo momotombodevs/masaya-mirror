@@ -2,7 +2,7 @@
 //!
 //! The command line is fine for one-shot commands, but scrcpy needs long-lived byte streams to the
 //! phone: a shell for the server process, its video, audio and control sockets, and a file push.
-//! This module speaks to the adb server directly for those, like `@yume-chan/adb` does.
+//! This module speaks to the adb server directly for those.
 //!
 //! Every request is `{length as 4 hex digits}{payload}` and is answered with `OKAY` or with `FAIL`
 //! followed by a length-prefixed message. After a `host:transport:<serial>` request, the same
@@ -16,13 +16,14 @@ use tokio::net::{TcpStream, ToSocketAddrs};
 
 use crate::error::AdbError;
 
-pub const DEFAULT_ADB_ADDRESS: &str = "127.0.0.1:5037";
+const DEFAULT_ADB_ADDRESS: &str = "127.0.0.1:5037";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server may take to answer a request or a finished push.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// `sync` DATA chunks may carry at most 64 KiB.
 const SYNC_CHUNK: usize = 64 * 1024;
-
-/// A regular file with `rw-r--r--`, as `adb push` creates.
-pub const DEFAULT_FILE_MODE: u32 = 0o100_644;
+/// Longest `sync` failure message read; a longer length means the reply is corrupt.
+const MAX_SYNC_FAIL_MESSAGE: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct AdbServer {
@@ -51,13 +52,6 @@ impl AdbServer {
         let mut stream = self.connect().await?;
         send_request(&mut stream, request).await?;
         Ok(stream)
-    }
-
-    /// `adb devices -l`, answered by the server itself.
-    pub async fn devices_long(&self) -> Result<String, AdbError> {
-        let mut stream = self.request("host:devices-l").await?;
-        let payload = read_length_prefixed(&mut stream).await?;
-        Ok(String::from_utf8_lossy(&payload).into_owned())
     }
 
     /// Opens a connection that talks to `serial`: further requests on it go to that device.
@@ -115,23 +109,7 @@ impl AdbServer {
         stream.write_all(&mtime.to_le_bytes()).await?;
         stream.flush().await?;
 
-        let mut reply = [0u8; 8];
-        stream.read_exact(&mut reply).await?;
-        match &reply[..4] {
-            b"OKAY" => Ok(()),
-            b"FAIL" => {
-                let len = u32::from_le_bytes(reply[4..].try_into().expect("4 bytes")) as usize;
-                let mut message = vec![0u8; len];
-                stream.read_exact(&mut message).await?;
-                Err(AdbError::Failed(
-                    String::from_utf8_lossy(&message).into_owned(),
-                ))
-            }
-            other => Err(AdbError::Failed(format!(
-                "unexpected sync reply: {}",
-                String::from_utf8_lossy(other)
-            ))),
-        }
+        within_reply_timeout(read_sync_reply(&mut stream)).await
     }
 }
 
@@ -154,12 +132,46 @@ async fn write_sync_header(
     Ok(())
 }
 
+async fn within_reply_timeout<T>(
+    reply: impl std::future::Future<Output = Result<T, AdbError>>,
+) -> Result<T, AdbError> {
+    tokio::time::timeout(REPLY_TIMEOUT, reply)
+        .await
+        .map_err(|_| AdbError::TimedOut)?
+}
+
+/// The answer to a finished push: `OKAY`, or `FAIL` and a message whose length is little-endian.
+async fn read_sync_reply(stream: &mut TcpStream) -> Result<(), AdbError> {
+    let mut id = [0u8; 4];
+    let mut len = [0u8; 4];
+    stream.read_exact(&mut id).await?;
+    stream.read_exact(&mut len).await?;
+    match &id {
+        b"OKAY" => Ok(()),
+        b"FAIL" => {
+            let len = (u32::from_le_bytes(len) as usize).min(MAX_SYNC_FAIL_MESSAGE);
+            let mut message = vec![0u8; len];
+            stream.read_exact(&mut message).await?;
+            Err(AdbError::Failed(
+                String::from_utf8_lossy(&message).into_owned(),
+            ))
+        }
+        other => Err(AdbError::Failed(format!(
+            "unexpected sync reply: {}",
+            String::from_utf8_lossy(other)
+        ))),
+    }
+}
+
 /// Sends `request` and waits for the server's `OKAY`.
 async fn send_request(stream: &mut TcpStream, request: &str) -> Result<(), AdbError> {
     let frame = format!("{:04x}{request}", request.len());
     stream.write_all(frame.as_bytes()).await?;
     stream.flush().await?;
+    within_reply_timeout(read_status(stream)).await
+}
 
+async fn read_status(stream: &mut TcpStream) -> Result<(), AdbError> {
     let mut status = [0u8; 4];
     stream.read_exact(&mut status).await?;
     match &status {
@@ -196,16 +208,6 @@ mod tests {
     use crate::testing::MockAdb;
 
     #[tokio::test]
-    async fn lists_devices_from_the_server() {
-        let mock = MockAdb::new()
-            .devices("R5CT\tdevice usb:1 model:Pixel_8\n")
-            .start()
-            .await;
-        let listing = AdbServer::new(mock.address()).devices_long().await.unwrap();
-        assert_eq!(listing, "R5CT\tdevice usb:1 model:Pixel_8\n");
-    }
-
-    #[tokio::test]
     async fn shell_returns_everything_the_command_printed() {
         let mock = MockAdb::new().shell("echo hi", "hi\nthere\n").start().await;
         let out = AdbServer::new(mock.address())
@@ -238,7 +240,7 @@ mod tests {
                 "R5CT",
                 "/data/local/tmp/scrcpy-server.jar",
                 &data,
-                DEFAULT_FILE_MODE,
+                0o100_644,
                 1,
             )
             .await
@@ -272,7 +274,7 @@ mod tests {
     async fn an_unreachable_server_is_a_clear_failure() {
         // Port 1 on localhost is closed.
         let error = AdbServer::new("127.0.0.1:1")
-            .devices_long()
+            .shell("R5CT", "id")
             .await
             .unwrap_err();
         assert!(

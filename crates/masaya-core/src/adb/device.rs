@@ -1,10 +1,6 @@
 //! Device types and the parsers for what `adb` prints.
-//! Ports `parseAdbDevicesOutput` and `parseMdnsServices` from the removed Electron app's `adb.service.ts`.
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceStatus {
     Device,
     Offline,
@@ -12,24 +8,19 @@ pub enum DeviceStatus {
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AndroidDevice {
     pub id: String,
     pub status: DeviceStatus,
     /// As `adb devices -l` prints it, with dashes and spaces turned into underscores.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub product: Option<String>,
     /// The name people know the phone by ("Galaxy S23 Ultra"), when it could be worked out.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
 }
 
 /// Developer options a mirror window can flip on the phone itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceSettings {
     /// Draws a dot where the screen is touched.
     pub show_touches: bool,
@@ -37,11 +28,36 @@ pub struct DeviceSettings {
     pub stay_awake: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceSettingKey {
     ShowTouches,
     StayAwake,
+}
+
+impl DeviceSettingKey {
+    /// The Android `settings` table that holds it.
+    pub(crate) const fn table(self) -> &'static str {
+        match self {
+            Self::ShowTouches => "system",
+            Self::StayAwake => "global",
+        }
+    }
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::ShowTouches => "show_touches",
+            Self::StayAwake => "stay_on_while_plugged_in",
+        }
+    }
+
+    /// What `settings put` writes to turn it on. 7 keeps the screen on with USB, AC and wireless
+    /// charging.
+    pub(crate) const fn on_value(self) -> &'static str {
+        match self {
+            Self::ShowTouches => "1",
+            Self::StayAwake => "7",
+        }
+    }
 }
 
 /// Every state `adb devices` can print. `no permissions` is followed by a reason in parentheses.
@@ -140,12 +156,8 @@ fn parse_mdns_kind(service: &str) -> Option<MdnsKind> {
     }
 }
 
-/// `host:port` that adb can take as an argument: no IPv6 literal, no leading `-`.
-fn is_ipv4_or_host_address(address: &str) -> bool {
-    super::pairing::is_wifi_device_id(address)
-}
-
-/// Parses `adb mdns services`, keeping only wireless-debugging entries with an IPv4/host address.
+/// Parses `adb mdns services`, keeping only wireless-debugging entries with an IPv4/host address
+/// (no IPv6 literal, no leading `-`), which adb can take as an argument.
 pub fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
     stdout
         .lines()
@@ -156,7 +168,7 @@ pub fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
                 return None;
             }
             let kind = parse_mdns_kind(service)?;
-            is_ipv4_or_host_address(address).then(|| MdnsService {
+            super::pairing::is_wifi_device_id(address).then(|| MdnsService {
                 name: name.to_owned(),
                 kind,
                 address: address.to_owned(),
@@ -208,19 +220,6 @@ mod tests {
     fn a_state_keyword_must_end_at_a_word_boundary() {
         assert!(parse_adb_devices_output("AAA devices usb:1\n").is_empty());
         assert!(parse_adb_devices_output("lonelyword\n").is_empty());
-    }
-
-    #[test]
-    fn serializes_for_the_renderer_in_camel_case_without_empty_fields() {
-        let mut devices = parse_adb_devices_output("AAA device model:Pixel_8\n");
-        devices[0].display_name = Some("Pixel 8".into());
-        let json = serde_json::to_value(&devices[0]).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "id": "AAA", "status": "device", "model": "Pixel_8", "displayName": "Pixel 8"
-            })
-        );
     }
 
     #[test]

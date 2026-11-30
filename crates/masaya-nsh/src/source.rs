@@ -12,7 +12,7 @@ use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
 use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice, DeviceSettingKey, DeviceSettings};
 use masaya_core::scrcpy::options::SERVER_VERSION;
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
-use masaya_core::{AdbError, ErrorCode, Locale, Msg};
+use masaya_core::{AdbError, Locale, Msg};
 
 use crate::mirror::codec::hevc_supported;
 use crate::mirror::server;
@@ -24,8 +24,8 @@ const START_SERVER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Why the list could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadError {
-    /// `Some(AdbNotFound)` when there is no adb to run: the screen tells how to install it.
-    pub code: Option<ErrorCode>,
+    /// There is no adb to run: the screen tells how to install it.
+    pub missing_adb: bool,
     /// The detail, meant for the user ([`AdbError::user_message`]).
     pub detail: String,
 }
@@ -33,7 +33,7 @@ pub struct LoadError {
 impl LoadError {
     pub fn from_adb(error: &AdbError, locale: Locale) -> Self {
         Self {
-            code: matches!(error, AdbError::NotFound).then_some(ErrorCode::AdbNotFound),
+            missing_adb: matches!(error, AdbError::NotFound),
             detail: error.user_message(locale),
         }
     }
@@ -41,7 +41,7 @@ impl LoadError {
     /// Any other failure, with its detail.
     pub fn other(detail: impl Into<String>) -> Self {
         Self {
-            code: None,
+            missing_adb: false,
             detail: detail.into(),
         }
     }
@@ -154,6 +154,7 @@ fn system_description() -> String {
 pub struct AdbSource {
     adb: AdbCli,
     settings: SettingsHub,
+    locale: Locale,
 }
 
 impl AdbSource {
@@ -164,16 +165,20 @@ impl AdbSource {
 
     /// With the adb the user picked, if they did.
     pub fn with_settings(locale: Locale, settings: SettingsHub) -> Self {
-        let adb = AdbCli::new(locale);
+        let adb = AdbCli::default();
         adb.set_custom_path(settings.with_settings(|s| s.adb_path.clone().map(PathBuf::from)));
-        Self { adb, settings }
+        Self {
+            adb,
+            settings,
+            locale,
+        }
     }
 }
 
 impl DeviceSource for AdbSource {
     fn list(self: Arc<Self>, start_server: bool) -> DevicesFuture {
         Box::pin(async move {
-            let locale = self.adb.locale();
+            let locale = self.locale;
             if start_server {
                 self.adb
                     .run(&["start-server"], START_SERVER_TIMEOUT)
@@ -189,7 +194,7 @@ impl DeviceSource for AdbSource {
 
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture {
         Box::pin(async move {
-            let locale = self.adb.locale();
+            let locale = self.locale;
             // `adb start-server` also tells early when adb is missing.
             self.adb
                 .run(&["start-server"], START_SERVER_TIMEOUT)
@@ -253,7 +258,7 @@ impl DeviceSource for AdbSource {
             self.adb
                 .device_settings(&serial)
                 .await
-                .map_err(|error| error.user_message(self.adb.locale()))
+                .map_err(|error| error.user_message(self.locale))
         })
     }
 
@@ -267,13 +272,13 @@ impl DeviceSource for AdbSource {
             self.adb
                 .set_device_setting(&serial, key, enabled)
                 .await
-                .map_err(|error| error.user_message(self.adb.locale()))
+                .map_err(|error| error.user_message(self.locale))
         })
     }
 
     fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture {
         Box::pin(async move {
-            let locale = self.adb.locale();
+            let locale = self.locale;
             self.adb
                 .install_apk(&serial, &path)
                 .await
@@ -283,20 +288,21 @@ impl DeviceSource for AdbSource {
 
     fn pair_by_qr(self: Arc<Self>, code: PairingCode) -> MessageFuture {
         Box::pin(async move {
-            let locale = self.adb.locale();
-            pair_by_qr(&self.adb, &code, PairingTiming::default(), locale)
+            let locale = self.locale;
+            pair_by_qr(&self.adb, &code, PairingTiming::default())
                 .await
-                .map(|paired| paired.message().to_owned())
+                .map(|paired| paired.message(locale))
                 .map_err(|error| error.user_message(locale))
         })
     }
 
     fn disconnect(self: Arc<Self>, id: String) -> MessageFuture {
         Box::pin(async move {
-            let locale = self.adb.locale();
+            let locale = self.locale;
             self.adb
                 .disconnect(&id)
                 .await
+                .map(|()| Msg::DisconnectedFrom(&id).text(locale))
                 .map_err(|error| error.user_message(locale))
         })
     }
@@ -304,7 +310,7 @@ impl DeviceSource for AdbSource {
     fn use_adb(self: Arc<Self>, path: PathBuf) -> CheckFuture {
         Box::pin(async move {
             if !AdbCli::verify_executable(&path).await {
-                return Err(Msg::NotAdb.text(self.adb.locale()));
+                return Err(Msg::NotAdb.text(self.locale));
             }
             self.adb.set_custom_path(Some(path.clone()));
             self.settings.update(|settings| {
@@ -342,11 +348,10 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_adb_keeps_its_code() {
-        let error = LoadError::from_adb(&AdbError::NotFound, Locale::Es);
-        assert_eq!(error.code, Some(ErrorCode::AdbNotFound));
+    fn only_a_missing_adb_counts_as_missing() {
+        assert!(LoadError::from_adb(&AdbError::NotFound, Locale::Es).missing_adb);
         let error = LoadError::from_adb(&AdbError::TimedOut, Locale::Es);
-        assert_eq!(error.code, None);
+        assert!(!error.missing_adb);
         assert!(!error.detail.is_empty());
     }
 

@@ -1,16 +1,71 @@
-//! A fake adb server for tests: speaks enough of the smart-socket protocol to exercise the client
-//! and, later, the scrcpy session, with no phone and no `adb` binary.
+//! Test helpers: a fake adb server that speaks enough of the smart-socket protocol to exercise the
+//! client and the scrcpy session with no phone and no `adb` binary, scratch directories, and a
+//! touch message.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::scrcpy::ControlMessage;
+
+/// A fresh, empty directory under the system's temporary folder, removed when dropped.
+pub struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    pub fn new(label: &str) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "masaya-{label}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn file(&self, name: &str, contents: &str, executable: bool) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, contents).unwrap();
+        #[cfg(unix)]
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+pub fn touch(action: u8) -> ControlMessage {
+    ControlMessage::Touch {
+        action,
+        pointer_id: -1,
+        pointer_x: 540,
+        pointer_y: 960,
+        video_width: 1080,
+        video_height: 1920,
+        pressure: 1.0,
+        buttons: 1,
+        action_button: 0,
+    }
+}
+
 #[derive(Default)]
 struct Script {
-    devices: String,
     /// Output of `shell:<command>`, keyed by the command. The command ends right after it.
     shells: HashMap<String, Vec<u8>>,
     /// Like `shells`, but the command keeps running until the client hangs up.
@@ -87,7 +142,6 @@ impl MockAdb {
         self.recorded.lock().unwrap().closed_shells.clone()
     }
 
-    #[allow(dead_code)]
     pub fn requests(&self) -> Vec<String> {
         self.recorded.lock().unwrap().requests.clone()
     }
@@ -108,11 +162,6 @@ impl MockAdb {
 }
 
 impl MockAdbBuilder {
-    pub fn devices(mut self, listing: &str) -> Self {
-        self.script.devices = listing.to_owned();
-        self
-    }
-
     pub fn shell(mut self, command: &str, output: &str) -> Self {
         self.script
             .shells
@@ -213,13 +262,6 @@ async fn serve(
         let request = read_request(&mut stream).await?;
         recorded.lock().unwrap().requests.push(request.clone());
 
-        if request == "host:devices-l" {
-            stream.write_all(b"OKAY").await?;
-            stream
-                .write_all(format!("{:04x}{}", script.devices.len(), script.devices).as_bytes())
-                .await?;
-            return Ok(());
-        }
         if let Some(serial) = request.strip_prefix("host:transport:") {
             if serial == "NOPE" {
                 return fail(&mut stream, &format!("device '{serial}' not found")).await;

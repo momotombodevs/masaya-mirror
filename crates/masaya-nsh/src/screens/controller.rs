@@ -50,7 +50,7 @@ pub trait Session: Send + 'static {
     fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
         None
     }
-    /// Closes the sockets, which stops the server on the phone.
+    /// Closes the sockets and stops the server on the phone, without blocking the caller.
     fn close(self);
 }
 
@@ -103,7 +103,12 @@ impl Session for ScrcpySession {
     }
 
     fn close(self) {
-        ScrcpySession::close(self);
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(self.shutdown());
+            }
+            Err(_) => ScrcpySession::close(self),
+        }
     }
 }
 
