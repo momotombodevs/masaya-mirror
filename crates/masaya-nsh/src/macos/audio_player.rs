@@ -8,6 +8,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 
 use objc2::rc::Retained;
@@ -29,12 +30,15 @@ use thiserror::Error;
 
 use super::mirror_view::NoNap;
 use crate::mirror::audio::{
-    AudioOutput, BYTES_PER_FRAME, CHANNELS, Pcm, Place, SAMPLE_RATE, Timeline, frames_at,
+    AudioOutput, BITS_PER_SAMPLE, BYTES_PER_FRAME, CHANNELS, Pcm, Place, READ_FRAMES, SAMPLE_RATE,
+    Timeline, frames_at,
 };
 
-/// Packets waiting for the player's thread: about 0.3 s of scrcpy's 5 ms reads. A fuller
+/// Packets waiting for the player's thread: about 0.3 s of the server's reads. A fuller
 /// channel means the thread is stuck, and the packet is dropped.
-const WAITING_PACKETS: usize = 64;
+const WAITING_PACKETS: usize = SAMPLE_RATE as usize * 3 / 10 / READ_FRAMES;
+/// How many times a session's renderer is replaced after it failed, before the audio stops.
+const MAX_REBUILDS: u32 = 3;
 
 #[derive(Debug, Error)]
 enum PlayError {
@@ -55,6 +59,7 @@ fn check(call: &'static str, status: i32) -> Result<(), PlayError> {
 /// A session's audio output. Dropping it stops the sound.
 pub struct AudioPlayer {
     packets: SyncSender<Pcm>,
+    gone: AtomicBool,
 }
 
 impl AudioPlayer {
@@ -66,31 +71,52 @@ impl AudioPlayer {
         {
             log::warn!("mirror: no audio, its thread did not start: {error}");
         }
-        Self { packets }
+        Self {
+            packets,
+            gone: AtomicBool::new(false),
+        }
     }
 }
 
 impl AudioOutput for AudioPlayer {
     fn play(&self, pcm: Pcm) {
-        // A player that failed has logged why; its packets are read and dropped, so the
-        // phone's audio socket never fills up.
-        if let Err(TrySendError::Full(_)) = self.packets.try_send(pcm) {
-            log::debug!("mirror: audio player behind, packet dropped");
+        match self.packets.try_send(pcm) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                log::debug!("mirror: audio player behind, packet dropped");
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                if !self.gone.swap(true, Ordering::Relaxed) {
+                    log::warn!("mirror: audio player gone, the rest of the audio is dropped");
+                }
+            }
         }
     }
 }
 
 fn run(waiting: Receiver<Pcm>) {
     let _no_nap = NoNap::begin();
-    let result = Renderer::new().and_then(|mut renderer| {
-        while let Ok(pcm) = waiting.recv() {
-            renderer.play(&pcm)?;
-        }
-        Ok(())
-    });
-    if let Err(error) = result {
+    if let Err(error) = play_all(&waiting) {
         log::warn!("mirror: audio stopped: {error}");
     }
+}
+
+fn play_all(waiting: &Receiver<Pcm>) -> Result<(), PlayError> {
+    let mut renderer = Renderer::new()?;
+    let mut rebuilds = 0;
+    while let Ok(pcm) = waiting.recv() {
+        match renderer.play(&pcm) {
+            Err(PlayError::RendererFailed) if rebuilds < MAX_REBUILDS => {
+                rebuilds += 1;
+                log::warn!(
+                    "mirror: audio renderer failed, starting a new one ({rebuilds}/{MAX_REBUILDS})"
+                );
+                renderer = Renderer::new()?;
+            }
+            result => result?,
+        }
+    }
+    Ok(())
 }
 
 struct Renderer {
@@ -110,7 +136,7 @@ impl Renderer {
             // The clock runs from now whether audio is queued or not: `Timeline` keeps the lead.
             synchronizer.setDelaysRateChangeUntilHasSufficientMediaData(false);
             synchronizer.addRenderer(ProtocolObject::from_ref(&*renderer));
-            synchronizer.setRate_time(1.0, time(0));
+            synchronizer.setRate_time(1.0, clock_time(0));
             (renderer, synchronizer)
         };
         Ok(Self {
@@ -140,24 +166,34 @@ impl Renderer {
             if self.renderer.status() == AVQueuedSampleBufferRenderingStatus::Failed {
                 return Err(PlayError::RendererFailed);
             }
-            let place = self.timeline.place(self.now(), pcm.frames());
-            match place {
-                Place::Next(_) => {}
-                Place::AfterGap(at) => log::debug!(
-                    "mirror: audio starts again {} ms ahead",
-                    (at - self.now()) * 1000 / i64::from(SAMPLE_RATE)
-                ),
-                Place::Flush(_) => {
+            let now = self.now();
+            let place = self.timeline.plan(now, pcm.frames());
+            let at = match place {
+                Place::Skip => {
+                    self.timeline.played(place, now, pcm.frames());
+                    return Ok(());
+                }
+                Place::Next(at) => at,
+                Place::AfterGap(at) => {
+                    log::debug!(
+                        "mirror: audio starts again {} ms ahead",
+                        (at - now) * 1000 / i64::from(SAMPLE_RATE)
+                    );
+                    at
+                }
+                Place::Flush(at) => {
                     log::debug!("mirror: too much audio queued, dropped");
                     self.renderer.flush();
+                    at
                 }
-            }
+            };
             if !self.renderer.isReadyForMoreMediaData() {
                 log::debug!("mirror: audio renderer full, packet dropped");
                 return Ok(());
             }
-            let sample = sample_buffer(pcm, &self.format, place.at())?;
+            let sample = sample_buffer(pcm, &self.format, at)?;
             self.renderer.enqueueSampleBuffer(&sample);
+            self.timeline.played(place, now, pcm.frames());
         }
         Ok(())
     }
@@ -174,7 +210,7 @@ impl Drop for Renderer {
 }
 
 /// `frames` on the player's clock.
-fn time(frames: i64) -> CMTime {
+fn clock_time(frames: i64) -> CMTime {
     CMTime {
         value: frames,
         timescale: SAMPLE_RATE as i32,
@@ -183,7 +219,6 @@ fn time(frames: i64) -> CMTime {
     }
 }
 
-/// scrcpy's raw audio: 48 kHz, two interleaved 16-bit little-endian channels.
 fn pcm_format() -> Result<CFRetained<CMFormatDescription>, PlayError> {
     let asbd = AudioStreamBasicDescription {
         mSampleRate: f64::from(SAMPLE_RATE),
@@ -193,7 +228,7 @@ fn pcm_format() -> Result<CFRetained<CMFormatDescription>, PlayError> {
         mFramesPerPacket: 1,
         mBytesPerFrame: BYTES_PER_FRAME as u32,
         mChannelsPerFrame: CHANNELS,
-        mBitsPerChannel: 16,
+        mBitsPerChannel: BITS_PER_SAMPLE,
         mReserved: 0,
     };
     let mut out: *const CMFormatDescription = ptr::null();
@@ -250,10 +285,10 @@ fn sample_buffer(
     })?;
     // SAFETY: a "Create" function: we own the reference.
     let block = unsafe { CFRetained::from_raw(block) };
-    // SAFETY: the block holds exactly `bytes.len()` bytes; `bytes` is non-empty (`play` checks).
+    // SAFETY: the source is the whole of `bytes`, exactly as long as the block.
     let status = unsafe {
         CMBlockBuffer::replace_data_bytes(
-            NonNull::from(&bytes[0]).cast::<c_void>(),
+            NonNull::from(bytes).cast::<c_void>(),
             &block,
             0,
             bytes.len(),
@@ -262,8 +297,8 @@ fn sample_buffer(
     check("CMBlockBufferReplaceDataBytes", status)?;
 
     let timing = CMSampleTimingInfo {
-        duration: time(1),
-        presentationTimeStamp: time(at),
+        duration: clock_time(1),
+        presentationTimeStamp: clock_time(at),
         decodeTimeStamp: CMTime {
             value: 0,
             timescale: 0,
@@ -313,12 +348,12 @@ mod tests {
         // SAFETY: a plain setter; the test makes no sound.
         unsafe { renderer.renderer.setMuted(true) };
         for _ in 0..10 {
-            renderer.play(&silence(240)).unwrap();
+            renderer.play(&silence(READ_FRAMES)).unwrap();
         }
         let before = renderer.now();
         std::thread::sleep(Duration::from_millis(100));
         assert!(renderer.now() > before, "the clock runs");
-        renderer.play(&silence(240)).unwrap();
+        renderer.play(&silence(READ_FRAMES)).unwrap();
         // SAFETY: a plain getter.
         let status = unsafe { renderer.renderer.status() };
         assert_ne!(status, AVQueuedSampleBufferRenderingStatus::Failed);
