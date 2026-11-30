@@ -4,7 +4,8 @@
 //! `input::mapping` maps through.
 //!
 //! Props: `session` (the key the screen registered the session under). Events: `attached`
-//! (`{ session }`), once the view takes that session's frames.
+//! (`{ session }`), once the view takes that session's frames; `fileDropped` (`{ path }`), the
+//! first file dropped on the video.
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -530,6 +531,12 @@ impl MirrorView {
             );
         }
         let view = MirrorNSView::new(mtm, sink.video_size());
+        {
+            let context = context.clone();
+            view.on_file_dropped(move |path| {
+                context.emit("fileDropped", json!({ "path": path.to_string_lossy() }));
+            });
+        }
         {
             // The listener runs on the pump's thread: the window is resized on the main one,
             // if the view is still in it.

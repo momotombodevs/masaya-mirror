@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +12,9 @@ use masaya_core::adb::{AndroidDevice, DeviceStatus};
 use masaya_nsh::i18n::{Key, t};
 use masaya_nsh::mirror::actions::PhoneAction;
 use masaya_nsh::settings::SettingsHub;
-use masaya_nsh::source::{DeviceSource, DevicesFuture, DevicesResult, LoadError, MirrorFuture};
+use masaya_nsh::source::{
+    DeviceSource, DevicesFuture, DevicesResult, InstallFuture, LoadError, MirrorFuture,
+};
 use masaya_nsh::windows::{MirrorRequest, OpenMirrors, WindowEvent, WindowHost};
 use nsh_core::Command;
 use nsh_core::desktop::{DesktopCommand, WindowLevel};
@@ -53,6 +56,10 @@ impl DeviceSource for Script {
             self.mirrors.lock().expect("mirrors").push(serial);
             Err("Sin teléfono de prueba".to_owned())
         })
+    }
+
+    fn install_apk(self: Arc<Self>, _serial: String, _path: PathBuf) -> InstallFuture {
+        Box::pin(async { Err("Sin teléfono de prueba".to_owned()) })
     }
 
     fn list(self: Arc<Self>, start_server: bool) -> DevicesFuture {

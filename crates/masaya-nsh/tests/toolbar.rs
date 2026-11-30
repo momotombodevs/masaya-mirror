@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use masaya_nsh::i18n::{Key, t};
 use masaya_nsh::mirror::actions::{DeviceKey, PhoneAction};
-use masaya_nsh::screens::toolbar::{ToolbarAction, mirror_toolbar, navigation_bar};
+use masaya_nsh::screens::toolbar::{Busy, ToolbarAction, mirror_toolbar, navigation_bar};
 use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_engine::{EngineConfig, Root};
@@ -20,11 +20,17 @@ static START: Mutex<()> = Mutex::new(());
 
 /// A button the test presses to give the bars a phone (the video shows), as the screen does.
 const CONNECT: &str = "Conectar (prueba)";
+/// A button the test presses to start or end an install, as the screen does.
+const INSTALLING: &str = "Instalando (prueba)";
 
 #[component]
 fn TestBars() -> impl IntoElement {
     let enabled = signal(false);
     let running = computed(move || enabled.get());
+    let installing = signal(false);
+    let busy = computed(move || Busy {
+        installing: installing.get(),
+    });
     let on_action: Rc<dyn Fn(ToolbarAction)> =
         Rc::new(|action| PRESSED.lock().unwrap().push(action));
     view()
@@ -39,12 +45,18 @@ fn TestBars() -> impl IntoElement {
                 }
             },
             running,
+            busy,
             on_action.clone(),
         ))
         .child(
             button()
                 .on_press(move || enabled.set(true))
                 .child(text(CONNECT)),
+        )
+        .child(
+            button()
+                .on_press(move || installing.update(|on| *on = !*on))
+                .child(text(INSTALLING)),
         )
         .child(navigation_bar(running, on_action))
 }
@@ -65,12 +77,13 @@ fn label(key: Key) -> String {
     format!("label:{}", t(key))
 }
 
-const BUTTONS: [Key; 8] = [
+const BUTTONS: [Key; 9] = [
     Key::ToolbarVolumeUp,
     Key::ToolbarVolumeDown,
     Key::ToolbarPower,
     Key::ToolbarRotate,
     Key::ToolbarFullScreen,
+    Key::ToolbarInstallApk,
     Key::NavigationBack,
     Key::NavigationHome,
     Key::NavigationRecents,
@@ -110,11 +123,27 @@ fn each_button_asks_for_its_own_action() {
             phone_key(DeviceKey::Power),
             ToolbarAction::Phone(PhoneAction::Rotate),
             ToolbarAction::FullScreen,
+            ToolbarAction::InstallApk,
             phone_key(DeviceKey::Back),
             phone_key(DeviceKey::Home),
             phone_key(DeviceKey::Recents),
         ]
     );
+}
+
+#[test]
+fn install_apk_waits_for_the_install_running_to_end() {
+    let (mut app, _guard) = start();
+    app.press(CONNECT).unwrap();
+    app.wait_for("Listo").unwrap();
+    let install = label(Key::ToolbarInstallApk);
+    app.press(INSTALLING).unwrap();
+    app.idle(std::time::Duration::from_millis(50)).unwrap();
+    assert!(!app.screen().enabled(&install).unwrap());
+    assert!(app.screen().enabled(&label(Key::ToolbarRotate)).unwrap());
+    app.press(INSTALLING).unwrap();
+    app.idle(std::time::Duration::from_millis(50)).unwrap();
+    assert!(app.screen().enabled(&install).unwrap());
 }
 
 #[test]

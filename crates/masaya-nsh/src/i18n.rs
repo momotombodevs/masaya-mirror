@@ -80,11 +80,16 @@ pub enum Key {
     MenuClose,
     MenuBringAllToFront,
     MenuExitFullScreen,
+    ToolbarInstallApk,
+    ApkOnlyApk,
+    ApkNotFound,
+    ApkInstalling,
+    ApkInstalled,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 66] = [
+    pub const ALL: [Key; 71] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -151,6 +156,11 @@ impl Key {
         Key::MenuClose,
         Key::MenuBringAllToFront,
         Key::MenuExitFullScreen,
+        Key::ToolbarInstallApk,
+        Key::ApkOnlyApk,
+        Key::ApkNotFound,
+        Key::ApkInstalling,
+        Key::ApkInstalled,
     ];
 }
 
@@ -315,6 +325,16 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         // The View item while the key window is in full screen.
         (Key::MenuExitFullScreen, Es) => "Salir de pantalla completa",
         (Key::MenuExitFullScreen, En) => "Exit Full Screen",
+        (Key::ToolbarInstallApk, Es) => "Instalar APK",
+        (Key::ToolbarInstallApk, En) => "Install APK",
+        (Key::ApkOnlyApk, Es) => "Solo se pueden instalar archivos .apk.",
+        (Key::ApkOnlyApk, En) => "Only .apk files can be installed.",
+        (Key::ApkNotFound, Es) => "No se encontró el archivo.",
+        (Key::ApkNotFound, En) => "File not found.",
+        (Key::ApkInstalling, Es) => "Instalando…",
+        (Key::ApkInstalling, En) => "Installing…",
+        (Key::ApkInstalled, Es) => "APK instalado",
+        (Key::ApkInstalled, En) => "APK installed",
     }
 }
 
@@ -581,7 +601,12 @@ mod tests {
             Key::MenuMinimize => Key::MenuClose,
             Key::MenuClose => Key::MenuBringAllToFront,
             Key::MenuBringAllToFront => Key::MenuExitFullScreen,
-            Key::MenuExitFullScreen => return None,
+            Key::MenuExitFullScreen => Key::ToolbarInstallApk,
+            Key::ToolbarInstallApk => Key::ApkOnlyApk,
+            Key::ApkOnlyApk => Key::ApkNotFound,
+            Key::ApkNotFound => Key::ApkInstalling,
+            Key::ApkInstalling => Key::ApkInstalled,
+            Key::ApkInstalled => return None,
         })
     }
 

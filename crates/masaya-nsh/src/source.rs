@@ -2,6 +2,7 @@
 //! drive every state with a fake and the app uses adb and scrcpy.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -54,6 +55,10 @@ pub type MirrorResult = Result<ScrcpySession, String>;
 /// The future of a mirror start. `Send`: it runs off the engine thread.
 pub type MirrorFuture = Pin<Box<dyn Future<Output = MirrorResult> + Send>>;
 
+/// The future of an APK install: `Err` holds the text to show the user. `Send`: it runs off the
+/// engine thread.
+pub type InstallFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
 pub trait DeviceSource: Send + Sync + 'static {
     /// Lists the phones. `start_server` is true on the first load and on a retry, when adb may
     /// not be running yet; the 2 s refreshes skip it.
@@ -62,6 +67,10 @@ pub trait DeviceSource: Send + Sync + 'static {
     /// Starts mirroring the phone `serial`: pushes and starts the scrcpy server, connects video
     /// and control.
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture;
+
+    /// Installs (or reinstalls) the APK at `path` on the phone `serial`. `path` passed
+    /// [`crate::apk::check`].
+    fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture;
 }
 
 /// What the app asks scrcpy for: the saved size, bit rate and clipboard sync, as H.264 video
@@ -133,6 +142,16 @@ impl DeviceSource for AdbSource {
             )
             .await
             .map_err(|error| error.user_message(locale))
+        })
+    }
+
+    fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture {
+        Box::pin(async move {
+            let locale = self.adb.locale();
+            self.adb
+                .install_apk(&serial, &path)
+                .await
+                .map_err(|error| error.user_message(locale))
         })
     }
 }

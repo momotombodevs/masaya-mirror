@@ -13,23 +13,27 @@
 //!   releases every key held on the phone.
 //! - Clipboard sync ([`crate::clipboard`]): the Mac's text goes to the phone when the session
 //!   starts, when the window becomes key, and in the same batch just before a paste key.
+//! - A file dropped on the video goes to the screen (the first one, to install it as an APK).
 //! - Modifier keys alone send nothing, as in the renderer: each key carries the meta state.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use masaya_core::scrcpy::ControlMessage;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
+use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSEvent, NSPasteboard, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView,
+    NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSPasteboard,
+    NSPasteboardTypeFileURL, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView,
     NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification,
-    NSNotificationCenter, NSPoint, NSRange, NSRangePointer, NSRect, NSString, NSUInteger,
+    NSNotificationCenter, NSPoint, NSRange, NSRangePointer, NSRect, NSString, NSUInteger, NSURL,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -50,6 +54,9 @@ use crate::mirror::sink::SharedClipboard;
 const INDICATOR_DIAMETER: f64 = 40.0;
 use crate::input::mapping::{VideoSize, ViewSize};
 
+/// Hears the file dropped on the video.
+type DropListener = Box<dyn Fn(PathBuf)>;
+
 pub struct Ivars {
     translator: RefCell<InputTranslator>,
     input: RefCell<Option<UnboundedSender<InputBatch>>>,
@@ -66,6 +73,7 @@ pub struct Ivars {
     reduce_motion: Cell<bool>,
     /// The circle's layer, over the video, made on first use.
     indicator_layer: RefCell<Option<Retained<CALayer>>>,
+    on_drop: RefCell<Option<DropListener>>,
 }
 
 define_class!(
@@ -234,6 +242,32 @@ define_class!(
     }
 
     // SAFETY: AppKit calls these on the main thread, with the documented argument types.
+    unsafe impl NSDraggingDestination for MirrorNSView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            if dropped_file(sender).is_some() {
+                NSDragOperation::Copy
+            } else {
+                NSDragOperation::None
+            }
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
+            let Some(path) = dropped_file(sender) else {
+                return Bool::NO;
+            };
+            match self.ivars().on_drop.borrow().as_ref() {
+                Some(on_drop) => {
+                    on_drop(path);
+                    Bool::YES
+                }
+                None => Bool::NO,
+            }
+        }
+    }
+
+    // SAFETY: AppKit calls these on the main thread, with the documented argument types.
     unsafe impl NSTextInputClient for MirrorNSView {
         #[unsafe(method(insertText:replacementRange:))]
         unsafe fn insert_text(&self, string: &AnyObject, _replacement_range: NSRange) {
@@ -325,6 +359,15 @@ fn characters(event: &NSEvent) -> String {
         .unwrap_or_default()
 }
 
+/// The path of the first file being dragged, if a file is.
+fn dropped_file(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<PathBuf> {
+    let pasteboard = sender.draggingPasteboard();
+    // SAFETY: a constant AppKit defines.
+    let url = pasteboard.stringForType(unsafe { NSPasteboardTypeFileURL })?;
+    let path = NSURL::URLWithString(&url)?.filePathURL()?.path()?;
+    Some(PathBuf::from(path.to_string()))
+}
+
 /// The text of an `NSString` or `NSAttributedString`, as the input system hands either.
 fn text_of(string: &AnyObject) -> String {
     if let Some(attributed) = string.downcast_ref::<NSAttributedString>() {
@@ -349,9 +392,18 @@ impl MirrorNSView {
             show_clicks: Cell::new(false),
             reduce_motion: Cell::new(false),
             indicator_layer: RefCell::new(None),
+            on_drop: RefCell::new(None),
         });
         // SAFETY: NSView's designated initializer.
-        unsafe { msg_send![super(this), init] }
+        let view: Retained<Self> = unsafe { msg_send![super(this), init] };
+        // SAFETY: a constant AppKit defines.
+        view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+        view
+    }
+
+    /// Calls `on_drop` with the file dropped on the video.
+    pub fn on_file_dropped(&self, on_drop: impl Fn(PathBuf) + 'static) {
+        *self.ivars().on_drop.borrow_mut() = Some(Box::new(on_drop));
     }
 
     /// Where input goes: the session's channel, or nowhere while there is none; and the
