@@ -472,10 +472,10 @@ impl Drop for PresentProbe {
 /// windows are covered: after about 40 s behind other windows the control writer woke up only
 /// every ~100 ms, input reached the phone in bursts and it drew at ~50 fps instead of ~118.
 /// Chromium does the same for Electron.
-struct NoNap(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+pub(super) struct NoNap(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
 impl NoNap {
-    fn begin() -> Self {
+    pub(super) fn begin() -> Self {
         let info = NSProcessInfo::processInfo();
         Self(info.beginActivityWithOptions_reason(
             NSActivityOptions::UserInitiatedAllowingIdleSystemSleep

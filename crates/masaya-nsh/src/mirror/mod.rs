@@ -2,6 +2,7 @@
 //! registry that carries it from the pump to the view.
 
 pub mod actions;
+pub mod audio;
 pub mod control;
 pub mod h264;
 pub mod pump;
