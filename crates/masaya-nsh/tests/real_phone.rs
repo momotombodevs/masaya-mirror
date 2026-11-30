@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use masaya_core::Locale;
 use masaya_core::scrcpy::{VideoCodec, VideoCodecId};
 use masaya_nsh::input::events::{Geometry, InputEvent, InputTranslator};
 use masaya_nsh::input::mapping::{VideoSize, ViewSize};
@@ -69,7 +68,7 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
     });
 
     let report = runtime.block_on(async {
-        let source = Arc::new(AdbSource::new(Locale::Es));
+        let source = Arc::new(AdbSource::default());
         let started = Instant::now();
         let mut session = source
             .start_mirror(serial)
@@ -196,10 +195,7 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
     assert!(hevc_supported(), "this Mac decodes H.265 in hardware");
     let mut settings = Settings::default();
     settings.mirror.video_codec = VideoCodec::H265;
-    let source = Arc::new(AdbSource::with_settings(
-        Locale::Es,
-        SettingsHub::in_memory(settings),
-    ));
+    let source = Arc::new(AdbSource::with_settings(SettingsHub::in_memory(settings)));
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     // SAFETY: plain object creation; the layer is never shown.
     let layer = unsafe { AVSampleBufferDisplayLayer::new() };

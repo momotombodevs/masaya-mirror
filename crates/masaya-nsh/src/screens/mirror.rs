@@ -44,7 +44,7 @@ pub struct MirrorWindowProps {
 /// A mirror window's root: the phone of `serial`, through adb.
 #[component]
 pub fn MirrorWindow(props: MirrorWindowProps) -> impl IntoElement {
-    let source: Arc<dyn DeviceSource> = Arc::new(AdbSource::new(i18n::locale()));
+    let source: Arc<dyn DeviceSource> = Arc::new(AdbSource::default());
     let MirrorWindowProps {
         serial,
         label,
