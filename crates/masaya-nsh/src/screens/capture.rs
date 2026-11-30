@@ -337,7 +337,7 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, annexb, keyframe};
+    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
 
     static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static START: Mutex<()> = Mutex::new(());
@@ -383,7 +383,7 @@ mod tests {
         SHOWN.lock().unwrap().clear();
         let registry = sink::registry();
         registry.open(WITH_VIDEO);
-        registry.configure(WITH_VIDEO, &annexb(&[SPS, PPS]));
+        registry.configure(WITH_VIDEO, &h264(&[SPS, PPS]));
         registry.frame(WITH_VIDEO, keyframe(0));
         registry.open(WITHOUT_VIDEO);
         let mut app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();

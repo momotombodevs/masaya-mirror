@@ -13,7 +13,7 @@ use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo,
 };
-use objc2_core_media::{CMFormatDescription, CMTime, CMVideoFormatDescriptionGetDimensions};
+use objc2_core_media::CMTime;
 use objc2_core_video::{
     CVImageBuffer, CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
     CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
@@ -26,18 +26,18 @@ use objc2_video_toolbox::{
     VTCreateCGImageFromCVPixelBuffer, VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession,
 };
 
-use super::sample::{SampleError, Timing, check, format_description, pts_time, sample_buffer};
+use super::sample::{SampleError, Timing, VideoFormat, check, pts_time};
 use crate::media::fit_within;
-use crate::mirror::h264;
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::sink::Snapshot;
 
 /// Decodes one stream's frames into pictures, one call at a time.
 pub struct FrameDecoder {
     session: CFRetained<VTDecompressionSession>,
-    format: CFRetained<CMFormatDescription>,
+    format: VideoFormat,
     size: (u32, u32),
-    /// One AVCC buffer, reused for every frame.
-    avcc: Vec<u8>,
+    /// One length-prefixed frame buffer, reused for every frame.
+    scratch: Vec<u8>,
 }
 
 /// SAFETY: a decompression session may be used from any thread; `&mut self` keeps its calls
@@ -53,11 +53,9 @@ unsafe impl Send for Picture {}
 impl FrameDecoder {
     /// A decoder of the stream `config` describes, giving pictures that fit `max_edge`
     /// (VideoToolbox scales them down) or at the stream's own size.
-    pub fn new(config: &[u8], max_edge: Option<u32>) -> Result<Self, SampleError> {
-        let format = format_description(config)?;
-        // SAFETY: a valid H.264 format description.
-        let stream = unsafe { CMVideoFormatDescriptionGetDimensions(&format) };
-        let stream = (stream.width.max(0) as u32, stream.height.max(0) as u32);
+    pub fn new(config: &CodecConfig, max_edge: Option<u32>) -> Result<Self, SampleError> {
+        let format = VideoFormat::new(config)?;
+        let stream = format.dimensions();
         let size = max_edge.map_or(stream, |edge| fit_within(stream.0, stream.1, edge));
         // SAFETY: constants CoreVideo defines.
         let keys: [&CFString; 3] = unsafe {
@@ -75,13 +73,13 @@ impl FrameDecoder {
         let values = values.each_ref().map(|value| &**value);
         let attributes = CFDictionary::from_slices(&keys, &values);
         let mut session: *mut VTDecompressionSession = ptr::null_mut();
-        // SAFETY: a valid H.264 format description and attributes of CoreVideo's keys; no
+        // SAFETY: a valid video format description and attributes of CoreVideo's keys; no
         // callback record (frames are decoded with an output handler); `session` is written on
         // success.
         let status = unsafe {
             VTDecompressionSession::create(
                 None,
-                &format,
+                format.description(),
                 None,
                 Some(attributes.as_ref()),
                 ptr::null(),
@@ -98,7 +96,7 @@ impl FrameDecoder {
             session: unsafe { CFRetained::from_raw(session) },
             format,
             size,
-            avcc: Vec::new(),
+            scratch: Vec::new(),
         })
     }
 
@@ -109,8 +107,9 @@ impl FrameDecoder {
     /// Decodes one frame (Annex-B) presented at `pts` (microseconds): its picture, or `None`
     /// when the decoder dropped it.
     pub fn decode(&mut self, data: &[u8], pts: u64) -> Result<Option<Picture>, SampleError> {
-        h264::to_avcc(data, &mut self.avcc)?;
-        let sample = sample_buffer(&self.avcc, &self.format, Timing::Presented(pts_time(pts)))?;
+        let sample =
+            self.format
+                .sample(data, &mut self.scratch, Timing::Presented(pts_time(pts)))?;
         let out: Arc<Mutex<Option<Picture>>> = Arc::default();
         let decoded = out.clone();
         let handler: RcBlock<dyn Fn(i32, VTDecodeInfoFlags, *mut CVImageBuffer, CMTime, CMTime)> =
@@ -347,6 +346,8 @@ pub fn utc_offset() -> i64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::mirror::codec::Codec;
+    use crate::mirror::codec::fixtures::{hevc_config, hevc_frames};
     use crate::mirror::gop::Frame;
 
     /// A real 64×64 baseline stream (x264), as in `mirror_view`'s tests.
@@ -415,6 +416,13 @@ pub(crate) mod tests {
         out
     }
 
+    pub fn h264(units: &[&[u8]]) -> CodecConfig {
+        CodecConfig {
+            codec: Codec::H264,
+            data: annexb(units),
+        }
+    }
+
     pub fn keyframe(pts: u64) -> Frame {
         Frame {
             data: annexb(&[IDR]).into(),
@@ -425,7 +433,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_keyframe_decodes_to_a_picture_of_the_size_asked() {
-        let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some(32)).unwrap();
+        let mut decoder = FrameDecoder::new(&h264(&[SPS, PPS]), Some(32)).unwrap();
         assert_eq!(decoder.picture_size(), (32, 32));
         let picture = decoder.decode(&annexb(&[IDR]), 0).unwrap().unwrap();
         let image = to_cg_image(&picture).unwrap();
@@ -437,15 +445,60 @@ pub(crate) mod tests {
 
     #[test]
     fn delta_frames_decode_from_their_keyframe() {
-        let mut decoder = FrameDecoder::new(&annexb(&[MOVING_SPS, MOVING_PPS]), None).unwrap();
+        let mut decoder = FrameDecoder::new(&h264(&[MOVING_SPS, MOVING_PPS]), None).unwrap();
         for unit in [MOVING_IDR, MOVING_P1, MOVING_P2] {
             assert!(decoder.decode(&annexb(&[unit]), 0).unwrap().is_some());
         }
     }
 
     #[test]
+    fn an_h265_stream_decodes_from_its_keyframe_through_its_deltas() {
+        let mut decoder = FrameDecoder::new(&hevc_config(), None).unwrap();
+        assert_eq!(decoder.picture_size(), (64, 64));
+        for (index, frame) in hevc_frames().iter().enumerate() {
+            let picture = decoder.decode(frame, index as u64 * 33_333).unwrap();
+            let image = to_cg_image(&picture.unwrap()).unwrap();
+            assert_eq!(
+                (CGImage::width(Some(&image)), CGImage::height(Some(&image))),
+                (64, 64)
+            );
+        }
+    }
+
+    #[test]
+    fn an_h265_screenshot_is_a_png() {
+        let frames = hevc_frames()
+            .into_iter()
+            .enumerate()
+            .map(|(index, data)| Frame {
+                data: data.into(),
+                keyframe: index == 0,
+                pts: index as u64 * 33_333,
+            })
+            .collect();
+        let snapshot = Snapshot {
+            config: hevc_config(),
+            frames,
+        };
+        assert!(
+            screenshot(&snapshot)
+                .unwrap()
+                .starts_with(b"\x89PNG\r\n\x1a\n")
+        );
+    }
+
+    #[test]
+    fn h264_parameter_sets_tagged_as_h265_do_not_make_a_decoder() {
+        let mislabeled = CodecConfig {
+            codec: Codec::H265,
+            data: annexb(&[SPS, PPS]),
+        };
+        assert!(FrameDecoder::new(&mislabeled, None).is_err());
+    }
+
+    #[test]
     fn a_bitmap_holds_the_picture_after_its_buffer_is_gone() {
-        let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some(32)).unwrap();
+        let mut decoder = FrameDecoder::new(&h264(&[SPS, PPS]), Some(32)).unwrap();
         let picture = decoder.decode(&annexb(&[IDR]), 0).unwrap().unwrap();
         let bitmap = Bitmap::copy(&picture).unwrap();
         drop((picture, decoder));
@@ -460,7 +513,7 @@ pub(crate) mod tests {
     #[test]
     fn a_screenshot_is_a_png_of_the_newest_frame() {
         let snapshot = Snapshot {
-            config: annexb(&[SPS, PPS]),
+            config: h264(&[SPS, PPS]),
             frames: vec![keyframe(0), keyframe(33_000)],
         };
         let png = screenshot(&snapshot).unwrap();
@@ -471,7 +524,7 @@ pub(crate) mod tests {
     #[test]
     fn frames_that_do_not_decode_leave_no_image_and_never_panic() {
         let snapshot = Snapshot {
-            config: annexb(&[SPS, PPS]),
+            config: h264(&[SPS, PPS]),
             frames: vec![Frame {
                 data: vec![0x65, 1, 2].into(),
                 keyframe: true,
@@ -483,7 +536,7 @@ pub(crate) mod tests {
             Err(ScreenshotError::NoImage)
         ));
         let bad_config = Snapshot {
-            config: annexb(&[PPS]),
+            config: h264(&[PPS]),
             frames: vec![keyframe(0)],
         };
         assert!(matches!(

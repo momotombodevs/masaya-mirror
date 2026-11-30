@@ -87,9 +87,10 @@ impl Session for ScrcpySession {
     }
 
     fn take_stream(&mut self, key: String) -> Option<StreamFuture> {
+        let codec = self.video.codec;
         let reader = self.take_video()?;
         Some(Box::pin(async move {
-            pump::pump(reader, sink::registry(), &key).await
+            pump::pump(reader, codec, sink::registry(), &key).await
         }))
     }
 

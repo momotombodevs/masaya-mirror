@@ -282,7 +282,7 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, annexb, keyframe};
+    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
     use crate::settings::test_dir::TempDir;
 
     static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -345,7 +345,7 @@ mod tests {
         *KEY.lock().unwrap() = key.to_owned();
         *FORMAT.lock().unwrap() = RecordingFormat::Video;
         sink::registry().open(key);
-        sink::registry().configure(key, &annexb(&[SPS, PPS]));
+        sink::registry().configure(key, &h264(&[SPS, PPS]));
         let mut app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();
         app.wait_for(RECORD).unwrap();
         (app, guard)
