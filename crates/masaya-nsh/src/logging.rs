@@ -221,7 +221,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// Which lines reach the file, whatever `RUST_LOG` says: Masaya's own (`masaya_nsh::…`,
-/// `masaya_core::…`) from `info` up, everyone else's (NSH, the metrics) from `warn` up.
+/// `masaya_core::…`) from `info` up, everyone else's (NSH) from `warn` up.
 pub fn file_accepts(metadata: &Metadata) -> bool {
     let floor = if metadata.target().starts_with("masaya_") {
         Level::Info
@@ -351,14 +351,10 @@ impl log::Log for AppLogger {
 }
 
 /// Starts logging to the terminal and to `~/Library/Logs/Masaya/nsh.log`, and installs the panic
-/// hook. `metrics`: the measurements' lines reach the terminal whatever `RUST_LOG` says.
+/// hook.
 #[cfg(target_os = "macos")]
-pub fn init(metrics: bool) {
-    let mut terminal = env_logger::Builder::from_default_env();
-    if metrics {
-        terminal.filter_module("masaya::", LevelFilter::Info);
-    }
-    let terminal = terminal.build();
+pub fn init() {
+    let terminal = env_logger::Builder::from_default_env().build();
     let home = home();
     let file: Option<SharedLog> = log_directory(&home).map(|directory| {
         Arc::new(Mutex::new(RotatingLog::new(
@@ -611,8 +607,6 @@ mod tests {
         assert!(!accepts("masaya_nsh::store", Level::Debug));
         assert!(!accepts("nsh_core::engine", Level::Info));
         assert!(accepts("nsh_core::engine", Level::Warn));
-        // The per-second measurements stay in the terminal.
-        assert!(!accepts(crate::metrics::TARGET, Level::Info));
     }
 
     #[test]

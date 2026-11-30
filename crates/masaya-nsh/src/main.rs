@@ -4,9 +4,7 @@
 fn main() -> impl std::process::Termination {
     use nsh_platform_macos as platform;
 
-    // The terminal (`RUST_LOG`) and `~/Library/Logs/Masaya/nsh.log`; with metrics on, the
-    // measurements' lines whatever `RUST_LOG` says.
-    masaya_nsh::logging::init(masaya_nsh::metrics::enabled());
+    masaya_nsh::logging::init();
     std::thread::spawn(masaya_nsh::macos::recorder::sweep_stale_files);
     let components = platform::Components::default();
     masaya_nsh::macos::register(&components);
@@ -42,4 +40,4 @@ fn shutdown() {
 }
 
 #[cfg(not(target_os = "macos"))]
-compile_error!("masaya-nsh is a macOS spike: run it on macOS 14+ (Apple Silicon).");
+compile_error!("masaya-nsh is a macOS app: build it on macOS 14+ (Apple Silicon).");

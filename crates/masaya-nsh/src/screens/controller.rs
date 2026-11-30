@@ -24,7 +24,6 @@ use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
 use crate::settings::SettingsHub;
 use crate::state::MirrorView;
-use crate::{bench, metrics};
 
 /// How long the native view may take to attach before the screen gives up on it.
 pub const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -41,10 +40,6 @@ pub trait Session: Send + 'static {
     fn video_size(&self) -> (u32, u32);
     /// Starts the task that sends `batches` to the phone, in order. Called on an engine task.
     fn forward_input(&self, batches: UnboundedReceiver<InputBatch>) -> AbortHandle;
-    /// The dropped-moves counter of the metrics, if it has one.
-    fn dropped_moves(&self) -> Option<Box<dyn Fn() -> u64 + Send>> {
-        None
-    }
     /// The video's pump: hands each packet to the view of `key` until the stream ends. Once.
     fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
     /// The audio's player, when the phone sends audio. Once.
@@ -79,11 +74,6 @@ impl Session for ScrcpySession {
             }
         }))
         .abort_handle()
-    }
-
-    fn dropped_moves(&self) -> Option<Box<dyn Fn() -> u64 + Send>> {
-        let control_handle = self.control();
-        Some(Box::new(move || control_handle.dropped_moves()))
     }
 
     fn take_stream(&mut self, key: String) -> Option<StreamFuture> {
@@ -144,8 +134,6 @@ pub(crate) struct Running<S: Session = ScrcpySession> {
     generation: u64,
     /// Where the video and the input of the session meet the view.
     registry: &'static sink::Registry,
-    /// This screen's token for the dropped-moves counter of the metrics.
-    metrics_owner: u64,
 }
 
 impl<S: Session> Running<S> {
@@ -160,7 +148,6 @@ impl<S: Session> Running<S> {
             attached: false,
             generation: 0,
             registry,
-            metrics_owner: metrics::new_owner(),
         }
     }
 
@@ -183,7 +170,6 @@ impl<S: Session> Running<S> {
         }
         if let Some(key) = self.key.take() {
             self.registry.close(&key);
-            metrics::clear_dropped_moves(self.metrics_owner);
         }
     }
 
@@ -195,9 +181,6 @@ impl<S: Session> Running<S> {
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
         self.registry.open(key);
         self.registry.set_input(key, sender);
-        if let Some(counter) = session.dropped_moves() {
-            metrics::set_dropped_moves(self.metrics_owner, counter);
-        }
         self.starting = None;
         self.input = Some(session.forward_input(batches));
         self.audio = session
@@ -412,9 +395,6 @@ impl<S: Session> Mirror<S> {
         };
         let Some(stream) = stream else { return };
         announce_for_accessibility(self.live.clone());
-        if let MirrorView::Running { width, height, .. } = self.state.get_untracked() {
-            bench::start_from_env(key, width, height);
-        }
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {

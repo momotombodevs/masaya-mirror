@@ -1,7 +1,6 @@
 //! Masaya as a native macOS app on NSH: `nsh.json` `"root"` names [`App`].
 
 pub mod apk;
-pub mod bench;
 pub mod clipboard;
 pub mod copy;
 pub mod diagnostics;
@@ -13,7 +12,6 @@ pub mod logging;
 pub mod macos;
 pub mod media;
 pub mod menu;
-pub mod metrics;
 pub mod mirror;
 pub mod preferences;
 pub mod qr;
@@ -59,10 +57,6 @@ fn components(components: &nsh_platform_macos::Components) {
 pub fn App() -> impl IntoElement {
     let source: Arc<dyn source::DeviceSource> = Arc::new(AdbSource::new(i18n::locale()));
     let mirrors = OpenMirrors::global().clone();
-    // `MASAYA_AUTO_OPEN=<serial>` (benchmarks): that phone's mirror opens at launch.
-    if let Some(serial) = metrics::env_value(metrics::AUTO_OPEN_ENV) {
-        mirrors.open_or_focus(&serial, &serial);
-    }
     shell(source, mirrors)
 }
 

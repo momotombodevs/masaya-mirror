@@ -5,8 +5,6 @@ use masaya_core::scrcpy::VideoCodecId;
 use masaya_core::scrcpy::session::PacketReader;
 use masaya_core::scrcpy::stream::MediaPacket;
 
-use crate::metrics;
-
 use super::codec::{Codec, CodecConfig};
 use super::gop::Frame;
 use super::sink::Registry;
@@ -47,16 +45,7 @@ pub async fn pump(
     };
     loop {
         match reader.next().await {
-            Ok(Some(packet)) => {
-                let arrived = metrics::enabled().then(std::time::Instant::now);
-                let data = matches!(packet, MediaPacket::Data { .. });
-                deliver(registry, key, codec, packet);
-                if let Some(arrived) = arrived
-                    && data
-                {
-                    metrics::packet(arrived, std::time::Instant::now());
-                }
-            }
+            Ok(Some(packet)) => deliver(registry, key, codec, packet),
             Ok(None) => return None,
             Err(error) => return Some(error.to_string()),
         }
