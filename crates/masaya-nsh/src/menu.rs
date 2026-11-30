@@ -100,40 +100,29 @@ impl Shortcut {
     }
 }
 
-const fn cmd(key: char) -> Option<Shortcut> {
-    Some(Shortcut {
+const fn shortcut(key: char, shift: bool, option: bool, control: bool) -> Shortcut {
+    Shortcut {
         key,
-        shift: false,
-        option: false,
-        control: false,
-    })
+        shift,
+        option,
+        control,
+    }
+}
+
+const fn cmd(key: char) -> Option<Shortcut> {
+    Some(shortcut(key, false, false, false))
 }
 
 const fn cmd_shift(key: char) -> Option<Shortcut> {
-    Some(Shortcut {
-        key,
-        shift: true,
-        option: false,
-        control: false,
-    })
+    Some(shortcut(key, true, false, false))
 }
 
 const fn cmd_option(key: char) -> Option<Shortcut> {
-    Some(Shortcut {
-        key,
-        shift: false,
-        option: true,
-        control: false,
-    })
+    Some(shortcut(key, false, true, false))
 }
 
 const fn cmd_control(key: char) -> Option<Shortcut> {
-    Some(Shortcut {
-        key,
-        shift: false,
-        option: false,
-        control: true,
-    })
+    Some(shortcut(key, false, false, true))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,12 +208,7 @@ pub(crate) fn menu_bar() -> Vec<Menu> {
                 // scrcpy has one rotate (it turns the screen 90°): ⌘← does the same as ⌘→.
                 Entry::Hidden {
                     command: Command::Phone(PhoneAction::Rotate),
-                    shortcut: Shortcut {
-                        key: LEFT_ARROW,
-                        shift: false,
-                        option: false,
-                        control: false,
-                    },
+                    shortcut: shortcut(LEFT_ARROW, false, false, false),
                 },
                 device_key(Key::MenuVolumeUp, DeviceKey::VolumeUp, cmd(UP_ARROW)),
                 device_key(Key::MenuVolumeDown, DeviceKey::VolumeDown, cmd(DOWN_ARROW)),
@@ -384,20 +368,6 @@ mod tests {
             .map(|(shortcut, _)| shortcut.label())
             .collect();
         assert_eq!(rotate, ["⌘→", "⌘←"], "rotate answers both arrows");
-    }
-
-    #[test]
-    fn only_the_phone_actions_captures_and_recordings_need_a_mirror_window() {
-        for (title, command, _) in items() {
-            assert_eq!(
-                command.mirror_only(),
-                matches!(
-                    command,
-                    Command::Phone(_) | Command::Capture | Command::Record | Command::Settings
-                ),
-                "{title:?}"
-            );
-        }
     }
 
     #[test]

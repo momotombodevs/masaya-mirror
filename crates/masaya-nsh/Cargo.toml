@@ -29,7 +29,9 @@ tokio = { version = "1", features = ["macros", "rt", "sync"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 env_logger = "0.11"
-nsh-platform-macos = "=0.4.0"
+# Without NSH's default `js` feature: Masaya is a Rust app, and the JS runtime (QuickJS and the
+# crypto it brings) cost a quarter of the build and 5.6 MB of the binary.
+nsh-platform-macos = { version = "=0.4.0", default-features = false }
 # The same objc2 generation NSH uses (objc2 0.6, objc2-* 0.3.2), for the mirror's native view.
 objc2 = { version = "0.6.3", features = ["exception"] }
 block2 = "0.6.2"
@@ -53,7 +55,8 @@ objc2-video-toolbox = { version = "0.3.2", default-features = false, features = 
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction", "CATransform3D", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [dev-dependencies]
-nsh-engine = "=0.4.0"
+# Without `js` too, or `cargo test` builds NSH a second time with it.
+nsh-engine = { version = "=0.4.0", default-features = false }
 nsh-testing = { version = "=0.4.0", default-features = false }
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

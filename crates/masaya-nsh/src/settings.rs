@@ -174,7 +174,6 @@ impl BoolSetting {
         *field = on;
     }
 
-    /// Turns it the other way.
     pub(crate) fn flip(self, settings: &mut Settings) {
         self.set(settings, !self.is_on(settings));
     }
@@ -301,38 +300,29 @@ fn default_path() -> Option<PathBuf> {
     )
 }
 
-/// What [`load`] found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LoadState {
-    /// Read and parsed (bad fields fall back to their defaults), or no file yet.
-    Fine,
-    /// The file is there but could not be read or is not JSON: it must be backed up before it
-    /// is replaced.
-    Damaged,
-}
-
 /// Reads `path`. No file is the normal first run; anything else is logged and gives defaults.
-fn load(path: &Path) -> (Settings, LoadState) {
+/// `true` when the file is there but could not be read or is not JSON: it must be backed up
+/// before it is replaced.
+fn load(path: &Path) -> (Settings, bool) {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return (Settings::default(), LoadState::Fine);
+            return (Settings::default(), false);
         }
         Err(error) => {
             log::error!("could not read the settings file, using defaults: {error}");
-            return (Settings::default(), LoadState::Damaged);
+            return (Settings::default(), true);
         }
     };
     match serde_json::from_str::<Value>(&text) {
-        Ok(raw) => (Settings::from_json(&raw), LoadState::Fine),
+        Ok(raw) => (Settings::from_json(&raw), false),
         Err(error) => {
             log::error!("the settings file is not valid JSON, using defaults: {error}");
-            (Settings::default(), LoadState::Damaged)
+            (Settings::default(), true)
         }
     }
 }
 
-/// `settings.json.bak` beside `path`.
 fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".bak");
@@ -354,10 +344,9 @@ fn save(path: &Path, settings: &Settings) -> io::Result<()> {
         let mut text =
             serde_json::to_string_pretty(&settings.to_json()).map_err(io::Error::other)?;
         text.push('\n');
-        let mode = match std::fs::metadata(path) {
-            Ok(metadata) => metadata.permissions().mode() & 0o7777,
-            Err(_) => NEW_FILE_MODE,
-        };
+        let mode = std::fs::metadata(path).map_or(NEW_FILE_MODE, |metadata| {
+            metadata.permissions().mode() & 0o7777
+        });
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -389,21 +378,17 @@ struct HubInner {
     /// `None`: kept in memory only (no `$HOME`, or a test).
     path: Option<PathBuf>,
     sender: watch::Sender<Settings>,
-    /// One read-modify-write at a time, so two windows cannot lose each other's change.
-    writing: Mutex<WriteState>,
+    /// One read-modify-write at a time, so two windows cannot lose each other's change. Holds
+    /// whether the file on disk could not be read: it is copied to `.bak` before it is replaced.
+    backup_pending: Mutex<bool>,
     observers: Mutex<Vec<Observer>>,
-}
-
-struct WriteState {
-    /// The file on disk could not be read: copy it to `.bak` before replacing it.
-    backup_pending: bool,
 }
 
 impl SettingsHub {
     /// Loads `path` (defaults when it is missing or unreadable) and saves every change to it.
     pub fn open(path: PathBuf) -> Self {
-        let (settings, state) = load(&path);
-        Self::with(Some(path), settings, state == LoadState::Damaged)
+        let (settings, damaged) = load(&path);
+        Self::with(Some(path), settings, damaged)
     }
 
     /// Settings that are never saved.
@@ -416,7 +401,7 @@ impl SettingsHub {
             inner: Arc::new(HubInner {
                 path,
                 sender: watch::Sender::new(settings),
-                writing: Mutex::new(WriteState { backup_pending }),
+                backup_pending: Mutex::new(backup_pending),
                 observers: Mutex::new(Vec::new()),
             }),
         }
@@ -480,7 +465,7 @@ impl SettingsHub {
     /// [`SettingsHub::update`], also giving back the settings it changed: both read under the same
     /// lock, so two changes at once never both see the old value.
     pub(crate) fn change(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
-        let mut writing = self.inner.writing.lock_ok();
+        let mut backup_pending = self.inner.backup_pending.lock_ok();
         let before = self.get();
         let mut next = before.clone();
         change(&mut next);
@@ -489,7 +474,7 @@ impl SettingsHub {
             return (before, next);
         }
         if let Some(path) = &self.inner.path {
-            save_with_backup(&mut writing, path, &next);
+            save_with_backup(&mut backup_pending, path, &next);
         }
         for observer in self.inner.observers.lock_ok().iter() {
             observer(&next);
@@ -511,17 +496,17 @@ impl SettingsHub {
 /// Saves, first copying a damaged file to `.bak` (overwriting an older backup). Without a backup
 /// the file is not replaced: the change stays in memory and the backup is retried on the next
 /// change.
-fn save_with_backup(writing: &mut WriteState, path: &Path, settings: &Settings) {
-    if writing.backup_pending {
+fn save_with_backup(backup_pending: &mut bool, path: &Path, settings: &Settings) {
+    if *backup_pending {
         let backup = backup_path(path);
         match std::fs::copy(path, &backup) {
             Ok(_) => {
                 log::warn!("kept the unreadable settings file as {}", backup.display());
-                writing.backup_pending = false;
+                *backup_pending = false;
             }
             // Gone since it was read: nothing left to keep.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                writing.backup_pending = false;
+                *backup_pending = false;
             }
             Err(error) => {
                 log::error!("could not back up the unreadable settings file, not saving: {error}");
@@ -565,16 +550,9 @@ pub(crate) mod test_dir {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::test_dir::TempDir;
-    use super::*;
-
-    fn read_dir(dir: &Path) -> Vec<String> {
+    /// The names of the files in `dir`, sorted.
+    pub(crate) fn file_names(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -582,6 +560,14 @@ mod tests {
         names.sort();
         names
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::test_dir::{TempDir, file_names};
+    use super::*;
 
     fn read_json(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
@@ -754,7 +740,10 @@ mod tests {
         // Only once: the next save does not back up the good file over the damaged one.
         hub.update(|settings| settings.always_on_top = false);
         assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{not json");
-        assert_eq!(read_dir(dir.path()), ["settings.json", "settings.json.bak"]);
+        assert_eq!(
+            file_names(dir.path()),
+            ["settings.json", "settings.json.bak"]
+        );
     }
 
     #[test]
@@ -799,7 +788,7 @@ mod tests {
         let path = dir.path().join("settings.json");
         std::fs::write(&path, r#"{"alwaysOnTop": true}"#).unwrap();
         SettingsHub::open(path.clone()).update(|settings| settings.navigation_bar = false);
-        assert_eq!(read_dir(dir.path()), ["settings.json"]);
+        assert_eq!(file_names(dir.path()), ["settings.json"]);
         assert_eq!(read_json(&path)["navigationBar"], json!(false));
     }
 
@@ -823,7 +812,7 @@ mod tests {
         // A folder where the file belongs makes the rename fail after the temp file was written.
         std::fs::create_dir_all(&path).unwrap();
         assert!(save(&path, &Settings::default()).is_err());
-        assert_eq!(read_dir(dir.path()), ["settings.json"]);
+        assert_eq!(file_names(dir.path()), ["settings.json"]);
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::mirror::control::{self, InputBatch};
 use crate::mirror::pump;
 use crate::mirror::sink::{self, SessionKey};
 use crate::reconnect::{Next, Reconnect};
+use crate::screens::ui;
 use crate::settings::SettingsHub;
 use crate::state::MirrorView;
 
@@ -298,62 +299,60 @@ impl<S: Session> Mirror<S> {
         self.running.borrow_mut().stop();
         let generation = self.running.borrow().generation;
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                // `background` needs the runtime a task runs in, not a listener's.
-                if this.running.borrow().generation != generation {
-                    return done(&this, OpenOutcome::Superseded);
+        ui::spawn_owned(self.owner, async move {
+            // `background` needs the runtime a task runs in, not a listener's.
+            if this.running.borrow().generation != generation {
+                return done(&this, OpenOutcome::Superseded);
+            }
+            let handle = background((this.opener)(this.serial.clone()));
+            this.running.borrow_mut().starting = Some(handle.abort_handle());
+            let result = handle.await;
+            if this.running.borrow().generation != generation {
+                // Stopped while it opened: what it got is not wanted any more.
+                if let Ok(Ok(session)) = result {
+                    session.close();
                 }
-                let handle = background((this.opener)(this.serial.clone()));
-                this.running.borrow_mut().starting = Some(handle.abort_handle());
-                let result = handle.await;
-                if this.running.borrow().generation != generation {
-                    // Stopped while it opened: what it got is not wanted any more.
-                    if let Ok(Ok(session)) = result {
-                        session.close();
+                return done(&this, OpenOutcome::Superseded);
+            }
+            let next = match result {
+                Ok(Ok(session)) => {
+                    let key = sink::new_key(&this.serial);
+                    let (width, height) = session.video_size();
+                    let clipboard = this.running.borrow_mut().begin(key.clone(), session);
+                    if let Some(clipboard) = clipboard {
+                        this.copy_from_phone(clipboard, generation);
                     }
-                    return done(&this, OpenOutcome::Superseded);
+                    MirrorView::Running { key, width, height }
                 }
-                let next = match result {
-                    Ok(Ok(session)) => {
-                        let key = sink::new_key(&this.serial);
-                        let (width, height) = session.video_size();
-                        let clipboard = this.running.borrow_mut().begin(key.clone(), session);
-                        if let Some(clipboard) = clipboard {
-                            this.copy_from_phone(clipboard, generation);
-                        }
-                        MirrorView::Running { key, width, height }
-                    }
-                    Ok(Err(message)) => {
-                        log::warn!("mirror start failed: {message}");
-                        return done(&this, OpenOutcome::No(message));
-                    }
-                    Err(error) => {
-                        log::error!("mirror start task failed: {error}");
-                        return done(&this, OpenOutcome::No(t(Key::MirrorFailed).to_owned()));
-                    }
-                };
-                // The borrows above have ended: setting the state renders, which may stop.
-                this.state.set(next);
-                done(&this, OpenOutcome::Yes);
-                // A view that never attaches (no native component) would leave the screen
-                // connecting forever.
-                timer(ATTACH_TIMEOUT).await;
-                let attached = {
-                    let running = this.running.borrow();
-                    if running.generation != generation {
-                        return;
-                    }
-                    running.attached
-                };
-                if !attached {
-                    log::warn!("mirror: the video view never attached");
-                    this.running.borrow_mut().stop();
-                    this.reconnect.borrow_mut().cancel();
-                    this.state
-                        .set(MirrorView::Failed(t(Key::MirrorNoVideo).to_owned()));
+                Ok(Err(message)) => {
+                    log::warn!("mirror start failed: {message}");
+                    return done(&this, OpenOutcome::No(message));
                 }
-            })
+                Err(error) => {
+                    log::error!("mirror start task failed: {error}");
+                    return done(&this, OpenOutcome::No(t(Key::MirrorFailed).to_owned()));
+                }
+            };
+            // The borrows above have ended: setting the state renders, which may stop.
+            this.state.set(next);
+            done(&this, OpenOutcome::Yes);
+            // A view that never attaches (no native component) would leave the screen
+            // connecting forever.
+            timer(ATTACH_TIMEOUT).await;
+            let attached = {
+                let running = this.running.borrow();
+                if running.generation != generation {
+                    return;
+                }
+                running.attached
+            };
+            if !attached {
+                log::warn!("mirror: the video view never attached");
+                this.running.borrow_mut().stop();
+                this.reconnect.borrow_mut().cancel();
+                this.state
+                    .set(MirrorView::Failed(t(Key::MirrorNoVideo).to_owned()));
+            }
         });
     }
 
@@ -363,21 +362,19 @@ impl<S: Session> Mirror<S> {
     fn copy_from_phone(self: &Rc<Self>, clipboard: PhoneClipboard, generation: u64) {
         let PhoneClipboard { mut texts, guard } = clipboard;
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                while let Some(mut text) = texts.recv().await {
-                    while let Ok(newer) = texts.try_recv() {
-                        text = newer;
-                    }
-                    if this.running.borrow().generation != generation {
-                        return;
-                    }
-                    let text = guard.lock_ok().phone_copied(text);
-                    if let Some(text) = text {
-                        set_clipboard(text);
-                    }
+        ui::spawn_owned(self.owner, async move {
+            while let Some(mut text) = texts.recv().await {
+                while let Ok(newer) = texts.try_recv() {
+                    text = newer;
                 }
-            })
+                if this.running.borrow().generation != generation {
+                    return;
+                }
+                let text = guard.lock_ok().phone_copied(text);
+                if let Some(text) = text {
+                    set_clipboard(text);
+                }
+            }
         });
     }
 
@@ -406,26 +403,24 @@ impl<S: Session> Mirror<S> {
         let Some(stream) = stream else { return };
         announce_for_accessibility(self.live.clone());
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                if this.running.borrow().generation != generation {
-                    return;
-                }
-                let handle = background(stream);
-                this.running.borrow_mut().pump = Some(handle.abort_handle());
-                let result = handle.await;
-                // A pump of an older session (the screen stopped or opened again since) ends
-                // without touching the current one.
-                if this.running.borrow().generation != generation {
-                    return;
-                }
-                let ended = match result {
-                    Ok(reason) => reason,
-                    Err(error) => Some(error.to_string()),
-                };
-                this.running.borrow_mut().stop();
-                this.dropped(ended);
-            })
+        ui::spawn_owned(self.owner, async move {
+            if this.running.borrow().generation != generation {
+                return;
+            }
+            let handle = background(stream);
+            this.running.borrow_mut().pump = Some(handle.abort_handle());
+            let result = handle.await;
+            // A pump of an older session (the screen stopped or opened again since) ends
+            // without touching the current one.
+            if this.running.borrow().generation != generation {
+                return;
+            }
+            let ended = match result {
+                Ok(reason) => reason,
+                Err(error) => Some(error.to_string()),
+            };
+            this.running.borrow_mut().stop();
+            this.dropped(ended);
         });
     }
 
@@ -473,14 +468,12 @@ impl<S: Session> Mirror<S> {
                 }
                 self.state.set(MirrorView::Reconnecting { attempt, max });
                 let this = self.clone();
-                self.owner.run(|| {
-                    spawn(async move {
-                        timer(delay).await;
-                        if !this.reconnect.borrow().is_current(run) {
-                            return;
-                        }
-                        this.open(move |this, opened| this.attempted(run, attempt, opened));
-                    })
+                ui::spawn_owned(self.owner, async move {
+                    timer(delay).await;
+                    if !this.reconnect.borrow().is_current(run) {
+                        return;
+                    }
+                    this.open(move |this, opened| this.attempted(run, attempt, opened));
                 });
             }
         }

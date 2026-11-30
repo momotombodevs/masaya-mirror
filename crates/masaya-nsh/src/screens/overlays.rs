@@ -32,13 +32,11 @@ impl StatusLine {
         announce_for_accessibility(message.to_owned());
         let mut token = 0;
         self.message.update(|status| token = status.show(message));
-        self.owner.run(|| {
-            spawn(async move {
-                timer(STATUS_TIMEOUT).await;
-                self.message.update(|status| {
-                    status.expire(token);
-                });
-            })
+        ui::spawn_owned(self.owner, async move {
+            timer(STATUS_TIMEOUT).await;
+            self.message.update(|status| {
+                status.expire(token);
+            });
         });
     }
 

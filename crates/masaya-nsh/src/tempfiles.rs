@@ -88,7 +88,7 @@ pub(crate) fn move_into(file: &Path, folder: &Path, name: &str) -> io::Result<Pa
     let mut staged: Option<TempFile> = None;
     loop {
         let target = folder.join(crate::media::free_name(name, |taken| {
-            folder.join(taken).exists()
+            std::fs::symlink_metadata(folder.join(taken)).is_ok()
         }));
         let source = staged.as_ref().map_or(file, TempFile::path);
         match std::fs::hard_link(source, &target) {
@@ -197,6 +197,26 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(&saved[0]).unwrap(), "one");
         assert_eq!(std::fs::read_to_string(&saved[1]).unwrap(), "two");
+    }
+
+    #[test]
+    fn a_dangling_link_under_the_name_is_skipped_like_any_taken_name() {
+        let dir = TempDir::new("move-into-link");
+        let taken = dir.path().join("grabacion.mp4");
+        std::os::unix::fs::symlink(dir.path().join("gone"), &taken).unwrap();
+        let file = dir.path().join("recording.tmp");
+        std::fs::write(&file, "new").unwrap();
+        let (sent, received) = std::sync::mpsc::channel();
+        let (file_in, folder) = (file.clone(), dir.path().to_path_buf());
+        std::thread::spawn(move || {
+            let _ = sent.send(move_into(&file_in, &folder, "grabacion.mp4").unwrap());
+        });
+        let saved = received
+            .recv_timeout(Duration::from_secs(5))
+            .expect("move_into never returned");
+        assert_eq!(saved, dir.path().join("grabacion_2.mp4"));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "new");
+        assert!(std::fs::symlink_metadata(&taken).is_ok());
     }
 
     #[test]

@@ -236,30 +236,29 @@ impl Writer for Mp4Writer {
             .end_pts(now)
             .unwrap_or(0)
             .max(writing.last_pts.unwrap_or(0));
-        // SAFETY: a writer this thread owns, still writing.
-        let closed = objc_try("endSessionAtSourceTime:", || unsafe {
-            writing.writer.endSessionAtSourceTime(pts_time(end));
-            writing.input.markAsFinished();
-        });
-        if let Err(error) = closed {
+        let closing = || -> Result<(), String> {
+            // SAFETY: a writer this thread owns, still writing.
+            objc_try("endSessionAtSourceTime:", || unsafe {
+                writing.writer.endSessionAtSourceTime(pts_time(end));
+                writing.input.markAsFinished();
+            })
+            .map_err(|error| error.to_string())?;
+            let (done, finished) = std::sync::mpsc::sync_channel(1);
+            let handler = RcBlock::new(move || {
+                let _ = done.try_send(());
+            });
+            // SAFETY: the block only sends on a channel, so it is sendable.
+            objc_try("finishWritingWithCompletionHandler:", || unsafe {
+                writing.writer.finishWritingWithCompletionHandler(&handler)
+            })
+            .map_err(|error| error.to_string())?;
+            finished
+                .recv_timeout(FINISH_TIMEOUT)
+                .map_err(|_| "closing the recording timed out".to_owned())
+        };
+        if let Err(error) = closing() {
             discard(writing, &self.path);
-            return Err(error.to_string());
-        }
-        let (done, finished) = std::sync::mpsc::sync_channel(1);
-        let handler = RcBlock::new(move || {
-            let _ = done.try_send(());
-        });
-        // SAFETY: the block only sends on a channel, so it is sendable.
-        let finishing = objc_try("finishWritingWithCompletionHandler:", || unsafe {
-            writing.writer.finishWritingWithCompletionHandler(&handler)
-        });
-        if let Err(error) = finishing {
-            discard(writing, &self.path);
-            return Err(error.to_string());
-        }
-        if finished.recv_timeout(FINISH_TIMEOUT).is_err() {
-            discard(writing, &self.path);
-            return Err("closing the recording timed out".to_owned());
+            return Err(error);
         }
         // SAFETY: a plain getter.
         if unsafe { writing.writer.status() } == AVAssetWriterStatus::Completed {

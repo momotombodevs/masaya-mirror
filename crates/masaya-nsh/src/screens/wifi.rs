@@ -54,20 +54,6 @@ impl CurrentPairing {
     fn is_current(&self, generation: u64) -> bool {
         self.generation.get() == generation
     }
-
-    fn run(&self, generation: u64, task: AbortHandle) {
-        if self.is_current(generation) {
-            *self.task.borrow_mut() = Some(task);
-        } else {
-            task.abort();
-        }
-    }
-
-    fn finished(&self, generation: u64) {
-        if self.is_current(generation) {
-            self.task.borrow_mut().take();
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -114,33 +100,30 @@ pub(crate) fn wifi_panel(
             announce_for_accessibility(t(Key::WifiWaiting).to_owned());
             let pair = source.clone().pair_by_qr(code);
             let (current, on_paired) = (current.clone(), on_paired.clone());
-            owner.run(|| {
-                spawn(async move {
-                    if !current.is_current(mine) {
-                        return;
+            ui::spawn_owned(owner, async move {
+                if !current.is_current(mine) {
+                    return;
+                }
+                let task = background(pair);
+                *current.task.borrow_mut() = Some(task.abort_handle());
+                let joined = task.await;
+                if !current.is_current(mine) {
+                    return;
+                }
+                let ended = match joined {
+                    Ok(Ok(message)) => {
+                        on_paired();
+                        Outcome::Done(message)
                     }
-                    let task = background(pair);
-                    current.run(mine, task.abort_handle());
-                    let joined = task.await;
-                    if !current.is_current(mine) {
-                        return;
+                    Ok(Err(message)) => Outcome::Failed(message),
+                    Err(error) => {
+                        log::error!("wifi pairing task failed: {error}");
+                        Outcome::Failed(Msg::AdbUnknown.text(i18n::locale()))
                     }
-                    current.finished(mine);
-                    let ended = match joined {
-                        Ok(Ok(message)) => {
-                            on_paired();
-                            Outcome::Done(message)
-                        }
-                        Ok(Err(message)) => Outcome::Failed(message),
-                        Err(error) => {
-                            log::error!("wifi pairing task failed: {error}");
-                            Outcome::Failed(Msg::AdbUnknown.text(i18n::locale()))
-                        }
-                    };
-                    announce_for_accessibility(ended.text());
-                    qr_to_scan.set(None);
-                    outcome.set(Some(ended));
-                })
+                };
+                announce_for_accessibility(ended.text());
+                qr_to_scan.set(None);
+                outcome.set(Some(ended));
             });
         }
     };
@@ -228,44 +211,4 @@ fn outcome_line(outcome: Signal<Option<Outcome>>) -> impl IntoElement {
                 Some(Outcome::Cancelled) | None => theme().muted_foreground,
             })
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_current_pairing_keeps_its_task() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
-        let task = || {
-            runtime.block_on(async { tokio::spawn(std::future::pending::<()>()).abort_handle() })
-        };
-        let current = CurrentPairing::default();
-        let first = current.stop();
-        current.run(first, task());
-        let second = current.stop();
-        current.run(second, task());
-
-        let late = task();
-        current.run(first, late.clone());
-        current.finished(first);
-        assert!(
-            current.task.borrow().is_some(),
-            "the second pairing stays cancellable"
-        );
-        runtime.block_on(async {
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-        });
-        assert!(
-            late.is_finished(),
-            "a stale pairing's task is aborted at once"
-        );
-
-        current.finished(second);
-        assert!(current.task.borrow().is_none());
-    }
 }

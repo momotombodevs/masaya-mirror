@@ -33,14 +33,6 @@ impl Indicators {
         self.current = Some(Indicator { x, y, down: true });
     }
 
-    /// The right button (Back): shown as a tap, with no drag to follow. Remove it with
-    /// [`Self::expire`] and the token returned once [`RELEASE`] passed.
-    pub(crate) fn tap(&mut self, x: f64, y: f64) -> u64 {
-        self.token = self.token.wrapping_add(1);
-        self.current = Some(Indicator { x, y, down: false });
-        self.token
-    }
-
     /// The finger moved while touching.
     pub(crate) fn drag(&mut self, x: f64, y: f64) {
         if let Some(current) = self.current.as_mut().filter(|current| current.down) {
@@ -49,8 +41,9 @@ impl Indicators {
         }
     }
 
-    /// The finger lifted at (`x`, `y`): the circle fades. Remove it with [`Self::expire`] and the
-    /// token returned once [`RELEASE`] passed.
+    /// The finger lifted at (`x`, `y`), or the right button (Back) tapped there: the circle fades,
+    /// with no drag to follow. Remove it with [`Self::expire`] and the token returned once
+    /// [`RELEASE`] passed.
     pub(crate) fn release(&mut self, x: f64, y: f64) -> u64 {
         self.token = self.token.wrapping_add(1);
         self.current = Some(Indicator { x, y, down: false });
@@ -131,24 +124,6 @@ mod tests {
         indicators.press(5.0, 5.0);
         assert!(!indicators.expire(old));
         assert!(indicators.current().is_some_and(|current| current.down));
-    }
-
-    #[test]
-    fn a_right_click_is_a_tap_that_fades_at_once() {
-        let mut indicators = Indicators::default();
-        let token = indicators.tap(8.0, 9.0);
-        assert_eq!(
-            indicators.current(),
-            Some(Indicator {
-                x: 8.0,
-                y: 9.0,
-                down: false
-            })
-        );
-        // A tap has no drag to follow.
-        indicators.drag(50.0, 50.0);
-        assert_eq!(indicators.current().map(|current| current.x), Some(8.0));
-        assert!(indicators.expire(token));
     }
 
     #[test]

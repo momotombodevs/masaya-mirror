@@ -13,7 +13,7 @@ use crate::i18n::{self, Key, t};
 use crate::screens::ui::{self, Problem};
 use crate::screens::wifi::wifi_panel;
 use crate::source::DeviceSource;
-use crate::state::{DeviceRow, DevicesKind, DevicesView};
+use crate::state::{Connection, DeviceRow, DevicesKind, DevicesView};
 use crate::store::DevicesStore;
 
 const ADB_DOWNLOAD_URL: &str = "https://developer.android.com/tools/releases/platform-tools";
@@ -53,18 +53,16 @@ pub(crate) fn devices_screen(
                 ids.insert(id.clone());
             });
             let (source, store) = (source.clone(), store.clone());
-            owner.run(|| {
-                spawn(async move {
-                    match background(source.disconnect(id.clone())).await {
-                        Ok(Ok(_)) => {}
-                        Ok(Err(message)) => adb_failure.set(Some(message)),
-                        Err(error) => log::error!("disconnect task failed: {error}"),
-                    }
-                    disconnecting.update(|ids| {
-                        ids.remove(&id);
-                    });
-                    store.retry();
-                })
+            ui::spawn_owned(owner, async move {
+                match background(source.disconnect(id.clone())).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(message)) => adb_failure.set(Some(message)),
+                    Err(error) => log::error!("disconnect task failed: {error}"),
+                }
+                disconnecting.update(|ids| {
+                    ids.remove(&id);
+                });
+                store.retry();
             });
         })
     };
@@ -73,26 +71,24 @@ pub(crate) fn devices_screen(
         Rc::new(move || {
             adb_failure.set(None);
             let (source, store) = (source.clone(), store.clone());
-            owner.run(|| {
-                spawn(async move {
-                    let dialog = OpenDialog::files()
-                        .title(t(Key::AdbChooseTitle))
-                        .button_label(t(Key::AdbChoose).trim_end_matches('…'));
-                    let picked = match pick_paths(dialog).await {
-                        Ok(Some(paths)) => paths.into_iter().next(),
-                        Ok(None) => None,
-                        Err(error) => {
-                            log::warn!("adb picker failed: {error}");
-                            None
-                        }
-                    };
-                    let Some(path) = picked else { return };
-                    match background(source.use_adb(path)).await {
-                        Ok(Ok(())) => store.retry(),
-                        Ok(Err(message)) => adb_failure.set(Some(message)),
-                        Err(error) => log::error!("adb check task failed: {error}"),
+            ui::spawn_owned(owner, async move {
+                let dialog = OpenDialog::files()
+                    .title(t(Key::AdbChooseTitle))
+                    .button_label(t(Key::AdbChoose).trim_end_matches('…'));
+                let picked = match pick_paths(dialog).await {
+                    Ok(Some(paths)) => paths.into_iter().next(),
+                    Ok(None) => None,
+                    Err(error) => {
+                        log::warn!("adb picker failed: {error}");
+                        None
                     }
-                })
+                };
+                let Some(path) = picked else { return };
+                match background(source.use_adb(path)).await {
+                    Ok(Ok(())) => store.retry(),
+                    Ok(Err(message)) => adb_failure.set(Some(message)),
+                    Err(error) => log::error!("adb check task failed: {error}"),
+                }
             });
         })
     };
@@ -251,7 +247,9 @@ fn device_row(
                     on_disconnect(row.with_untracked(|row| row.id.clone()))
                 })
                 .accessibility_label(move || {
-                    Some(SharedString::from(row.with(DeviceRow::disconnect_label)))
+                    Some(SharedString::from(
+                        row.with(|row| i18n::disconnect_label(&row.label)),
+                    ))
                 })
                 .disabled(pending)
                 .flex_shrink_0()
@@ -273,7 +271,7 @@ fn open_button(
         .disabled(move || !pressable())
         .accessibility_label(move || {
             Some(SharedString::from(if open() {
-                row.with(DeviceRow::mirroring_label)
+                row.with(|row| i18n::mirroring_label(&row.label))
             } else {
                 row.with(DeviceRow::accessibility_label)
             }))
@@ -355,7 +353,8 @@ fn connection_chip(row: ReadSignal<DeviceRow>) -> impl IntoElement {
         .border_1()
         .border_color(move || theme().border)
         .child(
-            ui::muted(move || row.with(|row| row.connection().text())).text_size(px(ui::CAPTION)),
+            ui::muted(move || row.with(|row| Connection::of(&row.id).text()))
+                .text_size(px(ui::CAPTION)),
         )
 }
 

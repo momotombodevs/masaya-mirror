@@ -50,20 +50,11 @@ impl ClickIndicator {
         }
     }
 
-    /// The finger lifted: the circle fades. The token to [`Self::expire`] it with once the fade
-    /// is over.
+    /// The finger lifted, or a click that does not hold it (Back) tapped: the circle fades. The
+    /// token to [`Self::expire`] it with once the fade is over.
     pub(super) fn release(&mut self, host: Option<&CALayer>, x: f64, y: f64) -> Option<u64> {
         self.show.then(|| {
             let token = self.indicators.release(x, y);
-            self.draw(host);
-            token
-        })
-    }
-
-    /// A click that does not hold the finger (Back): it shows and fades at once.
-    pub(super) fn tap(&mut self, host: Option<&CALayer>, x: f64, y: f64) -> Option<u64> {
-        self.show.then(|| {
-            let token = self.indicators.tap(x, y);
             self.draw(host);
             token
         })

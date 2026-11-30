@@ -71,21 +71,19 @@ impl Captures {
         }
         self.busy.set(true);
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                match screenshot(key).await {
-                    Ok(png) => {
-                        let shot = Shot { png, file: None };
-                        match then {
-                            CaptureAction::Copy => drop(this.deliver(shot, Deliver::Copy).await),
-                            CaptureAction::Save => drop(this.deliver(shot, Deliver::Save).await),
-                            CaptureAction::Preview => this.preview(shot).await,
-                        }
+        ui::spawn_owned(self.owner, async move {
+            match screenshot(key).await {
+                Ok(png) => {
+                    let shot = Shot { png, file: None };
+                    match then {
+                        CaptureAction::Copy => drop(this.deliver(shot, Deliver::Copy).await),
+                        CaptureAction::Save => drop(this.deliver(shot, Deliver::Save).await),
+                        CaptureAction::Preview => this.preview(shot).await,
                     }
-                    Err(message) => this.status.show(message),
                 }
-                this.busy.set(false);
-            })
+                Err(message) => this.status.show(message),
+            }
+            this.busy.set(false);
         });
     }
 
@@ -123,14 +121,12 @@ impl Captures {
         }
         self.busy.set(true);
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                let delivered = this.deliver(shot, how).await;
-                this.busy.set(false);
-                if delivered.is_ok() {
-                    this.preview.set(None);
-                }
-            })
+        ui::spawn_owned(self.owner, async move {
+            let delivered = this.deliver(shot, how).await;
+            this.busy.set(false);
+            if delivered.is_ok() {
+                this.preview.set(None);
+            }
         });
     }
 

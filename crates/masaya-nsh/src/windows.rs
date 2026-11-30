@@ -226,11 +226,6 @@ impl OpenMirrors {
         self.state().open.contains_key(serial)
     }
 
-    /// The open phones now.
-    pub fn serials(&self) -> BTreeSet<String> {
-        self.serials.borrow().clone()
-    }
-
     /// The open phones, each time they change.
     pub(crate) fn subscribe(&self) -> watch::Receiver<BTreeSet<String>> {
         self.serials.subscribe()
@@ -329,13 +324,13 @@ mod tests {
         assert!(mirrors.is_open("A1") && mirrors.is_open("B2"));
         assert_eq!(host.opened.lock().unwrap().len(), 2);
         assert_eq!(
-            mirrors.serials().into_iter().collect::<Vec<_>>(),
+            mirrors.subscribe().borrow().iter().collect::<Vec<_>>(),
             ["A1", "B2"]
         );
     }
 
     #[test]
-    fn a_closed_window_opens_again_under_a_new_generation() {
+    fn a_closed_window_opens_again_and_a_stale_close_leaves_it_open() {
         let (mirrors, host) = with_recorder();
         mirrors.open_or_focus("A1", "Pixel 8");
         assert!(mirrors.closed("A1", 1));
@@ -345,14 +340,6 @@ mod tests {
             Opened::New { generation: 2 }
         );
         assert_eq!(host.opened.lock().unwrap().len(), 2);
-    }
-
-    #[test]
-    fn a_stale_close_leaves_the_newer_window_open() {
-        let (mirrors, _) = with_recorder();
-        mirrors.open_or_focus("A1", "Pixel 8");
-        mirrors.closed("A1", 1);
-        mirrors.open_or_focus("A1", "Pixel 8");
         // The first window's close arrives late, or twice.
         assert!(!mirrors.closed("A1", 1));
         assert!(mirrors.is_open("A1"));
