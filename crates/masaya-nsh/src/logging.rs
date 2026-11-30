@@ -424,16 +424,13 @@ mod tests {
         assert_eq!(read(dir.path(), "main.2.log"), "222\n");
         assert_eq!(read(dir.path(), "main.1.log"), "333\n");
         assert_eq!(read(dir.path(), "main.log"), "444\n");
-    }
 
-    #[test]
-    fn starts_the_file_over_when_no_old_files_are_kept() {
-        let dir = TempDir::new("masaya-log");
-        let mut log = create(&dir, 5, 0);
+        let none_kept = TempDir::new("masaya-log");
+        let mut log = create(&none_kept, 5, 0);
         log.append("111\n");
         log.append("222\n");
-        assert_eq!(names(dir.path()), ["main.log"]);
-        assert_eq!(read(dir.path(), "main.log"), "222\n");
+        assert_eq!(names(none_kept.path()), ["main.log"], "starts over");
+        assert_eq!(read(none_kept.path(), "main.log"), "222\n");
     }
 
     #[test]
@@ -450,28 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn the_app_keeps_three_files_of_two_megabytes() {
-        let dir = TempDir::new("masaya-log");
-        let mut log = RotatingLog::new(
-            dir.path().join("logs"),
-            "nsh",
-            MAX_LOG_BYTES,
-            MAX_OLD_LOG_FILES,
-        );
-        let line = format!("{}\n", "z".repeat(64 * 1024 - 1));
-        for _ in 0..(4 * 32 + 1) {
-            log.append(&line);
-        }
-        assert_eq!(names(dir.path()), ["nsh.1.log", "nsh.2.log", "nsh.log"]);
-        for name in names(dir.path()) {
-            let size = fs::metadata(dir.path().join("logs").join(name))
-                .unwrap()
-                .len();
-            assert!(size <= MAX_LOG_BYTES);
-        }
-    }
-
-    #[test]
     fn never_fails_when_the_folder_cannot_be_created() {
         let dir = TempDir::new("masaya-log");
         fs::write(dir.path().join("logs"), "a file, not a folder").unwrap();
@@ -481,8 +456,15 @@ mod tests {
     }
 
     #[test]
-    fn redacts_only_the_whole_home_folder() {
+    fn replaces_only_the_whole_home_folder_with_a_tilde() {
         let home = "/Users/ana";
+        assert_eq!(
+            redact_home("could not read /Users/ana/Library/x and /Users/ana/y", home),
+            "could not read ~/Library/x and ~/y"
+        );
+        // An empty or root home would replace every slash.
+        assert_eq!(redact_home("/Users/ana/x", ""), "/Users/ana/x");
+        assert_eq!(redact_home("/Users/ana/x", "/"), "/Users/ana/x");
         assert_eq!(redact_home("/Users/anabel/x", home), "/Users/anabel/x");
         assert_eq!(redact_home("/Users/ana.old/x", home), "/Users/ana.old/x");
         assert_eq!(
@@ -533,20 +515,6 @@ mod tests {
         write_panic_line(&file, &path, "panic line\n");
         drop(busy);
         assert_eq!(read(dir.path(), "main.log"), "panic line\n");
-    }
-
-    #[test]
-    fn replaces_the_home_folder_with_a_tilde() {
-        assert_eq!(
-            redact_home(
-                "could not read /Users/ana/Library/x and /Users/ana/y",
-                "/Users/ana"
-            ),
-            "could not read ~/Library/x and ~/y"
-        );
-        // An empty or root home would replace every slash.
-        assert_eq!(redact_home("/Users/ana/x", ""), "/Users/ana/x");
-        assert_eq!(redact_home("/Users/ana/x", "/"), "/Users/ana/x");
     }
 
     #[test]

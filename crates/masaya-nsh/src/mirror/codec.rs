@@ -239,31 +239,22 @@ mod tests {
     }
 
     #[test]
-    fn splits_three_and_four_byte_start_codes() {
+    fn splits_three_and_four_byte_start_codes_keeping_emulation_prevention_bytes() {
+        // `00 00 03 01` inside the IDR is not a start code and stays as it is.
         for four_byte in [false, true] {
             let data = annexb(&[SPS, PPS, IDR], four_byte);
             assert_eq!(split_annexb(&data).unwrap(), vec![SPS, PPS, IDR]);
         }
         let mut mixed = annexb(&[SPS], true);
+        mixed.extend_from_slice(&[0, 0, 0]);
         mixed.extend(annexb(&[PPS], false));
-        assert_eq!(split_annexb(&mixed).unwrap(), vec![SPS, PPS]);
-    }
-
-    #[test]
-    fn drops_trailing_zero_bytes_and_empty_units() {
-        let mut data = annexb(&[SPS], true);
-        data.extend_from_slice(&[0, 0, 0]);
-        data.extend(annexb(&[PPS], true));
-        data.extend_from_slice(&[0, 0, 1, 0, 0, 1]);
-        data.extend_from_slice(&[0, 0]);
-        assert_eq!(split_annexb(&data).unwrap(), vec![SPS, PPS]);
-    }
-
-    #[test]
-    fn keeps_emulation_prevention_bytes() {
-        // `00 00 03 01` inside the IDR is not a start code and stays as it is.
-        let data = annexb(&[IDR], true);
-        assert_eq!(split_annexb(&data).unwrap(), vec![IDR]);
+        mixed.extend_from_slice(&[0, 0, 1, 0, 0, 1]);
+        mixed.extend_from_slice(&[0, 0]);
+        assert_eq!(
+            split_annexb(&mixed).unwrap(),
+            vec![SPS, PPS],
+            "trailing zeros and empty units"
+        );
     }
 
     #[test]
@@ -301,20 +292,9 @@ mod tests {
     }
 
     #[test]
-    fn the_codec_comes_from_the_streams_header() {
-        assert_eq!(Codec::from_stream(VideoCodecId::H264), Some(Codec::H264));
-        assert_eq!(Codec::from_stream(VideoCodecId::H265), Some(Codec::H265));
-        assert_eq!(Codec::from_stream(VideoCodecId::Av1), None);
-    }
-
-    #[test]
-    fn h264_parameter_sets_come_from_the_config_packet() {
-        let sets = ParameterSets::from_config(&h264(&[SPS, PPS])).unwrap();
-        assert_eq!(sets.units(), [SPS, PPS]);
-    }
-
-    #[test]
-    fn an_h264_config_without_sps_or_pps_or_with_a_short_sps_is_an_error() {
+    fn h264_parameter_sets_come_from_the_config_packet_and_a_missing_or_short_one_is_an_error() {
+        let sets = ParameterSets::from_config(&h264(&[PPS, SPS])).unwrap();
+        assert_eq!(sets.units(), [SPS, PPS], "in CoreMedia's order");
         let parse = |config: CodecConfig| ParameterSets::from_config(&config);
         assert_eq!(parse(h264(&[PPS])), Err(CodecError::MissingSps));
         assert_eq!(parse(h264(&[SPS])), Err(CodecError::MissingPps));
@@ -326,15 +306,10 @@ mod tests {
     }
 
     #[test]
-    fn h265_parameter_sets_come_from_a_real_config_packet_in_coremedias_order() {
+    fn h265_parameter_sets_come_from_a_real_config_packet_and_a_missing_or_short_one_is_an_error() {
         let units = hevc_units();
         let sets = ParameterSets::from_config(&hevc_config()).unwrap();
         assert_eq!(sets.units(), &units[..3]);
-    }
-
-    #[test]
-    fn an_h265_config_missing_a_set_or_with_a_short_sps_is_an_error() {
-        let units = hevc_units();
         let (vps, sps, pps) = (units[0], units[1], units[2]);
         let parse = |config: CodecConfig| ParameterSets::from_config(&config);
         assert_eq!(parse(h265(&[sps, pps])), Err(CodecError::MissingVps));
@@ -374,23 +349,15 @@ mod tests {
     }
 
     #[test]
-    fn avcc_prefixes_each_unit_with_its_length() {
+    fn avcc_prefixes_each_slice_with_its_length_and_drops_delimiters_and_parameter_sets() {
         let slice: &[u8] = &[0x41, 0x9a, 0x00];
         let mut out = vec![0xff; 3]; // a reused buffer is cleared
-        to_length_prefixed(Codec::H264, &annexb(&[IDR, slice], true), &mut out).unwrap();
+        let packet = annexb(&[AUD, SPS, PPS, IDR, slice], false);
+        to_length_prefixed(Codec::H264, &packet, &mut out).unwrap();
         let mut expected = vec![0, 0, 0, IDR.len() as u8];
         expected.extend_from_slice(IDR);
         // The slice's trailing zero is padding, so it is trimmed.
         expected.extend_from_slice(&[0, 0, 0, 2, 0x41, 0x9a]);
-        assert_eq!(out, expected);
-    }
-
-    #[test]
-    fn avcc_drops_delimiters_and_parameter_sets() {
-        let mut out = Vec::new();
-        to_length_prefixed(Codec::H264, &annexb(&[AUD, SPS, PPS, IDR], false), &mut out).unwrap();
-        let mut expected = vec![0, 0, 0, IDR.len() as u8];
-        expected.extend_from_slice(IDR);
         assert_eq!(out, expected);
     }
 

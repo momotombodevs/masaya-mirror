@@ -181,10 +181,7 @@ mod tests {
         assert_eq!(android_keycode(0x7C), Some(22)); // Right
         assert_eq!(android_keycode(0x35), Some(keycode::BACK)); // Escape
         assert_eq!(android_keycode(0x7A), None); // F1
-    }
 
-    #[test]
-    fn every_letter_has_its_own_code() {
         let mut codes: Vec<u32> = (0..=0x7F).filter_map(android_keycode).collect();
         codes.retain(|code| (29..=54).contains(code));
         codes.sort_unstable();

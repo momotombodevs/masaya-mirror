@@ -47,13 +47,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hundred_trackpad_points_are_one_notch() {
+    fn a_hundred_trackpad_points_or_two_and_a_half_wheel_lines_are_one_notch() {
         assert!(close(delta_to_notches(100.0, true), 1.0));
         assert!(close(delta_to_notches(-25.0, true), -0.25));
-    }
-
-    #[test]
-    fn a_wheel_line_is_two_fifths_of_a_notch() {
         assert!(close(delta_to_notches(1.0, false), 0.4));
         assert!(close(delta_to_notches(-5.0, false), -2.0));
     }

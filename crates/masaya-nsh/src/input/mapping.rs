@@ -135,16 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_view_gets_bars_on_the_sides() {
+    fn a_wide_view_gets_bars_on_the_sides_and_a_tall_one_above_and_below() {
         let rect = content_rect(view(1000.0, 1000.0), PHONE).unwrap();
         assert!((rect.height - 1000.0).abs() < 1e-9);
         assert!((rect.width - 450.0).abs() < 1e-9);
         assert!((rect.x - 275.0).abs() < 1e-9);
         assert_eq!(rect.y, 0.0);
-    }
 
-    #[test]
-    fn a_tall_view_gets_bars_above_and_below() {
         let rect = content_rect(view(540.0, 2000.0), PHONE).unwrap();
         assert!((rect.width - 540.0).abs() < 1e-9);
         assert!((rect.height - 1200.0).abs() < 1e-9);
@@ -167,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_through_the_letterbox() {
+    fn maps_through_the_letterbox_and_ignores_a_press_on_a_bar() {
         // Content at x 275..725 in a 1000×1000 view.
         let v = view(1000.0, 1000.0);
         assert_eq!(map_point((275.0, 0.0), v, PHONE, true, false), Some((0, 0)));
@@ -179,6 +176,9 @@ mod tests {
             map_point((724.9, 999.9), v, PHONE, true, false),
             Some((1079, 2399))
         );
+        assert_eq!(map_point((100.0, 500.0), v, PHONE, true, false), None);
+        assert_eq!(map_point((725.0, 500.0), v, PHONE, true, false), None);
+        assert_eq!(map_point((f64::NAN, 500.0), v, PHONE, true, false), None);
     }
 
     #[test]
@@ -197,14 +197,6 @@ mod tests {
             map_point((0.0, 250.0), v, PHONE, true, false),
             Some((0, 600))
         );
-    }
-
-    #[test]
-    fn a_press_on_a_bar_is_ignored() {
-        let v = view(1000.0, 1000.0);
-        assert_eq!(map_point((100.0, 500.0), v, PHONE, true, false), None);
-        assert_eq!(map_point((725.0, 500.0), v, PHONE, true, false), None);
-        assert_eq!(map_point((f64::NAN, 500.0), v, PHONE, true, false), None);
     }
 
     #[test]
