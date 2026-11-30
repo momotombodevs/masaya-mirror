@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
@@ -12,6 +12,7 @@ use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice};
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
 use masaya_core::{AdbError, ErrorCode, Locale, Msg};
 
+use crate::mirror::codec::hevc_supported;
 use crate::mirror::server;
 use crate::settings::{Settings, SettingsHub};
 
@@ -93,12 +94,27 @@ pub trait DeviceSource: Send + Sync + 'static {
     fn use_adb(self: Arc<Self>, path: PathBuf) -> CheckFuture;
 }
 
-/// What the app asks scrcpy for: the saved settings, with H.264 video, the only codec the decoder
-/// takes (a saved `h265` stays on disk).
 fn mirror_options(settings: &Settings) -> MirrorOptions {
+    options_for(settings, hevc_supported())
+}
+
+/// The saved settings, with H.264 instead of a saved H.265 when the Mac cannot decode H.265 in
+/// hardware (`hevc_decodes`). The saved codec stays on disk.
+fn options_for(settings: &Settings, hevc_decodes: bool) -> MirrorOptions {
+    let saved = settings.mirror_options();
+    let video_codec = match saved.video_codec {
+        VideoCodec::H265 if !hevc_decodes => {
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| {
+                log::warn!("mirror: this Mac does not decode H.265 in hardware; asking for H.264");
+            });
+            VideoCodec::H264
+        }
+        codec => codec,
+    };
     MirrorOptions {
-        video_codec: VideoCodec::H264,
-        ..settings.mirror_options()
+        video_codec,
+        ..saved
     }
 }
 
@@ -243,25 +259,37 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_requests_h264_only() {
+    fn the_mirror_requests_the_saved_codec_when_the_mac_decodes_it() {
         let mut settings = Settings::default();
         settings.mirror.max_size = 1280;
         settings.mirror.video_bit_rate = 8_000_000;
         settings.mirror.video_codec = VideoCodec::H265;
         settings.audio = true;
         settings.clipboard_sync = false;
+        let saved = MirrorOptions {
+            max_size: 1280,
+            video_bit_rate: 8_000_000,
+            video_codec: VideoCodec::H265,
+            audio_enabled: true,
+            clipboard_sync: false,
+        };
+        assert_eq!(options_for(&settings, true), saved);
         assert_eq!(
-            mirror_options(&settings),
+            options_for(&settings, false),
             MirrorOptions {
-                max_size: 1280,
-                video_bit_rate: 8_000_000,
                 video_codec: VideoCodec::H264,
-                audio_enabled: true,
-                clipboard_sync: false,
+                ..saved
             }
         );
-        // The saved codec itself is left alone.
         assert_eq!(settings.mirror.video_codec, VideoCodec::H265);
+
+        settings.mirror.video_codec = VideoCodec::H264;
+        for hevc_decodes in [true, false] {
+            assert_eq!(
+                options_for(&settings, hevc_decodes).video_codec,
+                VideoCodec::H264
+            );
+        }
     }
 
     #[test]
