@@ -69,9 +69,9 @@ de él nada de lo que hace necesita uno:
 - leer y escribir archivos que el usuario elige.
 
 Con el hardened runtime, el código que se genera en ejecución necesita
-`com.apple.security.cs.allow-jit` o `allow-unsigned-executable-memory`. NSH enlaza QuickJS
-(`quickjs-jit`) para las apps en TSX, pero Masaya es solo Rust (`AppSource::Rust`) y el compilador JIT
-(`quickjs-jit-runtime`) no está en sus dependencias: no hace falta ninguno. Si un día se añade un
+`com.apple.security.cs.allow-jit` o `allow-unsigned-executable-memory`. NSH enlaza QuickJS para las
+apps en TSX con su feature `js`, pero Masaya es solo Rust (`AppSource::Rust`) y compila NSH sin ella:
+QuickJS no está en el binario y no hace falta ninguno. Si un día se añade un
 entitlement, que sea solo el que falle al probar la app firmada con el hardened runtime.
 
 `Info.plist` lleva una sola descripción de permiso, `NSLocalNetworkUsageDescription` (en inglés, y en
