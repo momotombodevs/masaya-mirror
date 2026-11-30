@@ -11,6 +11,7 @@ pub mod macos;
 pub mod menu;
 pub mod metrics;
 pub mod mirror;
+pub mod qr;
 pub mod reconnect;
 pub mod screens;
 pub mod settings;
@@ -63,7 +64,7 @@ pub fn App() -> impl IntoElement {
 /// The list with its device source and the windows it opens, so tests can give it fakes. The
 /// list's state and its refresh live here.
 pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> impl IntoElement {
-    let devices = DevicesStore::start(source);
+    let devices = DevicesStore::start(source.clone());
     // The phones with a window open, whichever thread their windows run on.
     // Subscribed before the first read, so a window that opens in between is not missed.
     let mut serials = mirrors.subscribe();
@@ -78,6 +79,15 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
             }
         });
     }
+    // Device > Connect over Wi-Fi, from whichever window is key.
+    let wifi_open = signal(false);
+    let mut wifi_requests = mirrors.wifi_requests();
+    spawn(async move {
+        while wifi_requests.changed().await.is_ok() {
+            wifi_requests.borrow_and_update();
+            wifi_open.set(true);
+        }
+    });
     let mirroring = signal(serials.borrow_and_update().clone());
     {
         spawn(async move {
@@ -90,7 +100,13 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
     view()
         .flex_1()
         .bg(move || theme().background)
-        .child(devices_screen(devices, mirroring, move |id, label| {
-            mirrors.open_or_focus(&id, &label);
-        }))
+        .child(devices_screen(
+            devices,
+            source,
+            mirroring,
+            wifi_open,
+            move |id, label| {
+                mirrors.open_or_focus(&id, &label);
+            },
+        ))
 }

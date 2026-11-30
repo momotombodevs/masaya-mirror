@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use masaya_core::adb::pairing::is_wifi_device_id;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
 use crate::copy;
@@ -73,6 +74,38 @@ impl MirrorKind {
     }
 }
 
+/// How a phone reaches adb, which the list shows beside its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Connection {
+    Usb,
+    Wifi,
+    Emulator,
+}
+
+impl Connection {
+    /// From the id adb lists: `host:port` over the network, `emulator-<port>` for an emulator.
+    pub fn of(id: &str) -> Self {
+        if is_wifi_device_id(id) {
+            Self::Wifi
+        } else if id
+            .strip_prefix("emulator-")
+            .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        {
+            Self::Emulator
+        } else {
+            Self::Usb
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Usb => "USB",
+            Self::Wifi => "Wi-Fi",
+            Self::Emulator => t(Key::ConnectionEmulator),
+        }
+    }
+}
+
 /// One phone in the list, ready to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceRow {
@@ -96,6 +129,15 @@ impl DeviceRow {
             DeviceStatus::Offline => t(Key::StatusOffline),
             DeviceStatus::Unknown => t(Key::StatusUnknown),
         }
+    }
+
+    pub fn connection(&self) -> Connection {
+        Connection::of(&self.id)
+    }
+
+    /// Only a phone on the network can be disconnected; it can be in any state.
+    pub fn disconnectable(&self) -> bool {
+        self.connection() == Connection::Wifi
     }
 
     /// What the user can do about a phone that cannot be opened.
@@ -280,6 +322,28 @@ impl DevicesModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_id_tells_how_a_phone_is_connected() {
+        assert_eq!(Connection::of("192.168.1.5:5555"), Connection::Wifi);
+        assert_eq!(Connection::of("adb-R5CT.local:37123"), Connection::Wifi);
+        assert_eq!(Connection::of("emulator-5554"), Connection::Emulator);
+        assert_eq!(Connection::of("emulator-"), Connection::Usb);
+        assert_eq!(Connection::of("R5CT20ABCDE"), Connection::Usb);
+        assert_eq!(Connection::Wifi.text(), "Wi-Fi");
+        assert_eq!(Connection::Emulator.text(), "Emulador");
+    }
+
+    #[test]
+    fn only_wifi_phones_can_be_disconnected_whatever_their_state() {
+        let rows = device_rows(&[
+            device("10.0.0.3:5555", DeviceStatus::Offline, None, None),
+            device("R5CT20ABCDE", DeviceStatus::Device, None, None),
+            device("emulator-5554", DeviceStatus::Device, None, None),
+        ]);
+        let disconnectable: Vec<bool> = rows.iter().map(DeviceRow::disconnectable).collect();
+        assert_eq!(disconnectable, [true, false, false]);
+    }
 
     fn device(
         id: &str,

@@ -123,6 +123,10 @@ fn run(mtm: MainThreadMarker, command: Command) {
         }
         Command::Refresh => OpenMirrors::global().request_refresh(),
         Command::ShowDevices => windows::show_devices(mtm),
+        Command::ConnectWifi => {
+            windows::show_devices(mtm);
+            OpenMirrors::global().request_wifi();
+        }
         _ => log::warn!("menu: {command:?} has no handler of the app"),
     }
 }
@@ -148,7 +152,8 @@ fn standard_action(command: Command) -> Option<Sel> {
         | Command::Refresh
         | Command::Phone(_)
         | Command::Toggle(_)
-        | Command::ShowDevices => {
+        | Command::ShowDevices
+        | Command::ConnectWifi => {
             return None;
         }
     })

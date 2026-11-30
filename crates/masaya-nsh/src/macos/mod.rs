@@ -3,6 +3,7 @@
 pub mod input_view;
 pub mod menu;
 pub mod mirror_view;
+pub mod qr;
 pub mod windows;
 
 use std::rc::Rc;

@@ -12,6 +12,11 @@ pub fn open_label(name: &str) -> String {
     i18n::open_label(name, locale())
 }
 
+/// The label of the button that disconnects a Wi-Fi phone.
+pub fn disconnect_label(name: &str) -> String {
+    i18n::disconnect_label(name, locale())
+}
+
 /// The screen reader's label of a phone that cannot open: its name, state and what to do.
 pub fn unavailable_label(name: &str, status: &str, hint: Option<&str>) -> String {
     match hint {
