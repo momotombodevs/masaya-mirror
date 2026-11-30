@@ -70,17 +70,6 @@ fn is_recordable(serial: &str) -> bool {
     !serial.is_empty() && !serial.chars().any(char::is_control)
 }
 
-/// The servers of `serial` whose app is gone (`alive` says which processes run), and the rest.
-fn split_stale(
-    entries: Vec<Started>,
-    serial: &str,
-    alive: impl Fn(u32) -> bool,
-) -> (Vec<Started>, Vec<Started>) {
-    entries
-        .into_iter()
-        .partition(|entry| entry.serial == serial && !alive(entry.owner))
-}
-
 /// The file of the servers started.
 pub struct Ledger {
     path: PathBuf,
@@ -165,7 +154,9 @@ impl Ledger {
     /// returns them.
     pub(crate) fn take_stale(&self, serial: &str, alive: impl Fn(u32) -> bool) -> Vec<Scid> {
         self.change(|entries| {
-            let (stale, kept) = split_stale(std::mem::take(entries), serial, alive);
+            let (stale, kept): (Vec<_>, Vec<_>) = std::mem::take(entries)
+                .into_iter()
+                .partition(|entry| entry.serial == serial && !alive(entry.owner));
             *entries = kept;
             stale.into_iter().map(|entry| entry.scid).collect()
         })
@@ -263,28 +254,20 @@ mod tests {
     }
 
     #[test]
-    fn only_the_phones_servers_whose_app_is_gone_are_stale() {
-        let entries = vec![
-            started(1, 100, "A1"),
-            started(2, 200, "A1"),
-            started(3, 100, "B2"),
-        ];
-        let alive = |pid| pid == 200;
-        let (stale, kept) = split_stale(entries, "A1", alive);
-        assert_eq!(stale, [started(1, 100, "A1")]);
-        assert_eq!(kept, [started(2, 200, "A1"), started(3, 100, "B2")]);
-    }
-
-    #[test]
     fn the_ledger_keeps_a_started_server_until_it_is_removed_or_found_stale() {
         let dir = TempDir::new("masaya-leftovers");
         let ledger = Ledger::at(dir.path().join(FILE_NAME));
         ledger.add(started(1, 100, "A1"));
         ledger.add(started(2, 200, "A1"));
         ledger.add(started(3, 300, "bad\nserial"));
+        ledger.add(started(4, 100, "B2"));
         assert_eq!(ledger.take_stale("A1", |pid| pid == 200), [Scid::new(1)]);
-        assert_eq!(ledger.entries(), [started(2, 200, "A1")]);
+        assert_eq!(
+            ledger.entries(),
+            [started(2, 200, "A1"), started(4, 100, "B2")]
+        );
         ledger.remove(Scid::new(2));
+        ledger.remove(Scid::new(4));
         assert!(ledger.entries().is_empty());
         assert!(!ledger.path().exists(), "an empty ledger leaves no file");
     }

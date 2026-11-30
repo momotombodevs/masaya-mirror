@@ -8,21 +8,9 @@
 
 use std::time::{Duration, Instant};
 
-/// The wait before each attempt; its length is the budget (12 attempts, about a minute).
-const RECONNECT_DELAYS: [Duration; 12] = [
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(3),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-    Duration::from_secs(5),
-];
+/// The wait before each attempt, in seconds; its length is the budget (12 attempts, about a
+/// minute).
+const RECONNECT_DELAYS: [u64; 12] = [1, 2, 3, 5, 5, 5, 5, 5, 5, 5, 5, 5];
 
 /// A reconnect that drops again sooner than this keeps spending the same budget.
 const STABLE_AFTER: Duration = Duration::from_secs(10);
@@ -42,13 +30,6 @@ pub(crate) enum Next {
     AlreadyRunning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReconnectState {
-    Idle,
-    Reconnecting { attempt: usize },
-    Failed,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct Reconnect {
     delays: Vec<Duration>,
@@ -58,12 +39,16 @@ pub(crate) struct Reconnect {
     last_success: Option<Instant>,
     /// Bumped by every begin and cancel: a report of an older cycle changes nothing.
     run: u64,
-    state: ReconnectState,
+    /// A cycle is retrying: its attempts are waited for and reported.
+    reconnecting: bool,
 }
 
 impl Default for Reconnect {
     fn default() -> Self {
-        Self::new(RECONNECT_DELAYS.to_vec(), STABLE_AFTER)
+        Self::new(
+            RECONNECT_DELAYS.map(Duration::from_secs).to_vec(),
+            STABLE_AFTER,
+        )
     }
 }
 
@@ -77,7 +62,7 @@ impl Reconnect {
             used: 0,
             last_success: None,
             run: 0,
-            state: ReconnectState::Idle,
+            reconnecting: false,
         }
     }
 
@@ -88,7 +73,7 @@ impl Reconnect {
     /// The stream ended without the user asking for it (or the user pressed Try again after it
     /// gave up).
     pub(crate) fn begin(&mut self, now: Instant) -> Next {
-        if matches!(self.state, ReconnectState::Reconnecting { .. }) {
+        if self.reconnecting {
             return Next::AlreadyRunning;
         }
         self.run = self.run.wrapping_add(1);
@@ -112,43 +97,40 @@ impl Reconnect {
     /// The attempt of `run` could not open the mirror: the next one, or give up. `None` for a
     /// report of a cycle that was cancelled or begun again since.
     pub(crate) fn failed(&mut self, run: u64) -> Option<Next> {
-        (run == self.run && matches!(self.state, ReconnectState::Reconnecting { .. }))
-            .then(|| self.next_attempt())
+        self.is_current(run).then(|| self.next_attempt())
     }
 
     /// The attempt of `run` brought the stream back. Whether it was the current cycle's.
     pub(crate) fn succeeded(&mut self, run: u64, now: Instant) -> bool {
-        if run != self.run || !matches!(self.state, ReconnectState::Reconnecting { .. }) {
+        if !self.is_current(run) {
             return false;
         }
         self.last_success = Some(now);
-        self.state = ReconnectState::Idle;
+        self.reconnecting = false;
         true
     }
 
     /// Whether `run` is the cycle running now: an attempt whose wait ended checks before it
     /// opens anything.
     pub(crate) fn is_current(&self, run: u64) -> bool {
-        run == self.run && matches!(self.state, ReconnectState::Reconnecting { .. })
+        run == self.run && self.reconnecting
     }
 
     /// Stops retrying (the user closed the window, or started over by hand).
     pub(crate) fn cancel(&mut self) {
         self.run = self.run.wrapping_add(1);
-        self.state = ReconnectState::Idle;
+        self.reconnecting = false;
     }
 
     fn next_attempt(&mut self) -> Next {
-        if self.used >= self.delays.len() {
-            self.state = ReconnectState::Failed;
+        self.reconnecting = self.used < self.delays.len();
+        if !self.reconnecting {
             return Next::GaveUp;
         }
         self.used += 1;
-        let attempt = self.used;
-        self.state = ReconnectState::Reconnecting { attempt };
         Next::Attempt {
-            attempt,
-            delay: self.delays[attempt - 1],
+            attempt: self.used,
+            delay: self.delays[self.used - 1],
             run: self.run,
         }
     }

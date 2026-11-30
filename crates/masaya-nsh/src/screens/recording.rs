@@ -20,6 +20,7 @@ use crate::media::{End, Saved, stamp_now};
 use crate::mirror::sink::{self, RecordSink, SessionKey};
 use crate::screens::capture::ask_where;
 use crate::screens::overlays::StatusLine;
+use crate::screens::ui;
 use crate::settings::{RecordingFormat, SettingsHub};
 use crate::tempfiles::{TempFile, TempKind, move_into, move_to};
 
@@ -186,12 +187,10 @@ impl Recordings {
         self.on.set(true);
         self.status.hold(t(Key::Recording));
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                if let Ok(why) = ended.await {
-                    this.stop_if(id, why);
-                }
-            })
+        ui::spawn_owned(self.owner, async move {
+            if let Ok(why) = ended.await {
+                this.stop_if(id, why);
+            }
         });
     }
 
@@ -224,21 +223,19 @@ impl Recordings {
         }
         let Some(finished) = finished else { return };
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                match finished.await {
-                    Ok(Ok(Recorded::Saved(file))) => this.save(TempFile::new(file), saved).await,
-                    Ok(Ok(Recorded::Empty)) => this.status.show(t(Key::RecordingEmpty)),
-                    Ok(Err(error)) => {
-                        log::warn!("recording: could not be closed: {error}");
-                        this.status.show(t(Key::RecordingSaveFailed));
-                    }
-                    Err(_) => {
-                        log::error!("recording: its thread ended without a file");
-                        this.status.show(t(Key::RecordingSaveFailed));
-                    }
+        ui::spawn_owned(self.owner, async move {
+            match finished.await {
+                Ok(Ok(Recorded::Saved(file))) => this.save(TempFile::new(file), saved).await,
+                Ok(Ok(Recorded::Empty)) => this.status.show(t(Key::RecordingEmpty)),
+                Ok(Err(error)) => {
+                    log::warn!("recording: could not be closed: {error}");
+                    this.status.show(t(Key::RecordingSaveFailed));
                 }
-            })
+                Err(_) => {
+                    log::error!("recording: its thread ended without a file");
+                    this.status.show(t(Key::RecordingSaveFailed));
+                }
+            }
         });
     }
 
