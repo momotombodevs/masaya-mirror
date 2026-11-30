@@ -564,7 +564,7 @@ impl MirrorView {
     }
 
     fn detach(&mut self) {
-        self.view.set_input(None);
+        self.view.set_input(None, None);
         if let Some(old) = self.session.take() {
             sink::registry().detach(&old, &self.sink);
         }
@@ -591,7 +591,10 @@ impl NativeComponent for MirrorView {
         self.detach();
         if let Some(key) = session {
             sink::registry().attach(&key, self.sink.clone());
-            self.view.set_input(sink::registry().input(&key));
+            self.view.set_input(
+                sink::registry().input(&key),
+                sink::registry().clipboard(&key),
+            );
             self.context.emit("attached", json!({ "session": key }));
             self.session = Some(key);
         }

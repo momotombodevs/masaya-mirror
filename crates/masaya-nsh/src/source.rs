@@ -64,14 +64,13 @@ pub trait DeviceSource: Send + Sync + 'static {
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture;
 }
 
-/// What the app asks scrcpy for: the saved size and bit rate, as H.264 video only. The decoder
-/// only takes H.264 until H.265 lands (F4), so a saved `h265` is ignored here but kept on disk;
-/// audio and clipboard sync are not there yet either.
+/// What the app asks scrcpy for: the saved size, bit rate and clipboard sync, as H.264 video
+/// only. The decoder only takes H.264 until H.265 lands (F4), so a saved `h265` is ignored here
+/// but kept on disk; audio is not there yet either.
 fn mirror_options(settings: &Settings) -> MirrorOptions {
     MirrorOptions {
         video_codec: VideoCodec::H264,
         audio_enabled: false,
-        clipboard_sync: false,
         ..settings.mirror_options()
     }
 }
@@ -152,13 +151,13 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_uses_the_saved_size_and_bit_rate_as_h264_only() {
+    fn the_mirror_uses_the_saved_size_bit_rate_and_clipboard_sync_as_h264_only() {
         let mut settings = Settings::default();
         settings.mirror.max_size = 1280;
         settings.mirror.video_bit_rate = 8_000_000;
         settings.mirror.video_codec = VideoCodec::H265;
         settings.audio = true;
-        settings.clipboard_sync = true;
+        settings.clipboard_sync = false;
         assert_eq!(
             mirror_options(&settings),
             MirrorOptions {
@@ -174,12 +173,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_ask_for_what_the_spike_asked_for() {
+    fn defaults_sync_the_clipboard_without_audio() {
         assert_eq!(
             mirror_options(&Settings::default()),
             MirrorOptions {
                 audio_enabled: false,
-                clipboard_sync: false,
+                clipboard_sync: true,
                 ..MirrorOptions::default()
             }
         );

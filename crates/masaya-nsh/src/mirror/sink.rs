@@ -13,7 +13,12 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::clipboard::ClipboardSync;
 use crate::mirror::control::InputBatch;
+
+/// The echo guard of a session whose clipboard syncs, shared by the view (the Mac's text going
+/// to the phone) and the screen (the phone's text coming to the Mac).
+pub type SharedClipboard = Arc<Mutex<ClipboardSync>>;
 
 /// What shows a mirror's frames. Called from the pump's thread.
 pub trait FrameSink: Send + Sync {
@@ -30,6 +35,8 @@ struct Slot {
     config: Option<Vec<u8>>,
     /// Where the view sends its input, in order ([`crate::mirror::control`]).
     input: Option<UnboundedSender<InputBatch>>,
+    /// Set while the session syncs the clipboard.
+    clipboard: Option<SharedClipboard>,
 }
 
 /// Mirrors by session key.
@@ -90,6 +97,20 @@ impl Registry {
     /// Where the view of `key` sends its input, once the session takes it.
     pub fn input(&self, key: &str) -> Option<UnboundedSender<InputBatch>> {
         self.slots().get(key).and_then(|slot| slot.input.clone())
+    }
+
+    /// The session of `key` keeps the clipboards equal through `clipboard`.
+    pub fn set_clipboard(&self, key: &str, clipboard: SharedClipboard) {
+        if let Some(slot) = self.slots().get_mut(key) {
+            slot.clipboard = Some(clipboard);
+        }
+    }
+
+    /// The clipboard guard of the session of `key`, when it syncs the clipboard.
+    pub fn clipboard(&self, key: &str) -> Option<SharedClipboard> {
+        self.slots()
+            .get(key)
+            .and_then(|slot| slot.clipboard.clone())
     }
 
     /// Whether the session of `key` is open.
@@ -226,6 +247,17 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), [ControlMessage::Rotate]);
         registry.close("a");
         assert!(registry.input("a").is_none());
+    }
+
+    #[test]
+    fn the_view_finds_the_clipboard_only_of_a_session_that_syncs_it() {
+        let registry = Registry::default();
+        registry.open("a");
+        assert!(registry.clipboard("a").is_none());
+        registry.set_clipboard("a", SharedClipboard::default());
+        assert!(registry.clipboard("a").is_some());
+        registry.close("a");
+        assert!(registry.clipboard("a").is_none());
     }
 
     #[test]

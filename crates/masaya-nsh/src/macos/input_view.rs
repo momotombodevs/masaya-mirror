@@ -11,6 +11,8 @@
 //!   text they compose. Marked (in-progress) text is not shown: the phone gets the final text.
 //! - Losing the keyboard (another view, or the window going to the back) lifts the finger and
 //!   releases every key held on the phone.
+//! - Clipboard sync ([`crate::clipboard`]): the Mac's text goes to the phone when the session
+//!   starts, when the window becomes key, and in the same batch just before a paste key.
 //! - Modifier keys alone send nothing, as in the renderer: each key carries the meta state.
 
 use std::cell::{Cell, RefCell};
@@ -22,7 +24,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSEvent, NSResponder, NSTextInputClient, NSView, NSWindow, NSWindowDidResignKeyNotification,
+    NSEvent, NSPasteboard, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView,
+    NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification,
@@ -37,9 +40,11 @@ use objc2_core_graphics::CGColor;
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
 
 use super::mirror_view::unpack_size;
+use crate::clipboard;
 use crate::input::events::{Geometry, InputEvent, InputTranslator, KeyDown};
 use crate::input::indicators::{Indicators, RELEASE};
 use crate::mirror::control::InputBatch;
+use crate::mirror::sink::SharedClipboard;
 
 /// The click circle's size, in points (the renderer's `h-10 w-10`).
 const INDICATOR_DIAMETER: f64 = 40.0;
@@ -48,6 +53,8 @@ use crate::input::mapping::{VideoSize, ViewSize};
 pub struct Ivars {
     translator: RefCell<InputTranslator>,
     input: RefCell<Option<UnboundedSender<InputBatch>>>,
+    /// The session's clipboard guard, while it syncs the clipboard.
+    clipboard: RefCell<Option<SharedClipboard>>,
     video_size: Arc<AtomicU64>,
     marked: Cell<bool>,
     /// The window whose losing focus releases the keys.
@@ -219,6 +226,11 @@ define_class!(
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.release_all();
         }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            self.offer_clipboard();
+        }
     }
 
     // SAFETY: AppKit calls these on the main thread, with the documented argument types.
@@ -329,6 +341,7 @@ impl MirrorNSView {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             translator: RefCell::new(InputTranslator::default()),
             input: RefCell::new(None),
+            clipboard: RefCell::new(None),
             video_size,
             marked: Cell::new(false),
             observed: RefCell::new(None),
@@ -341,14 +354,41 @@ impl MirrorNSView {
         unsafe { msg_send![super(this), init] }
     }
 
-    /// Where input goes: the session's channel, or nowhere while there is none.
-    pub fn set_input(&self, input: Option<UnboundedSender<InputBatch>>) {
+    /// Where input goes: the session's channel, or nowhere while there is none; and the
+    /// session's clipboard guard when it syncs the clipboard, which gets the Mac's text at once.
+    pub fn set_input(
+        &self,
+        input: Option<UnboundedSender<InputBatch>>,
+        clipboard: Option<SharedClipboard>,
+    ) {
         if input.is_none() {
             // The session went: whatever is held on the phone is moot, but the translator
             // must not think a finger or a key is still down.
             let _ = self.ivars().translator.borrow_mut().release_all();
         }
         *self.ivars().input.borrow_mut() = input;
+        *self.ivars().clipboard.borrow_mut() = clipboard;
+        self.offer_clipboard();
+    }
+
+    /// Gives the phone the Mac's text, unless it has it already.
+    fn offer_clipboard(&self) {
+        if let Some(message) = self.clipboard_message() {
+            self.send(vec![message]);
+        }
+    }
+
+    /// The message that gives the phone the Mac's text, when the clipboard syncs and the phone
+    /// does not have it.
+    fn clipboard_message(&self) -> Option<ControlMessage> {
+        let guard = self.ivars().clipboard.borrow().clone()?;
+        let pasteboard = NSPasteboard::generalPasteboard();
+        // SAFETY: a constant AppKit defines.
+        let text = pasteboard.stringForType(unsafe { NSPasteboardTypeString })?;
+        guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .to_phone(text.to_string())
     }
 
     /// Show clicks on or off (the `showClicks` setting).
@@ -492,36 +532,60 @@ impl MirrorNSView {
         self.send(messages);
     }
 
-    /// Queues `messages` for the session, in order. Never blocks the main thread.
-    fn send(&self, messages: Vec<ControlMessage>) {
+    /// Queues `messages` for the session, in order. Never blocks the main thread. A paste key
+    /// goes behind the Mac's text, in the same batch.
+    fn send(&self, mut messages: Vec<ControlMessage>) {
         if messages.is_empty() {
             return;
+        }
+        if clipboard::pastes(&messages)
+            && let Some(message) = self.clipboard_message()
+        {
+            messages.insert(0, message);
         }
         let input = self.ivars().input.borrow();
         let Some(input) = input.as_ref() else { return };
         // One item per event; an error means the session ended, and the screen will say so.
-        let _ = input.send(messages);
+        if input.send(messages).is_err()
+            && let Some(guard) = self.ivars().clipboard.borrow().as_ref()
+        {
+            guard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .forget();
+        }
     }
 
-    /// Releases the keys when the window this view is in stops being the key window.
+    /// Releases the keys when the window this view is in stops being the key window, and
+    /// offers the phone the Mac's text when it becomes key again.
     fn observe_window(&self) {
         let center = NSNotificationCenter::defaultCenter();
-        let name = unsafe { NSWindowDidResignKeyNotification };
+        // SAFETY: constants AppKit defines.
+        let observed = unsafe {
+            [
+                (NSWindowDidResignKeyNotification, sel!(windowDidResignKey:)),
+                (NSWindowDidBecomeKeyNotification, sel!(windowDidBecomeKey:)),
+            ]
+        };
         if let Some(old) = self.ivars().observed.borrow_mut().take() {
-            // SAFETY: removes this view's registration for that window, made below.
-            unsafe { center.removeObserver_name_object(self, Some(name), Some(&old)) };
+            for (name, _) in observed {
+                // SAFETY: removes this view's registration for that window, made below.
+                unsafe { center.removeObserver_name_object(self, Some(name), Some(&old)) };
+            }
         }
         if let Some(window) = self.window() {
-            // SAFETY: `windowDidResignKey:` is a method of this class taking the notification;
-            // the registration is removed above when the window changes, and AppKit drops it
-            // when the view is deallocated (macOS 10.11+).
-            unsafe {
-                center.addObserver_selector_name_object(
-                    self,
-                    sel!(windowDidResignKey:),
-                    Some(name),
-                    Some(&window),
-                );
+            for (name, selector) in observed {
+                // SAFETY: both selectors are methods of this class taking the notification; the
+                // registrations are removed above when the window changes, and AppKit drops them
+                // when the view is deallocated (macOS 10.11+).
+                unsafe {
+                    center.addObserver_selector_name_object(
+                        self,
+                        selector,
+                        Some(name),
+                        Some(&window),
+                    );
+                }
             }
             *self.ivars().observed.borrow_mut() = Some(window);
         }
