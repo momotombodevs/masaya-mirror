@@ -2,8 +2,8 @@
 
 Masaya es una app nativa de macOS (14 o superior, Apple Silicon) escrita solo en Rust. La interfaz usa
 [NSH](https://crates.io/crates/nsh-core) 0.4.0; el video se decodifica por hardware con VideoToolbox y se
-dibuja en un `AVSampleBufferDisplayLayer`, sin pasar por la interfaz. La decisión está en
-[ADR-0004](adr/0004-app-nativa-con-nsh.md).
+dibuja en un `AVSampleBufferDisplayLayer`, sin pasar por la interfaz. Por qué, en
+[Decisiones](#decisiones).
 
 ## Vista general
 
@@ -181,4 +181,18 @@ opciones y mensajes de control antes de convertirlos en bytes. `adb` se lanza di
 
 ## Decisiones
 
-- [ADR 0004 — Reescribir Masaya como app nativa en Rust con NSH](adr/0004-app-nativa-con-nsh.md)
+- **App nativa en vez de Electron (2026-11-07).** Medido con un S23 Ultra por USB, el mismo stream
+  (H.264 a 1920 px, 16 Mbit/s) y el mismo input sintético: NSH iguala la latencia de Electron (input →
+  paquete de video p50 49–55 ms frente a 56–57 ms) y su fluidez (~116 fps del teléfono), con unas 6 veces
+  menos memoria (77–87 MB frente a 457–568 MB) y unas 4 veces menos CPU arrastrando (9 % frente a
+  34–36 %). El precio: solo macOS 14+ en Apple Silicon, y cada sistema necesitaría su propia vista de
+  video, porque AVFoundation no es portable. La última versión Electron, para Windows, Linux y Mac Intel,
+  es la v0.3.3, sin más correcciones.
+- **Sin App Nap mientras hay espejo.** Con la ventana tapada, macOS frenaba el proceso a los ~40 s: el
+  input llegaba a ráfagas y el teléfono bajaba de ~118 a ~50 fps. La vista del espejo mantiene una
+  actividad `LatencyCritical` de `NSProcessInfo` mientras existe (`NoNap` en `macos/mirror_view.rs`).
+  Cualquier vista que trabaje en tiempo real tiene que hacer lo mismo.
+- **Bundle id propio** (`dev.momotombo.app.masayamirror`, en `crates/masaya-nsh/nsh.json`): distinto del
+  de Electron, así que no hay actualización directa desde v0.3.3 ([RELEASING.md](RELEASING.md)).
+- **Atajos:** `⇧⌘S` captura y `⇧⌘R` graba, porque `⇧⌘4` y `⇧⌘5` son del sistema.
+- **Grabación:** si el teléfono gira, se corta y se guarda; al cerrar la ventana grabando, se guarda.

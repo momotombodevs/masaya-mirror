@@ -1,10 +1,7 @@
 # Logs
-logs
 *.log
 
-# Editor directories and files
-.vscode/*
-!.vscode/extensions.json
+# Editors and macOS
 .idea
 .DS_Store
 *.sw?
