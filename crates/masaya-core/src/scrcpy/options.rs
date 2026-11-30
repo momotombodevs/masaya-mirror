@@ -66,6 +66,8 @@ pub fn server_args(scid: u32, options: &MirrorOptions) -> Vec<String> {
         "log_level=info".to_owned(),
         "video=true".to_owned(),
         format!("audio={}", flag(options.audio_enabled)),
+        // Uncompressed: no encoder or decoder delay, and nothing to decode on the computer.
+        "audio_codec=raw".to_owned(),
         "control=true".to_owned(),
         format!("video_codec={}", options.video_codec.option_value()),
         format!("video_bit_rate={}", options.video_bit_rate),
@@ -117,6 +119,7 @@ mod tests {
         for expected in [
             "scid=abcd",
             "audio=false",
+            "audio_codec=raw",
             "control=true",
             "video_codec=h264",
             "video_bit_rate=16000000",
