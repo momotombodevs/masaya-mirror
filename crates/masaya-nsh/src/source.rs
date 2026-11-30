@@ -10,12 +10,13 @@ use std::time::Duration;
 use crate::diagnostics::Report;
 use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
 use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice, DeviceSettingKey, DeviceSettings};
-use masaya_core::scrcpy::options::SERVER_VERSION;
+use masaya_core::scrcpy::options::{SERVER_VERSION, Scid};
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
 use masaya_core::{AdbError, Locale, Msg};
 
+use crate::i18n;
 use crate::mirror::codec::hevc_supported;
-use crate::mirror::server;
+use crate::mirror::{leftovers, server};
 use crate::settings::{Settings, SettingsHub};
 
 /// `adb start-server` can take a while the first time; it also tells early when adb is missing.
@@ -31,7 +32,7 @@ pub struct LoadError {
 }
 
 impl LoadError {
-    pub fn from_adb(error: &AdbError, locale: Locale) -> Self {
+    fn from_adb(error: &AdbError, locale: Locale) -> Self {
         Self {
             missing_adb: matches!(error, AdbError::NotFound),
             detail: error.user_message(locale),
@@ -150,35 +151,33 @@ fn system_description() -> String {
     format!("macOS {version} {}", std::env::consts::ARCH)
 }
 
-/// The phones adb sees, through the `adb` executable.
+/// The phones adb sees, through the `adb` executable. Its messages follow the app's language
+/// at the time they are made ([`i18n::locale`]).
 pub struct AdbSource {
     adb: AdbCli,
     settings: SettingsHub,
-    locale: Locale,
+}
+
+impl Default for AdbSource {
+    /// With the app's settings ([`SettingsHub::global`]).
+    fn default() -> Self {
+        Self::with_settings(SettingsHub::global().clone())
+    }
 }
 
 impl AdbSource {
-    /// With the app's settings ([`SettingsHub::global`]).
-    pub fn new(locale: Locale) -> Self {
-        Self::with_settings(locale, SettingsHub::global().clone())
-    }
-
     /// With the adb the user picked, if they did.
-    pub fn with_settings(locale: Locale, settings: SettingsHub) -> Self {
+    pub fn with_settings(settings: SettingsHub) -> Self {
         let adb = AdbCli::default();
         adb.set_custom_path(settings.with_settings(|s| s.adb_path.clone().map(PathBuf::from)));
-        Self {
-            adb,
-            settings,
-            locale,
-        }
+        Self { adb, settings }
     }
 }
 
 impl DeviceSource for AdbSource {
     fn list(self: Arc<Self>, start_server: bool) -> DevicesFuture {
         Box::pin(async move {
-            let locale = self.locale;
+            let locale = i18n::locale();
             if start_server {
                 self.adb
                     .run(&["start-server"], START_SERVER_TIMEOUT)
@@ -194,7 +193,7 @@ impl DeviceSource for AdbSource {
 
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture {
         Box::pin(async move {
-            let locale = self.locale;
+            let locale = i18n::locale();
             // `adb start-server` also tells early when adb is missing.
             self.adb
                 .run(&["start-server"], START_SERVER_TIMEOUT)
@@ -204,15 +203,18 @@ impl DeviceSource for AdbSource {
                 .map_err(|path| Msg::ScrcpyMissing(&path.to_string_lossy()).text(locale))?;
             // Read at each start, so a changed setting applies to the next mirror.
             let options = self.settings.with_settings(mirror_options);
-            ScrcpySession::start(
-                &AdbServer::default(),
-                &serial,
-                &jar,
-                &options,
-                StartConfig::default(),
-            )
-            .await
-            .map_err(|error| error.user_message(locale))
+            let adb = AdbServer::default();
+            let scid = Scid::random();
+            let starting = leftovers::begin(&adb, &serial, scid).await;
+            let config = StartConfig {
+                scid: Some(scid),
+                ..StartConfig::default()
+            };
+            let session = ScrcpySession::start(&adb, &serial, &jar, &options, config)
+                .await
+                .map_err(|error| error.user_message(locale))?;
+            starting.keep();
+            Ok(session)
         })
     }
 
@@ -227,7 +229,7 @@ impl DeviceSource for AdbSource {
                 app_version: env!("CARGO_PKG_VERSION").to_owned(),
                 scrcpy_version: SERVER_VERSION.to_owned(),
                 system: system_description(),
-                language: match crate::i18n::locale() {
+                language: match i18n::locale() {
                     Locale::Es => "es",
                     Locale::En => "en",
                 }
@@ -258,7 +260,7 @@ impl DeviceSource for AdbSource {
             self.adb
                 .device_settings(&serial)
                 .await
-                .map_err(|error| error.user_message(self.locale))
+                .map_err(|error| error.user_message(i18n::locale()))
         })
     }
 
@@ -272,13 +274,13 @@ impl DeviceSource for AdbSource {
             self.adb
                 .set_device_setting(&serial, key, enabled)
                 .await
-                .map_err(|error| error.user_message(self.locale))
+                .map_err(|error| error.user_message(i18n::locale()))
         })
     }
 
     fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture {
         Box::pin(async move {
-            let locale = self.locale;
+            let locale = i18n::locale();
             self.adb
                 .install_apk(&serial, &path)
                 .await
@@ -288,7 +290,7 @@ impl DeviceSource for AdbSource {
 
     fn pair_by_qr(self: Arc<Self>, code: PairingCode) -> MessageFuture {
         Box::pin(async move {
-            let locale = self.locale;
+            let locale = i18n::locale();
             pair_by_qr(&self.adb, &code, PairingTiming::default())
                 .await
                 .map(|paired| paired.message(locale))
@@ -298,7 +300,7 @@ impl DeviceSource for AdbSource {
 
     fn disconnect(self: Arc<Self>, id: String) -> MessageFuture {
         Box::pin(async move {
-            let locale = self.locale;
+            let locale = i18n::locale();
             self.adb
                 .disconnect(&id)
                 .await
@@ -310,7 +312,7 @@ impl DeviceSource for AdbSource {
     fn use_adb(self: Arc<Self>, path: PathBuf) -> CheckFuture {
         Box::pin(async move {
             if !AdbCli::verify_executable(&path).await {
-                return Err(Msg::NotAdb.text(self.locale));
+                return Err(Msg::NotAdb.text(i18n::locale()));
             }
             self.adb.set_custom_path(Some(path.clone()));
             self.settings.update(|settings| {
@@ -336,7 +338,7 @@ mod tests {
             adb_path: Some(adb.to_string_lossy().into_owned()),
             ..Settings::default()
         });
-        let source = AdbSource::with_settings(Locale::Es, settings);
+        let source = AdbSource::with_settings(settings);
         let found = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap()

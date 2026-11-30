@@ -9,12 +9,12 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use tokio::process::Command;
 
+use super::device::is_wifi_device_id;
 use super::device::{
     parse_adb_devices_output, parse_mdns_services, AndroidDevice, DeviceSettingKey, DeviceSettings,
     DeviceStatus, MdnsService,
 };
 use super::device_name::{device_name_shell_command, friendly_model_name, parse_device_name};
-use super::pairing::is_wifi_device_id;
 use super::path::{resolve_adb_path, PathEnv};
 use crate::error::AdbError;
 use crate::lock;

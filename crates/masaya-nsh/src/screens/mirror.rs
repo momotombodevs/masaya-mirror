@@ -28,53 +28,66 @@ use crate::screens::ui::{self, Problem};
 use crate::settings::SettingsHub;
 use crate::source::{AdbSource, DeviceSource};
 use crate::state::{MirrorKind, MirrorView};
-use crate::windows::{OpenMirrors, WindowEvent};
+use crate::windows::{MirrorRequest, OpenMirrors, PhoneRef, WindowEvent};
 
-/// The phone a mirror window shows.
+/// The window a mirror screen is the root of, as its [`MirrorRequest`] asked for it. Flat: NSH
+/// props are plain values.
 #[derive(Clone, PartialEq, Props)]
 pub struct MirrorWindowProps {
     pub serial: String,
-    /// The phone's name, which titles the window.
     pub label: String,
-    /// The window's generation ([`crate::windows::MirrorRequest`]), so closing it from the
-    /// screen never closes a newer window of the same phone.
     pub generation: u64,
 }
 
-/// A mirror window's root: the phone of `serial`, through adb.
+impl From<MirrorRequest> for MirrorWindowProps {
+    fn from(request: MirrorRequest) -> Self {
+        let MirrorRequest {
+            phone: PhoneRef { serial, label },
+            generation,
+        } = request;
+        Self {
+            serial,
+            label,
+            generation,
+        }
+    }
+}
+
+/// A mirror window's root: its phone, through adb.
 #[component]
 pub fn MirrorWindow(props: MirrorWindowProps) -> impl IntoElement {
-    let source: Arc<dyn DeviceSource> = Arc::new(AdbSource::new(i18n::locale()));
+    let source: Arc<dyn DeviceSource> = Arc::new(AdbSource::default());
     let MirrorWindowProps {
         serial,
         label,
         generation,
     } = props;
-    mirror_screen(
-        source,
-        serial,
-        label,
-        OpenMirrors::global().clone(),
+    let window = MirrorRequest {
+        phone: PhoneRef { serial, label },
         generation,
-    )
+    };
+    mirror_screen(source, window, OpenMirrors::global().clone())
 }
 
 /// The native view that shows the video (registered by `main.rs` on macOS).
 pub const MIRROR_COMPONENT: &str = "masaya.mirror";
 
-/// The mirror of `serial` (`label` names it to the screen reader), in the window `mirrors` made
-/// under `generation`: the screen hears that window's events (full screen, the menu's actions),
-/// tells it whether the video runs, and closes it with its Close buttons.
+/// The mirror of `window`'s phone (its label names it to the screen reader), in the window
+/// `mirrors` made under `window`'s generation: the screen hears that window's events (full
+/// screen, the menu's actions), tells it whether the video runs, and closes it with its Close
+/// buttons.
 ///
 /// While the video shows, Escape goes to the phone as Back; without it (connecting, failed, gave
 /// up) Escape closes the window. The window's close button and `⌘W` close it too.
 pub fn mirror_screen(
     source: Arc<dyn DeviceSource>,
-    serial: String,
-    label: String,
+    window: MirrorRequest,
     mirrors: OpenMirrors,
-    generation: u64,
 ) -> impl IntoElement {
+    let MirrorRequest {
+        phone: PhoneRef { serial, label },
+        generation,
+    } = window;
     let opener: Opener<ScrcpySession> = {
         let source = source.clone();
         Rc::new(move |serial| source.clone().start_mirror(serial))
@@ -114,7 +127,7 @@ pub fn mirror_screen(
     let recordings = Recordings::new(status);
     {
         let recordings = recordings.clone();
-        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
+        effect(move || recordings.follow_session(state.with(MirrorView::key).as_ref()));
     }
     let installer = Installer::new(source.clone(), serial.clone(), status);
     let busy = {

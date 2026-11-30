@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
-use masaya_core::adb::pairing::is_wifi_device_id;
+use masaya_core::adb::device::is_wifi_device_id;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
 use crate::i18n::{self, Key, t};
+use crate::mirror::sink::SessionKey;
 use crate::source::{DevicesResult, LoadError};
 
 /// The mirror screen's state.
@@ -16,7 +17,7 @@ pub enum MirrorView {
     Failed(String),
     /// The video shows in the view registered under `key` ([`crate::mirror::sink`]).
     Running {
-        key: String,
+        key: SessionKey,
         width: u32,
         height: u32,
     },
@@ -49,7 +50,7 @@ impl MirrorView {
         }
     }
 
-    pub fn key(&self) -> Option<String> {
+    pub fn key(&self) -> Option<SessionKey> {
         match self {
             Self::Running { key, .. } => Some(key.clone()),
             _ => None,

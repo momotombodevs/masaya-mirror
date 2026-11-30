@@ -168,7 +168,7 @@ pub fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
                 return None;
             }
             let kind = parse_mdns_kind(service)?;
-            super::pairing::is_wifi_device_id(address).then(|| MdnsService {
+            is_wifi_device_id(address).then(|| MdnsService {
                 name: name.to_owned(),
                 kind,
                 address: address.to_owned(),
@@ -177,9 +177,42 @@ pub fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
         .collect()
 }
 
+/// A device id adb gives a phone connected over the network (`host:port`), the only kind
+/// `adb disconnect` takes.
+pub fn is_wifi_device_id(id: &str) -> bool {
+    let Some((host, port)) = id.rsplit_once(':') else {
+        return false;
+    };
+    let mut host_bytes = host.bytes();
+    host_bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && host_bytes.all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        && (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_network_ids_count_as_wifi() {
+        for id in ["192.168.1.5:5555", "adb-R5CT.local:37123", "phone-1:1"] {
+            assert!(is_wifi_device_id(id), "{id}");
+        }
+        for id in [
+            "R5CT20ABCDE",
+            "emulator-5554",
+            "192.168.1.5:",
+            ":5555",
+            "-host:5555",
+            "host:123456",
+            "host:55a5",
+            "[fe80::1]:5555",
+            "a b:5555",
+        ] {
+            assert!(!is_wifi_device_id(id), "{id}");
+        }
+    }
 
     #[test]
     fn parses_a_long_listing() {

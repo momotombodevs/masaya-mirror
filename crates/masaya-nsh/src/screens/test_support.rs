@@ -7,6 +7,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use nsh_testing::Headless;
 
+use crate::lock::LockExt;
 use crate::screens::overlays::StatusLine;
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -14,9 +15,7 @@ static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Held while a test's engine runs; clears what the last test's status line showed.
 pub(crate) fn one_at_a_time() -> MutexGuard<'static, ()> {
-    let guard = ONE_AT_A_TIME
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = ONE_AT_A_TIME.lock_ok();
     SHOWN.lock().unwrap().clear();
     guard
 }

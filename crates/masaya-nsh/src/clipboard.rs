@@ -9,13 +9,11 @@
 //! Text an app marks as private (a password manager's) is never pushed on its own: only a paste
 //! the user presses sends it.
 
-use std::sync::MutexGuard;
-
 use masaya_core::scrcpy::ControlMessage;
-use masaya_core::scrcpy::control::MAX_CLIPBOARD_BYTES;
+use masaya_core::scrcpy::control::{MAX_CLIPBOARD_BYTES, key_action};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::input::android::{KEY_DOWN, keycode, meta};
+use crate::input::android::{keycode, meta};
 use crate::lock::LockExt;
 use crate::mirror::control::InputBatch;
 use crate::mirror::sink::SharedClipboard;
@@ -97,10 +95,6 @@ impl ClipboardSync {
     }
 }
 
-fn lock(guard: &SharedClipboard) -> MutexGuard<'_, ClipboardSync> {
-    guard.lock_ok()
-}
-
 /// Queues `batch`; a batch that does not go may have carried the phone's new clipboard, so the
 /// guard forgets it.
 fn deliver(
@@ -111,7 +105,7 @@ fn deliver(
     if input.send(batch).is_err()
         && let Some(guard) = guard
     {
-        lock(guard).forget();
+        guard.lock_ok().forget();
     }
 }
 
@@ -126,7 +120,7 @@ pub fn offer(
     let Some(mac) = mac().filter(|mac| shareable(&mac.types)) else {
         return;
     };
-    if let Some(message) = lock(guard).to_phone(mac.text) {
+    if let Some(message) = guard.lock_ok().to_phone(mac.text) {
         deliver(input, Some(guard), vec![message]);
     }
 }
@@ -147,13 +141,13 @@ pub fn send(
             messages.retain(|message| !is_command_v(message));
             if pressed
                 && let Some(mac) = mac()
-                && let Some(message) = lock(guard).paste_on_phone(mac.text)
+                && let Some(message) = guard.lock_ok().paste_on_phone(mac.text)
             {
                 messages.insert(0, message);
             }
         } else if pastes(&messages)
             && let Some(mac) = mac()
-            && let Some(message) = lock(guard).to_phone(mac.text)
+            && let Some(message) = guard.lock_ok().to_phone(mac.text)
         {
             messages.insert(0, message);
         }
@@ -168,7 +162,7 @@ fn is_v_down_with(message: &ControlMessage, modifier: u32) -> bool {
     matches!(
         message,
         ControlMessage::Key {
-            action: KEY_DOWN,
+            action: key_action::DOWN,
             key_code: keycode::V,
             meta_state,
             ..
@@ -331,8 +325,12 @@ mod tests {
         let guard = SharedClipboard::default();
         drop(sent);
         send(&input, Some(&guard), || mac("hola", &[]), paste_v());
-        assert_eq!(lock(&guard).to_phone("hola".into()), Some(set("hola")));
-        assert_eq!(lock(&guard).to_phone("hola".into()), None, "sent this time");
+        assert_eq!(guard.lock_ok().to_phone("hola".into()), Some(set("hola")));
+        assert_eq!(
+            guard.lock_ok().to_phone("hola".into()),
+            None,
+            "sent this time"
+        );
     }
 
     #[test]

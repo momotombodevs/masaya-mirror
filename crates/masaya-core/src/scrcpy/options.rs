@@ -69,6 +69,10 @@ impl Scid {
         Self::new(hasher.finish() as u32)
     }
 
+    pub const fn id(self) -> u32 {
+        self.0
+    }
+
     /// The abstract socket the server listens on: `scrcpy_` plus the id as 8 hex digits.
     pub fn socket_name(self) -> String {
         format!("scrcpy_{:08x}", self.0)

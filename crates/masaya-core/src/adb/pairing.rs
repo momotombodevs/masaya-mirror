@@ -78,19 +78,6 @@ pub fn find_connect<'a>(
         .find(|service| service.kind == MdnsKind::Connect && host_of(&service.address) == host)
 }
 
-/// A device id adb gives a phone connected over the network (`host:port`), the only kind
-/// `adb disconnect` takes.
-pub fn is_wifi_device_id(id: &str) -> bool {
-    let Some((host, port)) = id.rsplit_once(':') else {
-        return false;
-    };
-    let mut host_bytes = host.bytes();
-    host_bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
-        && host_bytes.all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        && (1..=5).contains(&port.len())
-        && port.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// The adb commands a pairing needs, so the flow runs against a fake in tests.
 pub trait PairingAdb {
     fn check_mdns(&self) -> impl Future<Output = Result<(), AdbError>>;
@@ -285,26 +272,6 @@ mod tests {
             Some("10.0.0.3:37123")
         );
         assert_eq!(find_connect(&services, "10.0.0.9:41000"), None);
-    }
-
-    #[test]
-    fn only_network_ids_count_as_wifi() {
-        for id in ["192.168.1.5:5555", "adb-R5CT.local:37123", "phone-1:1"] {
-            assert!(is_wifi_device_id(id), "{id}");
-        }
-        for id in [
-            "R5CT20ABCDE",
-            "emulator-5554",
-            "192.168.1.5:",
-            ":5555",
-            "-host:5555",
-            "host:123456",
-            "host:55a5",
-            "[fe80::1]:5555",
-            "a b:5555",
-        ] {
-            assert!(!is_wifi_device_id(id), "{id}");
-        }
     }
 
     struct FakeAdb {

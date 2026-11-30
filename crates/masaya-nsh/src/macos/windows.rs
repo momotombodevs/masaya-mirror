@@ -27,7 +27,7 @@ use crate::input::mapping::VideoSize;
 use crate::layout::{self, Orientation, WindowLayout, WindowNow};
 use crate::screens::mirror::{MirrorWindow, MirrorWindowProps};
 use crate::settings::SettingsHub;
-use crate::windows::{MirrorRequest, OpenMirrors, WindowEvent, WindowHost};
+use crate::windows::{MirrorRequest, OpenMirrors, PhoneRef, WindowEvent, WindowHost};
 
 /// The window's first content size, in points, until the first video sizes it to the phone
 /// ([`fit_to_video`]).
@@ -44,7 +44,7 @@ impl WindowHost for MacWindows {
             Some(mtm) => open(mtm, mirrors, request),
             None => {
                 log::error!("mirror window: the main queue ran off the main thread");
-                mirrors.closed(&request.serial, request.generation);
+                mirrors.closed(&request.phone.serial, request.generation);
             }
         });
     }
@@ -186,10 +186,9 @@ impl WindowDelegate {
 /// Makes the window of `request` and starts its view.
 fn open(mtm: MainThreadMarker, mirrors: OpenMirrors, request: MirrorRequest) {
     let MirrorRequest {
-        serial,
-        label,
+        phone: PhoneRef { serial, label },
         generation,
-    } = request;
+    } = request.clone();
     // A window of an older generation still open (it should not be): it goes first.
     let stale = WINDOWS.with(|windows| windows.borrow_mut().remove(&serial));
     if let Some(stale) = stale {
@@ -240,15 +239,8 @@ fn open(mtm: MainThreadMarker, mirrors: OpenMirrors, request: MirrorRequest) {
     let delegate = WindowDelegate::new(mtm, serial.clone(), generation);
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
-    let root = {
-        let (serial, label) = (serial.clone(), label);
-        Root::new::<MirrorWindow>(move || MirrorWindowProps {
-            serial: serial.clone(),
-            label: label.clone(),
-            generation,
-        })
-        .app_id(crate::APP_ID)
-    };
+    let root = Root::new::<MirrorWindow>(move || MirrorWindowProps::from(request.clone()))
+        .app_id(crate::APP_ID);
     view.load(App::Rust(root));
 
     place(&window);

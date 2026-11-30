@@ -6,7 +6,7 @@ use masaya_core::scrcpy::ControlMessage;
 
 use crate::input::android::keycode;
 use crate::input::events::key_press;
-use crate::mirror::sink::Registry;
+use crate::mirror::sink::{Registry, SessionKey};
 
 /// A button of the phone the bars press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,7 @@ pub struct NotSent;
 
 /// Queues `action` on the input channel of the session of `key`, behind whatever the video sent
 /// before it. Never blocks.
-pub fn send(registry: &Registry, key: &str, action: PhoneAction) -> Result<(), NotSent> {
+pub fn send(registry: &Registry, key: &SessionKey, action: PhoneAction) -> Result<(), NotSent> {
     let input = registry.input(key).ok_or(NotSent)?;
     // One item: nothing the video sends from the main thread can land between a key's down and
     // up.
@@ -74,13 +74,15 @@ mod tests {
 
     use super::*;
     use crate::mirror::control::InputBatch;
+    use crate::mirror::sink::new_key;
 
-    fn registry_with_input() -> (Registry, UnboundedReceiver<InputBatch>) {
+    fn registry_with_input() -> (Registry, SessionKey, UnboundedReceiver<InputBatch>) {
         let registry = Registry::default();
-        registry.open("k");
+        let key = new_key("k");
+        registry.open(&key);
         let (tx, rx) = unbounded_channel();
-        registry.set_input("k", tx);
-        (registry, rx)
+        registry.set_input(&key, tx);
+        (registry, key, rx)
     }
 
     fn drain(rx: &mut UnboundedReceiver<InputBatch>) -> Vec<InputBatch> {
@@ -106,8 +108,8 @@ mod tests {
             (DeviceKey::VolumeDown, 25),
             (DeviceKey::Power, 26),
         ] {
-            let (registry, mut rx) = registry_with_input();
-            send(&registry, "k", PhoneAction::Key(device_key)).unwrap();
+            let (registry, k, mut rx) = registry_with_input();
+            send(&registry, &k, PhoneAction::Key(device_key)).unwrap();
             // One batch: down and up arrive together.
             assert_eq!(
                 drain(&mut rx),
@@ -119,30 +121,33 @@ mod tests {
 
     #[test]
     fn rotate_sends_scrcpys_rotate() {
-        let (registry, mut rx) = registry_with_input();
-        send(&registry, "k", PhoneAction::Rotate).unwrap();
+        let (registry, k, mut rx) = registry_with_input();
+        send(&registry, &k, PhoneAction::Rotate).unwrap();
         assert_eq!(drain(&mut rx), [vec![ControlMessage::Rotate]]);
     }
 
     #[test]
     fn actions_queue_behind_the_input_already_sent() {
-        let (registry, mut rx) = registry_with_input();
+        let (registry, k, mut rx) = registry_with_input();
         let text = ControlMessage::Text { text: "a".into() };
         registry
-            .input("k")
+            .input(&k)
             .unwrap()
             .send(vec![text.clone()])
             .unwrap();
-        send(&registry, "k", PhoneAction::Rotate).unwrap();
+        send(&registry, &k, PhoneAction::Rotate).unwrap();
         assert_eq!(drain(&mut rx), [vec![text], vec![ControlMessage::Rotate]]);
     }
 
     #[test]
     fn nothing_is_sent_without_a_session() {
-        let (registry, rx) = registry_with_input();
-        assert_eq!(send(&registry, "other", PhoneAction::Rotate), Err(NotSent));
+        let (registry, k, rx) = registry_with_input();
+        assert_eq!(
+            send(&registry, &new_key("other"), PhoneAction::Rotate),
+            Err(NotSent)
+        );
         drop(rx);
         // The session's task is gone: its channel is closed.
-        assert_eq!(send(&registry, "k", PhoneAction::Rotate), Err(NotSent));
+        assert_eq!(send(&registry, &k, PhoneAction::Rotate), Err(NotSent));
     }
 }

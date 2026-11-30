@@ -59,7 +59,7 @@ fn components(components: &nsh_platform_macos::Components) {
 /// ([`screens::mirror::MirrorWindow`]).
 #[component]
 pub fn App() -> impl IntoElement {
-    let source: Arc<dyn source::DeviceSource> = Arc::new(AdbSource::new(i18n::locale()));
+    let source: Arc<dyn source::DeviceSource> = Arc::new(AdbSource::default());
     let mirrors = OpenMirrors::global().clone();
     shell(source, mirrors, store::REFRESH_EVERY)
 }

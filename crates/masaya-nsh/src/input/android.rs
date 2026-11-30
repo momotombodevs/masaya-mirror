@@ -1,5 +1,5 @@
-//! Android's numbers that scrcpy's control messages carry as they are: `KeyEvent` key codes,
-//! actions and meta-state bits, and `MotionEvent` actions.
+//! Android's `KeyEvent` key codes and meta-state bits, which scrcpy's control messages carry as
+//! they are. The key and motion actions are `masaya_core::scrcpy::control`'s.
 
 /// `KeyEvent.KEYCODE_*`.
 pub mod keycode {
@@ -35,12 +35,3 @@ pub mod meta {
     /// `META_META_ON`, `META_META_LEFT_ON` and `META_META_RIGHT_ON`: ⌘ on the Mac.
     pub const ANY_META: u32 = 0x70000;
 }
-
-/// `KeyEvent.ACTION_DOWN` and `ACTION_UP`.
-pub const KEY_DOWN: u8 = 0;
-pub const KEY_UP: u8 = 1;
-
-/// `MotionEvent.ACTION_DOWN`, `ACTION_UP` and `ACTION_MOVE`.
-pub const MOTION_DOWN: u8 = 0;
-pub const MOTION_UP: u8 = 1;
-pub const MOTION_MOVE: u8 = 2;

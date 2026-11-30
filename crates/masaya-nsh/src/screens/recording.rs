@@ -17,7 +17,7 @@ use crate::macos::gif::GifWriter;
 use crate::macos::mp4::Mp4Writer;
 use crate::macos::recorder::{self, Recorded, Recorder, Writer, save_in_background};
 use crate::media::{End, Saved, stamp_now};
-use crate::mirror::sink::{self, RecordSink};
+use crate::mirror::sink::{self, RecordSink, SessionKey};
 use crate::screens::capture::ask_where;
 use crate::screens::overlays::StatusLine;
 use crate::settings::{RecordingFormat, SettingsHub};
@@ -45,7 +45,7 @@ fn status_after_stop(saved: Saved, why: End) -> Option<StopStatus> {
 /// The recording running, fed by the session of `key`.
 struct Active {
     id: u64,
-    key: String,
+    key: SessionKey,
     saved: Saved,
     recorder: Arc<Recorder>,
     /// Taken by the stop that saves it; still here when the window closes.
@@ -124,7 +124,7 @@ impl Recordings {
     }
 
     /// Stops the recording running, or starts one of the session of `key` as `format`.
-    pub fn toggle(&self, key: Option<String>, format: RecordingFormat) {
+    pub fn toggle(&self, key: Option<SessionKey>, format: RecordingFormat) {
         if self.active.borrow().is_some() {
             return self.stop(End::Stopped);
         }
@@ -135,18 +135,18 @@ impl Recordings {
 
     /// The session shown is `key` now (`None` while there is none): a recording of another one
     /// ends.
-    pub fn follow_session(&self, key: Option<&str>) {
+    pub fn follow_session(&self, key: Option<&SessionKey>) {
         let other = self
             .active
             .borrow()
             .as_ref()
-            .is_some_and(|active| Some(active.key.as_str()) != key);
+            .is_some_and(|active| Some(&active.key) != key);
         if other {
             self.stop(End::Gone);
         }
     }
 
-    fn start(&self, key: String, format: RecordingFormat) {
+    fn start(&self, key: SessionKey, format: RecordingFormat) {
         let (saved, writer): (Saved, Box<dyn Writer>) = match format {
             RecordingFormat::Video => (
                 Saved::Video,
@@ -281,7 +281,7 @@ mod tests {
     use crate::settings::test_dir::TempDir;
     use crate::test_support::{PPS, SPS, h264, keyframe};
 
-    static KEY: Mutex<String> = Mutex::new(String::new());
+    static KEY: Mutex<Option<SessionKey>> = Mutex::new(None);
     static FORMAT: Mutex<RecordingFormat> = Mutex::new(RecordingFormat::Video);
     const RECORD: &str = "Grabar (prueba)";
     const DROP_STREAM: &str = "Cortar (prueba)";
@@ -302,7 +302,7 @@ mod tests {
                             button()
                                 .on_press(move || {
                                     let key = KEY.lock().unwrap().clone();
-                                    recordings.toggle(Some(key), *FORMAT.lock().unwrap())
+                                    recordings.toggle(key, *FORMAT.lock().unwrap())
                                 })
                                 .child(text(RECORD)),
                         )
@@ -320,29 +320,39 @@ mod tests {
             )
     }
 
-    fn start(key: &str, format: RecordingFormat) -> (Headless, std::sync::MutexGuard<'static, ()>) {
-        let started = start_without_frames(key, format);
-        sink::registry().frame(key, keyframe(0));
+    fn start(
+        serial: &str,
+        format: RecordingFormat,
+    ) -> (Headless, std::sync::MutexGuard<'static, ()>) {
+        let started = start_without_frames(serial, format);
+        sink::registry().frame(&test_key(), keyframe(0));
         started
     }
 
+    /// The key of the session the test screen records.
+    fn test_key() -> SessionKey {
+        KEY.lock().unwrap().clone().expect("a test started")
+    }
+
     fn start_without_frames(
-        key: &str,
+        serial: &str,
         format: RecordingFormat,
     ) -> (Headless, std::sync::MutexGuard<'static, ()>) {
         let guard = one_at_a_time();
-        *KEY.lock().unwrap() = key.to_owned();
+        let key = sink::new_key(serial);
+        sink::registry().open(&key);
+        sink::registry().configure(&key, &h264(&[SPS, PPS]));
+        *KEY.lock().unwrap() = Some(key);
         *FORMAT.lock().unwrap() = format;
-        sink::registry().open(key);
-        sink::registry().configure(key, &h264(&[SPS, PPS]));
         let mut app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();
         app.wait_for(RECORD).unwrap();
         (app, guard)
     }
 
-    fn pump_frames_after_the_start(key: &str) {
+    fn pump_frames_after_the_start() {
+        let key = test_key();
         for index in 1..=5 {
-            sink::registry().frame(key, keyframe(index * 33_333));
+            sink::registry().frame(&key, keyframe(index * 33_333));
         }
     }
 
@@ -352,14 +362,14 @@ mod tests {
 
     #[test]
     fn a_stopped_recording_is_saved_where_the_user_says_even_of_a_still_screen() {
-        let (mut app, _guard) = start("recording-test#stop", RecordingFormat::Video);
+        let (mut app, _guard) = start("recording-test-stop", RecordingFormat::Video);
         let dir = TempDir::new("recording");
         let moving = dir.path().join("moving.mp4");
         app.on_pick_save_path(Some(moving.clone())).unwrap();
         app.press(RECORD).unwrap();
         app.wait_for("grabando true").unwrap();
         assert!(shown().contains(&t(Key::Recording).to_owned()));
-        pump_frames_after_the_start("recording-test#stop");
+        pump_frames_after_the_start();
         app.press(RECORD).unwrap();
         wait_for_status(&mut app, t(Key::VideoSaved));
         assert!(is_mp4(&moving));
@@ -377,13 +387,13 @@ mod tests {
 
     #[test]
     fn a_gif_is_made_then_saved() {
-        let (mut app, _guard) = start("recording-test#gif", RecordingFormat::Gif);
+        let (mut app, _guard) = start("recording-test-gif", RecordingFormat::Gif);
         let dir = TempDir::new("recording");
         let target = dir.path().join("mine.gif");
         app.on_pick_save_path(Some(target.clone())).unwrap();
         app.press(RECORD).unwrap();
         app.wait_for("grabando true").unwrap();
-        pump_frames_after_the_start("recording-test#gif");
+        pump_frames_after_the_start();
         app.press(RECORD).unwrap();
         wait_for_status(&mut app, t(Key::GifSaved));
         let shown = shown();
@@ -395,7 +405,7 @@ mod tests {
 
     #[test]
     fn a_recording_of_a_stream_that_never_showed_a_frame_says_so_and_saves_nothing() {
-        let (mut app, _guard) = start_without_frames("recording-test#empty", RecordingFormat::Gif);
+        let (mut app, _guard) = start_without_frames("recording-test-empty", RecordingFormat::Gif);
         let dir = TempDir::new("recording");
         app.on_pick_save_path(Some(dir.path().join("never.gif")))
             .unwrap();
@@ -424,12 +434,12 @@ mod tests {
 
     #[test]
     fn the_stream_dropping_ends_the_recording_and_saves_it() {
-        let (mut app, _guard) = start("recording-test#drop", RecordingFormat::Video);
+        let (mut app, _guard) = start("recording-test-drop", RecordingFormat::Video);
         let dir = TempDir::new("recording");
         let target = dir.path().join("dropped.mp4");
         app.on_pick_save_path(Some(target.clone())).unwrap();
         app.press(RECORD).unwrap();
-        pump_frames_after_the_start("recording-test#drop");
+        pump_frames_after_the_start();
         app.press(DROP_STREAM).unwrap();
         wait_for_status(&mut app, t(Key::VideoSaved));
         assert!(is_mp4(&target));
@@ -437,13 +447,13 @@ mod tests {
 
     #[test]
     fn a_window_closed_while_recording_saves_it_in_the_last_folder() {
-        let (mut app, _guard) = start("recording-test#close", RecordingFormat::Video);
+        let (mut app, _guard) = start("recording-test-close", RecordingFormat::Video);
         let dir = TempDir::new("recording");
         let folder = dir.path().to_string_lossy().into_owned();
         SettingsHub::global().update(|settings| settings.save_directory = Some(folder));
         app.press(RECORD).unwrap();
         app.wait_for("grabando true").unwrap();
-        pump_frames_after_the_start("recording-test#close");
+        pump_frames_after_the_start();
         app.press(CLOSE).unwrap();
         app.wait_for_gone("grabando", Duration::from_secs(5))
             .unwrap();

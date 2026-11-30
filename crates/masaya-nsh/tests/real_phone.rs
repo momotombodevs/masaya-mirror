@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use masaya_core::Locale;
+use masaya_core::adb::AdbServer;
+use masaya_core::scrcpy::options::Scid;
 use masaya_core::scrcpy::{VideoCodec, VideoCodecId};
 use masaya_nsh::input::events::{Geometry, InputEvent, InputTranslator};
 use masaya_nsh::input::mapping::{VideoSize, ViewSize};
@@ -24,9 +25,10 @@ use masaya_nsh::macos::recorder::{self, Recorded};
 use masaya_nsh::mirror::codec::{CodecConfig, hevc_supported};
 use masaya_nsh::mirror::control::forward_in_order;
 use masaya_nsh::mirror::gop::Frame;
+use masaya_nsh::mirror::leftovers::{self, Ledger};
 use masaya_nsh::mirror::pump::pump;
-use masaya_nsh::mirror::sink::{FrameSink, RecordSink, Registry};
-use masaya_nsh::settings::{Settings, SettingsHub};
+use masaya_nsh::mirror::sink::{FrameSink, RecordSink, Registry, new_key};
+use masaya_nsh::settings::{SETTINGS_PATH_ENV, Settings, SettingsHub};
 use masaya_nsh::source::{AdbSource, DeviceSource};
 use masaya_nsh::tempfiles::TempKind;
 use objc2_av_foundation::AVSampleBufferDisplayLayer;
@@ -69,7 +71,7 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
     });
 
     let report = runtime.block_on(async {
-        let source = Arc::new(AdbSource::new(Locale::Es));
+        let source = Arc::new(AdbSource::default());
         let started = Instant::now();
         let mut session = source
             .start_mirror(serial)
@@ -84,11 +86,12 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
         let reader = session.take_video().expect("a video stream");
 
         let registry = Arc::new(Registry::default());
-        registry.open("phone");
-        registry.attach("phone", counting.clone() as Arc<dyn FrameSink>);
-        let pump_registry = registry.clone();
+        let key = new_key("phone");
+        registry.open(&key);
+        registry.attach(&key, counting.clone() as Arc<dyn FrameSink>);
+        let (pump_registry, pump_key) = (registry.clone(), key.clone());
         let pumping =
-            tokio::spawn(async move { pump(reader, codec, &pump_registry, "phone").await });
+            tokio::spawn(async move { pump(reader, codec, &pump_registry, &pump_key).await });
 
         tokio::time::sleep(SETTLE).await;
         let before = counting.packets.load(Ordering::Relaxed);
@@ -148,7 +151,7 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
         let still_pumping = !pumping.is_finished();
         drop(sender);
         let _ = forwarding.await;
-        session.close();
+        leftovers::shutdown(session).await;
         pumping.abort();
         (
             start_time,
@@ -196,10 +199,7 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
     assert!(hevc_supported(), "this Mac decodes H.265 in hardware");
     let mut settings = Settings::default();
     settings.mirror.video_codec = VideoCodec::H265;
-    let source = Arc::new(AdbSource::with_settings(
-        Locale::Es,
-        SettingsHub::in_memory(settings),
-    ));
+    let source = Arc::new(AdbSource::with_settings(SettingsHub::in_memory(settings)));
     let runtime = tokio::runtime::Runtime::new().expect("a runtime");
     // SAFETY: plain object creation; the layer is never shown.
     let layer = unsafe { AVSampleBufferDisplayLayer::new() };
@@ -215,21 +215,22 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
         let codec = session.video.codec;
         let reader = session.take_video().expect("a video stream");
         let registry = Arc::new(Registry::default());
-        registry.open("phone");
-        registry.attach("phone", sink.clone() as Arc<dyn FrameSink>);
+        let key = new_key("phone");
+        registry.open(&key);
+        registry.attach(&key, sink.clone() as Arc<dyn FrameSink>);
         registry
-            .record("phone", recording.recorder.clone() as Arc<dyn RecordSink>)
+            .record(&key, recording.recorder.clone() as Arc<dyn RecordSink>)
             .expect("the session is open");
-        let pump_registry = registry.clone();
+        let (pump_registry, pump_key) = (registry.clone(), key.clone());
         let pumping =
-            tokio::spawn(async move { pump(reader, codec, &pump_registry, "phone").await });
+            tokio::spawn(async move { pump(reader, codec, &pump_registry, &pump_key).await });
         tokio::time::sleep(SETTLE + WATCH).await;
 
-        let snapshot = registry.snapshot("phone").expect("a keyframe arrived");
+        let snapshot = registry.snapshot(&key).expect("a keyframe arrived");
         let png = screenshot(&snapshot).map_err(|error| format!("{error:?}"));
         recording.recorder.close();
         let recorded = recording.finished.await.expect("the recording finished");
-        session.close();
+        leftovers::shutdown(session).await;
         pumping.abort();
         (codec, png, recorded)
     });
@@ -250,4 +251,97 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
     let mp4 = std::fs::read(&path).expect("the mp4");
     std::fs::remove_file(&path).ok();
     assert!(mp4.windows(4).any(|window| window == b"hvc1"));
+}
+
+/// Set only in the child process that
+/// [`a_server_left_by_a_killed_app_is_stopped_on_its_phones_next_start`] starts and kills.
+const LEFTOVER_CHILD_ENV: &str = "MASAYA_TEST_LEFTOVER_CHILD";
+
+/// The app that gets killed: starts a mirror and waits. A no-op unless the leftover test runs it.
+#[test]
+#[ignore = "run as a child process by the leftover test"]
+fn leftover_child_starts_a_mirror_and_waits_to_be_killed() {
+    if std::env::var_os(LEFTOVER_CHILD_ENV).is_none() {
+        return;
+    }
+    assert!(
+        std::env::var_os(SETTINGS_PATH_ENV).is_some(),
+        "the parent's isolated settings"
+    );
+    let serial = std::env::var("MASAYA_TEST_SERIAL").expect("the parent's serial");
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let _session = Arc::new(AdbSource::default())
+            .start_mirror(serial)
+            .await
+            .expect("the mirror starts");
+        std::future::pending::<()>().await;
+    });
+}
+
+#[test]
+#[ignore = "needs a phone: set MASAYA_TEST_SERIAL"]
+fn a_server_left_by_a_killed_app_is_stopped_on_its_phones_next_start() {
+    common::isolate();
+    let Ok(serial) = std::env::var("MASAYA_TEST_SERIAL") else {
+        panic!("set MASAYA_TEST_SERIAL to the phone's serial (adb get-serialno)");
+    };
+    let ledger = Ledger::app().expect("the isolated settings have a folder");
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    let adb = AdbServer::default();
+    let runs = |scid: Scid| {
+        let command = format!("pgrep -f '[s]cid={:x} ' || true", scid.id());
+        let output = runtime
+            .block_on(adb.shell(&serial, &command))
+            .expect("adb shell");
+        !output.trim().is_empty()
+    };
+
+    let mut child = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .args([
+            "--exact",
+            "leftover_child_starts_a_mirror_and_waits_to_be_killed",
+            "--ignored",
+        ])
+        .env(LEFTOVER_CHILD_ENV, "1")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("the child starts");
+    let owner = child.id();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let left = loop {
+        let entry = ledger
+            .entries()
+            .into_iter()
+            .find(|entry| entry.owner == owner);
+        if let Some(entry) = entry.filter(|entry| runs(entry.scid)) {
+            break entry.scid;
+        }
+        assert!(Instant::now() < deadline, "the child's server never ran");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    child.kill().expect("kill -9");
+    child.wait().expect("the child ended");
+    std::thread::sleep(Duration::from_secs(1));
+    let survived = runs(left);
+
+    let session = runtime
+        .block_on(Arc::new(AdbSource::default()).start_mirror(serial.clone()))
+        .expect("the next mirror starts");
+    let entries = ledger.entries();
+    let still_runs = runs(left);
+    let started = session.scid;
+    let new_runs = runs(started);
+    runtime.block_on(leftovers::shutdown(session));
+    eprintln!("the killed app's server outlived its app: {survived}");
+    assert!(
+        !entries.iter().any(|entry| entry.owner == owner),
+        "the killed app's entry was dropped: {entries:?}"
+    );
+    assert!(!still_runs, "the killed app's server was stopped");
+    assert!(new_runs, "the new session's server runs");
+    assert!(
+        !ledger.entries().iter().any(|entry| entry.scid == started),
+        "the closed session's entry went"
+    );
 }

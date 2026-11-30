@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use masaya_core::scrcpy::ControlMessage;
-use masaya_core::scrcpy::control::MAX_TEXT_BYTES;
+use masaya_core::scrcpy::control::{MAX_TEXT_BYTES, key_action, motion};
 
-use super::android::{KEY_DOWN, KEY_UP, MOTION_DOWN, MOTION_MOVE, MOTION_UP, keycode};
+use super::android::keycode;
 use super::keys::{self, KeyAction, Modifiers};
 use super::mapping::{self, VideoSize, ViewSize};
 use super::scroll;
@@ -129,7 +129,10 @@ fn key(action: u8, key_code: u32, meta_state: u32, repeat: u32) -> ControlMessag
 
 /// A key down and up: the right and middle buttons, and the toolbar's device keys.
 pub fn key_press(key_code: u32) -> Vec<ControlMessage> {
-    vec![key(KEY_DOWN, key_code, 0, 0), key(KEY_UP, key_code, 0, 0)]
+    vec![
+        key(key_action::DOWN, key_code, 0, 0),
+        key(key_action::UP, key_code, 0, 0),
+    ]
 }
 
 /// Text in pieces scrcpy accepts (at most [`MAX_TEXT_BYTES`] each), cut between characters.
@@ -168,7 +171,7 @@ impl InputTranslator {
             InputEvent::MouseDown { x, y } => match map(x, y, false) {
                 Some(point) => {
                     self.pressed = Some((point, geometry.video));
-                    vec![touch(MOTION_DOWN, point, geometry.video, 1.0)]
+                    vec![touch(motion::DOWN, point, geometry.video, 1.0)]
                 }
                 // A press on a letterbox bar is not a touch.
                 None => Vec::new(),
@@ -176,14 +179,14 @@ impl InputTranslator {
             InputEvent::MouseDragged { x, y } if self.pressed.is_some() => match map(x, y, true) {
                 Some(point) => {
                     self.pressed = Some((point, geometry.video));
-                    vec![touch(MOTION_MOVE, point, geometry.video, 1.0)]
+                    vec![touch(motion::MOVE, point, geometry.video, 1.0)]
                 }
                 None => Vec::new(),
             },
             InputEvent::MouseUp { x, y } if self.pressed.is_some() => {
                 let last = self.pressed.take();
                 match map(x, y, true).or(last.map(|(point, _)| point)) {
-                    Some(point) => vec![touch(MOTION_UP, point, geometry.video, 0.0)],
+                    Some(point) => vec![touch(motion::UP, point, geometry.video, 0.0)],
                     None => Vec::new(),
                 }
             }
@@ -251,7 +254,12 @@ impl InputTranslator {
                 meta_state,
             }) => {
                 self.held.insert(key_code, (android, meta_state));
-                KeyDown::Send(vec![key(KEY_DOWN, android, meta_state, u32::from(repeat))])
+                KeyDown::Send(vec![key(
+                    key_action::DOWN,
+                    android,
+                    meta_state,
+                    u32::from(repeat),
+                )])
             }
             // Text, or a dead key (no characters yet): the input system decides.
             Some(KeyAction::Text(_)) | None => {
@@ -267,7 +275,7 @@ impl InputTranslator {
             return Vec::new();
         }
         match self.held.remove(&key_code) {
-            Some((android, meta_state)) => vec![key(KEY_UP, android, meta_state, 0)],
+            Some((android, meta_state)) => vec![key(key_action::UP, android, meta_state, 0)],
             None => Vec::new(),
         }
     }
@@ -279,7 +287,7 @@ impl InputTranslator {
         let mut messages: Vec<ControlMessage> = self
             .pressed
             .take()
-            .map(|(point, video)| touch(MOTION_UP, point, video, 0.0))
+            .map(|(point, video)| touch(motion::UP, point, video, 0.0))
             .into_iter()
             .collect();
         let mut held: Vec<_> = self.held.drain().collect();
@@ -287,7 +295,7 @@ impl InputTranslator {
         self.composed.clear();
         messages.extend(
             held.into_iter()
-                .map(|(_, (android, meta_state))| key(KEY_UP, android, meta_state, 0)),
+                .map(|(_, (android, meta_state))| key(key_action::UP, android, meta_state, 0)),
         );
         messages
     }
@@ -325,7 +333,7 @@ mod tests {
             },
             GEOMETRY,
         );
-        assert_eq!(down, [touch_at(MOTION_DOWN, 540, 0, 1.0)]);
+        assert_eq!(down, [touch_at(motion::DOWN, 540, 0, 1.0)]);
         let up = input.translate(
             &InputEvent::MouseUp {
                 x: 500.0,
@@ -333,7 +341,7 @@ mod tests {
             },
             GEOMETRY,
         );
-        assert_eq!(up, [touch_at(MOTION_UP, 540, 0, 0.0)]);
+        assert_eq!(up, [touch_at(motion::UP, 540, 0, 0.0)]);
     }
 
     #[test]
@@ -341,9 +349,9 @@ mod tests {
         let mut input = InputTranslator::default();
         input.translate(&InputEvent::MouseDown { x: 500.0, y: 500.0 }, GEOMETRY);
         let moved = input.translate(&InputEvent::MouseDragged { x: 50.0, y: 500.0 }, GEOMETRY);
-        assert_eq!(moved, [touch_at(MOTION_MOVE, -540, 1200, 1.0)]);
+        assert_eq!(moved, [touch_at(motion::MOVE, -540, 1200, 1.0)]);
         let up = input.translate(&InputEvent::MouseUp { x: 50.0, y: 500.0 }, GEOMETRY);
-        assert_eq!(up, [touch_at(MOTION_UP, -540, 1200, 0.0)]);
+        assert_eq!(up, [touch_at(motion::UP, -540, 1200, 0.0)]);
         // After the lift, drags are not touches.
         assert!(
             input
@@ -377,11 +385,11 @@ mod tests {
         let mut input = InputTranslator::default();
         assert_eq!(
             input.translate(&InputEvent::RightMouseDown, GEOMETRY),
-            [key(KEY_DOWN, 4, 0, 0), key(KEY_UP, 4, 0, 0)]
+            [key(key_action::DOWN, 4, 0, 0), key(key_action::UP, 4, 0, 0)]
         );
         assert_eq!(
             input.translate(&InputEvent::OtherMouseDown, GEOMETRY),
-            [key(KEY_DOWN, 3, 0, 0), key(KEY_UP, 3, 0, 0)]
+            [key(key_action::DOWN, 3, 0, 0), key(key_action::UP, 3, 0, 0)]
         );
     }
 
@@ -437,11 +445,11 @@ mod tests {
         // Return: a key code, down then up.
         assert_eq!(
             input.translate(&key_event(true, 0x24, "\r", 0), GEOMETRY),
-            [key(KEY_DOWN, 66, 0, 0)]
+            [key(key_action::DOWN, 66, 0, 0)]
         );
         assert_eq!(
             input.translate(&key_event(false, 0x24, "\r", 0), GEOMETRY),
-            [key(KEY_UP, 66, 0, 0)]
+            [key(key_action::UP, 66, 0, 0)]
         );
         // "a": composed by the input system, whose `insertText:` sends the text.
         assert_eq!(input.key_down(0x00, "a", 0, false), KeyDown::Compose);
@@ -461,7 +469,7 @@ mod tests {
         let mut input = InputTranslator::default();
         assert_eq!(
             input.key_down(0x08, "c", 1 << 20, false),
-            KeyDown::Send(vec![key(KEY_DOWN, 31, 0x30000, 0)])
+            KeyDown::Send(vec![key(key_action::DOWN, 31, 0x30000, 0)])
         );
     }
 
@@ -489,9 +497,9 @@ mod tests {
         assert_eq!(
             input.release_all(),
             [
-                touch_at(MOTION_UP, 780, 1200, 0.0),
-                key(KEY_UP, 67, 0, 0),
-                key(KEY_UP, 19, 0, 0)
+                touch_at(motion::UP, 780, 1200, 0.0),
+                key(key_action::UP, 67, 0, 0),
+                key(key_action::UP, 19, 0, 0)
             ]
         );
         assert!(input.release_all().is_empty());
