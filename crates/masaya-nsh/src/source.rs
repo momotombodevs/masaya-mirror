@@ -196,6 +196,28 @@ impl DeviceSource for AdbSource {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn the_adb_the_user_picked_is_the_one_that_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("masaya-source-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let adb = dir.join("adb");
+        std::fs::write(&adb, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = SettingsHub::in_memory(Settings {
+            adb_path: Some(adb.to_string_lossy().into_owned()),
+            ..Settings::default()
+        });
+        let source = AdbSource::with_settings(Locale::Es, settings);
+        let found = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(source.adb.executable_path());
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(found, Some(adb));
+    }
+
     #[test]
     fn a_missing_adb_keeps_its_code() {
         let error = LoadError::from_adb(&AdbError::NotFound, Locale::Es);

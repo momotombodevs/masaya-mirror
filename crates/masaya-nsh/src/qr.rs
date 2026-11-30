@@ -9,7 +9,7 @@ pub struct QrModules {
 }
 
 /// Light modules this wide surround the code, so scanners find its edges on any background.
-const QUIET_ZONE: usize = 2;
+const QUIET_ZONE: usize = 4;
 
 impl QrModules {
     /// The grid of an 8-bit grayscale bitmap with one pixel per module: dark below half
@@ -78,8 +78,8 @@ mod tests {
         let modules = QrModules::from_luma(2, 2, 2, &[0, 255, 255, 0]).unwrap();
         let svg = modules.svg();
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
-        assert!(svg.contains(r#"viewBox="0 0 6 6""#));
-        assert!(svg.contains(r#"d="M2 2h1v1h-1zM3 3h1v1h-1z""#));
+        assert!(svg.contains(r#"viewBox="0 0 10 10""#));
+        assert!(svg.contains(r#"d="M4 4h1v1h-1zM5 5h1v1h-1z""#));
         assert!(svg.contains("#ffffff") && svg.contains("#000000"));
     }
 }

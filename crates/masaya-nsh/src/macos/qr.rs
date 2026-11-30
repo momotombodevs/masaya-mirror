@@ -6,6 +6,7 @@ use std::ptr::NonNull;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2_core_foundation::{CGRect, CGSize};
 use objc2_core_image::{CIContext, CIFilter, kCIFormatL8};
 use objc2_foundation::{NSData, NSDictionary, NSString};
 
@@ -58,7 +59,7 @@ pub fn qr_modules(payload: &str) -> Option<QrModules> {
             &image,
             NonNull::new_unchecked(pixels.as_mut_ptr().cast::<c_void>()),
             width as isize,
-            extent,
+            CGRect::new(extent.origin, CGSize::new(width as f64, height as f64)),
             kCIFormatL8,
             None,
         );

@@ -4,6 +4,7 @@ pub mod mirror;
 pub mod toolbar;
 pub mod wifi;
 
+use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
 use crate::settings::{Settings, SettingsHub};
@@ -21,4 +22,18 @@ pub fn live_settings(hub: &SettingsHub) -> Signal<Settings> {
         }
     });
     settings
+}
+
+/// A bordered button for the action next to the main one.
+pub fn secondary_button(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
+    button()
+        .on_press(on_press)
+        .px_4()
+        .py_2()
+        .rounded(move || theme().radius)
+        .border_1()
+        .border_color(move || theme().border)
+        .active(|s| s.opacity(0.6))
+        .child(text(label).text_color(move || theme().foreground))
+        .into_element()
 }

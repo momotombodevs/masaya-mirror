@@ -6,29 +6,69 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use masaya_core::Msg;
 use masaya_core::adb::pairing::PairingCode;
 use nsh_base::{button, theme};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use tokio::task::AbortHandle;
 
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
+use crate::screens::secondary_button;
 use crate::source::DeviceSource;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pairing {
-    Idle,
-    /// The QR (an SVG document) shows and the phone has not paired yet.
-    Waiting {
-        qr: String,
-    },
-}
 
 /// How the last pairing ended, under the panel's action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Done(String),
+    Cancelled,
     Failed(String),
+}
+
+impl Outcome {
+    fn text(&self) -> String {
+        match self {
+            Self::Done(message) | Self::Failed(message) => message.clone(),
+            Self::Cancelled => t(Key::WifiCancelled).to_owned(),
+        }
+    }
+}
+
+/// The one pairing that may run: a stale one neither shows its result nor touches the
+/// current one's task.
+#[derive(Clone, Default)]
+struct CurrentPairing {
+    generation: Rc<Cell<u64>>,
+    task: Rc<RefCell<Option<AbortHandle>>>,
+}
+
+impl CurrentPairing {
+    fn stop(&self) -> u64 {
+        let next = self.generation.get().wrapping_add(1);
+        self.generation.set(next);
+        if let Some(task) = self.task.borrow_mut().take() {
+            task.abort();
+        }
+        next
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation.get() == generation
+    }
+
+    fn run(&self, generation: u64, task: AbortHandle) {
+        if self.is_current(generation) {
+            *self.task.borrow_mut() = Some(task);
+        } else {
+            task.abort();
+        }
+    }
+
+    fn finished(&self, generation: u64) {
+        if self.is_current(generation) {
+            self.task.borrow_mut().take();
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -50,21 +90,15 @@ pub fn wifi_panel(
     on_paired: Rc<dyn Fn()>,
     on_close: Rc<dyn Fn()>,
 ) -> impl IntoElement {
-    let pairing = signal(Pairing::Idle);
+    let qr_to_scan = signal(None::<String>);
     let outcome = signal(None::<Outcome>);
-    let in_flight: Rc<RefCell<Option<AbortHandle>>> = Rc::new(RefCell::new(None));
-    // Bumped by each start and cancel: a pairing whose generation passed is dropped.
-    let generation = Rc::new(Cell::new(0u64));
-    let cancel_in_flight = {
-        let (in_flight, generation) = (in_flight.clone(), generation.clone());
-        move || {
-            generation.set(generation.get().wrapping_add(1));
-            if let Some(handle) = in_flight.borrow_mut().take() {
-                handle.abort();
-            }
-        }
-    };
-    cleanup(cancel_in_flight.clone());
+    let current = CurrentPairing::default();
+    {
+        let current = current.clone();
+        cleanup(move || {
+            current.stop();
+        });
+    }
     {
         let on_close = on_close.clone();
         on_key("escape", move |_| on_close());
@@ -72,60 +106,56 @@ pub fn wifi_panel(
 
     let owner = Owner::current();
     let start = {
-        let (in_flight, generation) = (in_flight.clone(), generation.clone());
+        let current = current.clone();
         move || {
-            generation.set(generation.get().wrapping_add(1));
-            let mine = generation.get();
+            let mine = current.stop();
             outcome.set(None);
-            let Some((code, qr)) = new_pairing() else {
+            let Some((code, svg)) = new_pairing() else {
                 outcome.set(Some(Outcome::Failed(t(Key::WifiQrFailed).to_owned())));
                 return;
             };
-            pairing.set(Pairing::Waiting { qr });
+            qr_to_scan.set(Some(svg));
             announce_for_accessibility(t(Key::WifiWaiting).to_owned());
             let pair = source.clone().pair_by_qr(code);
-            let (in_flight, generation, on_paired) =
-                (in_flight.clone(), generation.clone(), on_paired.clone());
+            let (current, on_paired) = (current.clone(), on_paired.clone());
             owner.run(|| {
                 spawn(async move {
-                    if generation.get() != mine {
+                    if !current.is_current(mine) {
                         return;
                     }
-                    let handle = background(pair);
-                    *in_flight.borrow_mut() = Some(handle.abort_handle());
-                    let joined = handle.await;
-                    in_flight.borrow_mut().take();
-                    if generation.get() != mine {
+                    let task = background(pair);
+                    current.run(mine, task.abort_handle());
+                    let joined = task.await;
+                    if !current.is_current(mine) {
                         return;
                     }
+                    current.finished(mine);
                     let ended = match joined {
                         Ok(Ok(message)) => {
                             on_paired();
                             Outcome::Done(message)
                         }
                         Ok(Err(message)) => Outcome::Failed(message),
-                        Err(error) if error.is_cancelled() => return,
                         Err(error) => {
                             log::error!("wifi pairing task failed: {error}");
-                            Outcome::Failed(t(Key::WifiCancelled).to_owned())
+                            Outcome::Failed(Msg::AdbUnknown.text(i18n::locale()))
                         }
                     };
-                    announce_for_accessibility(match &ended {
-                        Outcome::Done(message) | Outcome::Failed(message) => message.clone(),
-                    });
-                    pairing.set(Pairing::Idle);
+                    announce_for_accessibility(ended.text());
+                    qr_to_scan.set(None);
                     outcome.set(Some(ended));
                 })
             });
         }
     };
     let cancel = move || {
-        cancel_in_flight();
-        pairing.set(Pairing::Idle);
-        outcome.set(Some(Outcome::Done(t(Key::WifiCancelled).to_owned())));
+        current.stop();
+        qr_to_scan.set(None);
+        announce_for_accessibility(Outcome::Cancelled.text());
+        outcome.set(Some(Outcome::Cancelled));
     };
 
-    let waiting = computed(move || matches!(pairing.get(), Pairing::Waiting { .. }));
+    let waiting = computed(move || qr_to_scan.with(Option::is_some));
     view()
         .absolute()
         .inset_0()
@@ -154,7 +184,8 @@ pub fn wifi_panel(
                 )
                 .child(dynamic(move || {
                     if waiting.get() {
-                        waiting_for_phone(pairing, cancel.clone()).into_element()
+                        let svg = qr_to_scan.get_untracked().unwrap_or_default();
+                        waiting_for_phone(&svg, cancel.clone()).into_element()
                     } else {
                         intro(start.clone()).into_element()
                     }
@@ -190,16 +221,12 @@ fn intro(start: impl Fn() + 'static) -> impl IntoElement {
         )
 }
 
-fn waiting_for_phone(pairing: Signal<Pairing>, cancel: impl Fn() + 'static) -> impl IntoElement {
-    let qr = pairing.with_untracked(|pairing| match pairing {
-        Pairing::Waiting { qr } => qr.clone(),
-        Pairing::Idle => String::new(),
-    });
+fn waiting_for_phone(qr: &str, cancel: impl Fn() + 'static) -> impl IntoElement {
     view()
         .gap_3()
         .child(
             view().items_center().child(
-                svg(ImageSrc::svg_markup(&qr))
+                svg(ImageSrc::svg_markup(qr))
                     .role(AccessibilityRole::Image)
                     .label(t(Key::WifiQrLabel))
                     .w(px(176.0))
@@ -229,34 +256,55 @@ fn step(words: &'static str) -> impl IntoElement {
         .text_color(move || theme().card_foreground)
 }
 
+/// Announced when it changes (`wifi_panel` does), so it has no alert role of its own.
 fn outcome_line(outcome: Signal<Option<Outcome>>) -> impl IntoElement {
-    let failed = move || outcome.with(|outcome| matches!(outcome, Some(Outcome::Failed(_))));
-    text(move || {
-        outcome.with(|outcome| match outcome {
-            Some(Outcome::Done(message) | Outcome::Failed(message)) => message.clone(),
-            None => String::new(),
+    text(move || outcome.with(|outcome| outcome.as_ref().map(Outcome::text).unwrap_or_default()))
+        .text_size(px(13.0))
+        .text_color(move || {
+            let theme = theme();
+            outcome.with(|outcome| match outcome {
+                Some(Outcome::Failed(_)) => theme.destructive,
+                Some(Outcome::Done(_)) => theme.color("success").unwrap_or(theme.chart_2),
+                Some(Outcome::Cancelled) | None => theme.muted_foreground,
+            })
         })
-    })
-    .role(AccessibilityRole::Alert)
-    .text_size(px(13.0))
-    .text_color(move || {
-        let theme = theme();
-        if failed() {
-            theme.destructive
-        } else {
-            theme.color("success").unwrap_or(theme.chart_2)
-        }
-    })
 }
 
-fn secondary_button(label: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    button()
-        .on_press(on_press)
-        .px_4()
-        .py_2()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .active(|s| s.opacity(0.6))
-        .child(text(label).text_color(move || theme().foreground))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task() -> AbortHandle {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(async { tokio::spawn(std::future::pending::<()>()).abort_handle() })
+    }
+
+    #[test]
+    fn a_stale_pairing_cannot_drop_the_current_ones_task() {
+        let current = CurrentPairing::default();
+        let first = current.stop();
+        current.run(first, task());
+        let second = current.stop();
+        current.run(second, task());
+        current.finished(first);
+        assert!(
+            current.task.borrow().is_some(),
+            "the second pairing stays cancellable"
+        );
+        current.finished(second);
+        assert!(current.task.borrow().is_none());
+    }
+
+    #[test]
+    fn a_task_that_starts_after_a_stop_is_aborted_at_once() {
+        let current = CurrentPairing::default();
+        let first = current.stop();
+        current.stop();
+        let late = task();
+        current.run(first, late.clone());
+        assert!(current.task.borrow().is_none());
+        assert!(late.is_finished() || !current.is_current(first));
+    }
 }

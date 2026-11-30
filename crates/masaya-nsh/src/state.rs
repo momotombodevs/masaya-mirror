@@ -85,7 +85,7 @@ pub enum Connection {
 impl Connection {
     /// From the id adb lists: `host:port` over the network, `emulator-<port>` for an emulator.
     pub fn of(id: &str) -> Self {
-        if is_wifi_device_id(id) {
+        if is_wifi_device_id(id) || is_mdns_device_id(id) || is_ipv6_device_id(id) {
             Self::Wifi
         } else if id
             .strip_prefix("emulator-")
@@ -104,6 +104,20 @@ impl Connection {
             Self::Emulator => t(Key::ConnectionEmulator),
         }
     }
+}
+
+/// The serial adb gives a phone it connected to on its own after a pairing
+/// (`adb-<serial>-<suffix>._adb-tls-connect._tcp`).
+fn is_mdns_device_id(id: &str) -> bool {
+    id.strip_suffix("._adb-tls-connect._tcp")
+        .is_some_and(|name| name.starts_with("adb-"))
+}
+
+fn is_ipv6_device_id(id: &str) -> bool {
+    id.starts_with('[')
+        && id
+            .rsplit_once("]:")
+            .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// One phone in the list, ready to show.
@@ -135,9 +149,10 @@ impl DeviceRow {
         Connection::of(&self.id)
     }
 
-    /// Only a phone on the network can be disconnected; it can be in any state.
+    /// Only a phone adb connected to by `host:port` can be disconnected, in any state: `adb
+    /// disconnect` takes an address.
     pub fn disconnectable(&self) -> bool {
-        self.connection() == Connection::Wifi
+        is_wifi_device_id(&self.id)
     }
 
     /// What the user can do about a phone that cannot be opened.
@@ -327,6 +342,12 @@ mod tests {
     fn the_id_tells_how_a_phone_is_connected() {
         assert_eq!(Connection::of("192.168.1.5:5555"), Connection::Wifi);
         assert_eq!(Connection::of("adb-R5CT.local:37123"), Connection::Wifi);
+        assert_eq!(
+            Connection::of("adb-R5CT20ABCDE-Xp2K9q._adb-tls-connect._tcp"),
+            Connection::Wifi
+        );
+        assert_eq!(Connection::of("[fe80::1]:5555"), Connection::Wifi);
+        assert_eq!(Connection::of("[fe80::1]:"), Connection::Usb);
         assert_eq!(Connection::of("emulator-5554"), Connection::Emulator);
         assert_eq!(Connection::of("emulator-"), Connection::Usb);
         assert_eq!(Connection::of("R5CT20ABCDE"), Connection::Usb);

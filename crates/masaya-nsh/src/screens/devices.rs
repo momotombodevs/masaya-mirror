@@ -12,13 +12,13 @@ use nsh_core::prelude::*;
 
 use crate::copy;
 use crate::i18n::{Key, t};
+use crate::screens::secondary_button;
 use crate::screens::wifi::wifi_panel;
 use crate::source::DeviceSource;
 use crate::state::{DeviceRow, DevicesView, ViewKind};
 use crate::store::DevicesStore;
 
-/// Where to get adb when it is missing.
-const PLATFORM_TOOLS_URL: &str = "https://developer.android.com/tools/releases/platform-tools";
+const ADB_DOWNLOAD_URL: &str = "https://developer.android.com/tools/releases/platform-tools";
 
 /// Rows that cannot open are dimmed to this opacity.
 const UNAVAILABLE_OPACITY: f32 = 0.6;
@@ -41,21 +41,30 @@ pub fn devices_screen(
         move || store.retry()
     };
     let show_wifi = move || wifi_open.set(true);
-    // A disconnect or an adb pick that failed: what adb said, until the next try.
-    let notice = signal(None::<String>);
+    let adb_failure = signal(None::<String>);
+    let disconnecting = signal(BTreeSet::<String>::new());
     let owner = Owner::current();
     let on_disconnect: Rc<dyn Fn(String)> = {
         let (source, store) = (source.clone(), store.clone());
         Rc::new(move |id: String| {
-            notice.set(None);
+            if disconnecting.with_untracked(|ids| ids.contains(&id)) {
+                return;
+            }
+            adb_failure.set(None);
+            disconnecting.update(|ids| {
+                ids.insert(id.clone());
+            });
             let (source, store) = (source.clone(), store.clone());
             owner.run(|| {
                 spawn(async move {
-                    match background(source.disconnect(id)).await {
+                    match background(source.disconnect(id.clone())).await {
                         Ok(Ok(_)) => {}
-                        Ok(Err(message)) => notice.set(Some(message)),
+                        Ok(Err(message)) => adb_failure.set(Some(message)),
                         Err(error) => log::error!("disconnect task failed: {error}"),
                     }
+                    disconnecting.update(|ids| {
+                        ids.remove(&id);
+                    });
                     store.retry();
                 })
             });
@@ -64,7 +73,7 @@ pub fn devices_screen(
     let on_choose_adb: Rc<dyn Fn()> = {
         let (source, store) = (source.clone(), store.clone());
         Rc::new(move || {
-            notice.set(None);
+            adb_failure.set(None);
             let (source, store) = (source.clone(), store.clone());
             owner.run(|| {
                 spawn(async move {
@@ -82,7 +91,7 @@ pub fn devices_screen(
                     let Some(path) = picked else { return };
                     match background(source.use_adb(path)).await {
                         Ok(Ok(())) => store.retry(),
-                        Ok(Err(message)) => notice.set(Some(message)),
+                        Ok(Err(message)) => adb_failure.set(Some(message)),
                         Err(error) => log::error!("adb check task failed: {error}"),
                     }
                 })
@@ -108,8 +117,8 @@ pub fn devices_screen(
         .bg(move || theme().background)
         .child(header())
         .child(when(
-            move || notice.with(Option::is_some),
-            move || notice_line(notice),
+            move || adb_failure.with(Option::is_some),
+            move || failure_line(adb_failure),
         ))
         .child(dynamic(move || match kind.get() {
             ViewKind::Loading => centered().child(muted(t(Key::Loading))).into_element(),
@@ -121,7 +130,7 @@ pub fn devices_screen(
                         .flex_row()
                         .gap_2()
                         .child(action(t(Key::ConnectWifi), show_wifi))
-                        .child(secondary(t(Key::Refresh), on_retry.clone())),
+                        .child(secondary_button(t(Key::Refresh), on_retry.clone())),
                 )
                 .into_element(),
             ViewKind::Error => {
@@ -142,6 +151,7 @@ pub fn devices_screen(
                                     device_row(
                                         row,
                                         mirroring,
+                                        disconnecting,
                                         on_open.clone(),
                                         on_disconnect.clone(),
                                     )
@@ -170,9 +180,9 @@ pub fn devices_screen(
         ))
 }
 
-fn notice_line(notice: Signal<Option<String>>) -> impl IntoElement {
+fn failure_line(failure: Signal<Option<String>>) -> impl IntoElement {
     view().px_4().pt_3().child(
-        text(move || notice.with(|notice| notice.clone().unwrap_or_default()))
+        text(move || failure.with(|failure| failure.clone().unwrap_or_default()))
             .role(AccessibilityRole::Alert)
             .text_size(px(13.0))
             .text_color(move || theme().destructive),
@@ -241,10 +251,10 @@ fn error_message(
                         .justify_center()
                         .gap_2()
                         .child(action(t(Key::AdbDownload), || {
-                            drop(open_url(PLATFORM_TOOLS_URL));
+                            drop(open_url(ADB_DOWNLOAD_URL));
                         }))
-                        .child(secondary(t(Key::AdbChoose), move || on_choose_adb()))
-                        .child(secondary(t(Key::Retry), on_retry.clone())),
+                        .child(secondary_button(t(Key::AdbChoose), move || on_choose_adb()))
+                        .child(secondary_button(t(Key::Retry), on_retry.clone())),
                 )
                 .into_element()
         } else {
@@ -269,19 +279,6 @@ fn error_message(
                 .into_element()
         }
     })
-}
-
-fn secondary(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
-    button()
-        .on_press(on_press)
-        .px_4()
-        .py_2()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .active(|s| s.opacity(0.6))
-        .child(text(label).text_color(move || theme().foreground))
-        .into_element()
 }
 
 fn link(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
@@ -315,9 +312,11 @@ fn action(label: &'static str, on_press: impl Fn() + 'static) -> AnyElement {
 fn device_row(
     row: ReadSignal<DeviceRow>,
     mirroring: Signal<BTreeSet<String>>,
+    disconnecting: Signal<BTreeSet<String>>,
     on_open: Rc<dyn Fn(String, String)>,
     on_disconnect: Rc<dyn Fn(String)>,
 ) -> impl IntoElement {
+    let pending = move || row.with(|row| disconnecting.with(|ids| ids.contains(&row.id)));
     view()
         .flex_row()
         .items_center()
@@ -333,6 +332,7 @@ fn device_row(
                             row.with(|row| copy::disconnect_label(&row.label)),
                         ))
                     })
+                    .disabled(pending)
                     .on_press(move || on_disconnect(row.with_untracked(|row| row.id.clone())))
                     .flex_shrink_0()
                     .px_3()
@@ -342,6 +342,7 @@ fn device_row(
                     .border_color(move || theme().border)
                     .hover(|s| s.bg(theme().accent))
                     .active(|s| s.opacity(0.6))
+                    .disabled_style(|s| s.opacity(0.35))
                     .child(
                         text(t(Key::Disconnect))
                             .text_size(px(12.0))
@@ -351,7 +352,6 @@ fn device_row(
         ))
 }
 
-/// The row itself: pressing it opens the phone's mirror.
 fn open_button(
     row: ReadSignal<DeviceRow>,
     mirroring: Signal<BTreeSet<String>>,
@@ -443,7 +443,6 @@ fn open_button(
         ))
 }
 
-/// How the phone reaches adb: USB, Wi-Fi or an emulator.
 fn connection_chip(row: ReadSignal<DeviceRow>) -> impl IntoElement {
     view()
         .flex_shrink_0()

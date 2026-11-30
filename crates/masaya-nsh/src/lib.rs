@@ -79,15 +79,7 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
             }
         });
     }
-    // Device > Connect over Wi-Fi, from whichever window is key.
-    let wifi_open = signal(false);
-    let mut wifi_requests = mirrors.wifi_requests();
-    spawn(async move {
-        while wifi_requests.changed().await.is_ok() {
-            wifi_requests.borrow_and_update();
-            wifi_open.set(true);
-        }
-    });
+    let wifi_open = wifi_panel_open(&mirrors);
     let mirroring = signal(serials.borrow_and_update().clone());
     {
         spawn(async move {
@@ -109,4 +101,17 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
                 mirrors.open_or_focus(&id, &label);
             },
         ))
+}
+
+/// Whether the list shows its Wi-Fi panel: it opens on each Device > Connect over Wi-Fi.
+fn wifi_panel_open(mirrors: &OpenMirrors) -> Signal<bool> {
+    let open = signal(false);
+    let mut requests = mirrors.wifi_requests();
+    spawn(async move {
+        while requests.changed().await.is_ok() {
+            requests.borrow_and_update();
+            open.set(true);
+        }
+    });
+    open
 }
