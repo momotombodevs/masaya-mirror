@@ -17,7 +17,7 @@ use masaya_nsh::source::{
     CheckFuture, DeviceSettingsFuture, DeviceSource, DevicesFuture, DevicesResult, InstallFuture,
     LoadError, MessageFuture, MessageResult, MirrorFuture,
 };
-use masaya_nsh::windows::{MirrorRequest, OpenMirrors, WindowEvent, WindowHost};
+use masaya_nsh::windows::{MirrorRequest, OpenMirrors, PhoneRef, WindowEvent, WindowHost};
 use nsh_core::Command;
 use nsh_core::desktop::{DesktopCommand, WindowLevel};
 use nsh_core::prelude::*;
@@ -190,6 +190,17 @@ fn TestApp() -> impl IntoElement {
     masaya_nsh::shell(next.script, next.mirrors, REFRESH_EVERY)
 }
 
+/// The window of phone `A1`, the Pixel 8, made under `generation`.
+fn pixel_8(generation: u64) -> MirrorRequest {
+    MirrorRequest {
+        phone: PhoneRef {
+            serial: "A1".into(),
+            label: "Pixel 8".into(),
+        },
+        generation,
+    }
+}
+
 /// A mirror window's screen for phone `A1`, its window opened under generation 1, hearing its
 /// window's events as a real window's screen does.
 #[component]
@@ -198,13 +209,7 @@ fn TestMirror() -> impl IntoElement {
     let next = next.expect("the test sets a source");
     let mirrors = next.mirrors;
     mirrors.open_or_focus("A1", "Pixel 8");
-    masaya_nsh::screens::mirror::mirror_screen(
-        next.script,
-        "A1".to_owned(),
-        "Pixel 8".to_owned(),
-        mirrors,
-        1,
-    )
+    masaya_nsh::screens::mirror::mirror_screen(next.script, pixel_8(1), mirrors)
 }
 
 struct Started {
@@ -365,14 +370,7 @@ fn an_unauthorized_phone_says_what_to_do_and_an_online_one_opens_its_window_once
     );
     assert!(app.screen().shows("Moto G"));
     assert!(!app.screen().shows(t(Key::Loading)));
-    assert_eq!(
-        *started.windows.opened.lock().unwrap(),
-        [MirrorRequest {
-            serial: "A1".into(),
-            label: "Pixel 8".into(),
-            generation: 1,
-        }]
-    );
+    assert_eq!(*started.windows.opened.lock().unwrap(), [pixel_8(1)]);
 
     app.press("Pixel 8").unwrap();
     let windows = started.windows.clone();

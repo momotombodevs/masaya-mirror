@@ -15,12 +15,18 @@ use tokio::sync::watch;
 use crate::lock::LockExt;
 use crate::mirror::actions::PhoneAction;
 
+/// The phone a mirror window shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneRef {
+    pub serial: String,
+    /// The phone's name, which titles its window.
+    pub label: String,
+}
+
 /// A mirror window to make.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MirrorRequest {
-    pub serial: String,
-    /// What the window is titled: the phone's name.
-    pub label: String,
+    pub phone: PhoneRef,
     /// Tells this window's close from the close of an earlier window of the same phone.
     pub generation: u64,
 }
@@ -134,8 +140,10 @@ impl OpenMirrors {
                 Opened::New { generation } => host.open(
                     self.clone(),
                     MirrorRequest {
-                        serial: serial.to_owned(),
-                        label: label.to_owned(),
+                        phone: PhoneRef {
+                            serial: serial.to_owned(),
+                            label: label.to_owned(),
+                        },
                         generation,
                     },
                 ),
@@ -307,8 +315,10 @@ mod tests {
         assert_eq!(
             *host.opened.lock().unwrap(),
             [MirrorRequest {
-                serial: "A1".into(),
-                label: "Pixel 8".into(),
+                phone: PhoneRef {
+                    serial: "A1".into(),
+                    label: "Pixel 8".into(),
+                },
                 generation: 1
             }]
         );
