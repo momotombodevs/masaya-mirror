@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The farthest a pointer may be from the screen's origin: `masaya_core` rejects a touch past
 /// ±10 000 (its largest video dimension), and a lost up would leave the finger stuck down.
-pub const MAX_POINTER_REACH: i32 = 10_000;
+const MAX_POINTER_REACH: i32 = 10_000;
 
 /// A size in view points.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,11 +49,11 @@ impl SharedSize {
 
 /// A rectangle in view points, origin at the top left.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
 }
 
 impl Rect {
@@ -68,7 +68,7 @@ fn usable(value: f64) -> bool {
 
 /// The part of the view the video fills, centered, with its aspect ratio kept. `None` while the
 /// view or the video has no area.
-pub fn content_rect(view: ViewSize, video: VideoSize) -> Option<Rect> {
+fn content_rect(view: ViewSize, video: VideoSize) -> Option<Rect> {
     if !usable(view.width) || !usable(view.height) || video.width == 0 || video.height == 0 {
         return None;
     }
@@ -175,7 +175,6 @@ mod tests {
             map_point((500.0, 500.0), v, PHONE, true, false),
             Some((540, 1200))
         );
-        // The renderer's view-wide mapping sent the content's left edge to x 297, not 0.
         assert_eq!(
             map_point((724.9, 999.9), v, PHONE, true, false),
             Some((1079, 2399))
