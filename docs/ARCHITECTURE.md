@@ -123,6 +123,11 @@ cada paquete justo detrás del anterior, unos 40 ms por delante del reloj (más 
 lo encolado si pasa de 250 ms. Los errores de audio se registran y nunca detienen el video; el audio se
 detiene con la sesión.
 
+Si la app muere de golpe, el servidor de scrcpy puede seguir vivo en el teléfono. `mirror::leftovers`
+anota cada sesión (scid, teléfono y proceso dueño) en `scrcpy-servers.tsv`, junto a `settings.json`;
+al abrir el siguiente espejo de ese teléfono mata los servidores cuyo proceso dueño ya no existe. Nunca
+toca los de otra copia de la app que siga abierta.
+
 Un paquete malformado del teléfono es un error, nunca un panic. Aun así, `release` usa `panic = "unwind"` para
 que un panic en una tarea no cierre la app.
 
