@@ -12,10 +12,10 @@
 use std::sync::MutexGuard;
 
 use masaya_core::scrcpy::ControlMessage;
-use masaya_core::scrcpy::control::MAX_CLIPBOARD_BYTES;
+use masaya_core::scrcpy::control::{MAX_CLIPBOARD_BYTES, key_action};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::input::android::{KEY_DOWN, keycode, meta};
+use crate::input::android::{keycode, meta};
 use crate::lock::LockExt;
 use crate::mirror::control::InputBatch;
 use crate::mirror::sink::SharedClipboard;
@@ -168,7 +168,7 @@ fn is_v_down_with(message: &ControlMessage, modifier: u32) -> bool {
     matches!(
         message,
         ControlMessage::Key {
-            action: KEY_DOWN,
+            action: key_action::DOWN,
             key_code: keycode::V,
             meta_state,
             ..
