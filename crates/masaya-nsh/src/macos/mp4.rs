@@ -84,7 +84,7 @@ impl Mp4Writer {
                 Some(format.description()),
             )
         };
-        // SAFETY (the calls below): configuration of a writer and an input this thread made,
+        // SAFETY: configuration of a writer and an input this thread made, before writing starts,
         // in the order AVFoundation documents.
         unsafe { input.setExpectsMediaDataInRealTime(true) };
         if !unsafe { writer.canAddInput(&input) } {

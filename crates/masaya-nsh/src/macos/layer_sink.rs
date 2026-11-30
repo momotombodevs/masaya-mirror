@@ -181,7 +181,6 @@ impl FrameSink for LayerSink {
             }
         }
         let renderer = decoder.renderer.0.clone();
-        // SAFETY (this block): plain calls on the renderer, behind the decoder's lock.
         // After a decode error the renderer stops until flushed.
         if unsafe { renderer.status() } == AVQueuedSampleBufferRenderingStatus::Failed {
             log::warn!("mirror: the video renderer failed; flushing");
