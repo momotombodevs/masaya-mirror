@@ -69,6 +69,8 @@ pub enum Command {
     Phone(PhoneAction),
     /// Takes a screenshot of the key mirror window.
     Capture,
+    /// Shows the settings panel of the key mirror window.
+    Settings,
     /// Starts or stops recording the key mirror window.
     Record,
     Toggle(Toggle),
@@ -81,7 +83,10 @@ pub enum Command {
 impl Command {
     /// It acts on the key mirror window: disabled while the list (or nothing) is key.
     pub fn mirror_only(self) -> bool {
-        matches!(self, Self::Phone(_) | Self::Capture | Self::Record)
+        matches!(
+            self,
+            Self::Phone(_) | Self::Capture | Self::Record | Self::Settings
+        )
     }
 }
 
@@ -212,6 +217,8 @@ pub fn menu_bar() -> Vec<Menu> {
             title: None,
             entries: vec![
                 item(Key::MenuAbout, Command::About, None),
+                Separator,
+                item(Key::MenuSettings, Command::Settings, cmd(',')),
                 Separator,
                 item(Key::MenuHide, Command::Hide, cmd('h')),
                 item(Key::MenuHideOthers, Command::HideOthers, cmd_option('h')),
@@ -366,6 +373,7 @@ mod tests {
             Command::FullScreen,
             Command::Capture,
             Command::Record,
+            Command::Settings,
         ] {
             assert!(shortcut_of(command).is_some(), "{command:?}");
         }
@@ -437,7 +445,7 @@ mod tests {
                 command.mirror_only(),
                 matches!(
                     command,
-                    Command::Phone(_) | Command::Capture | Command::Record
+                    Command::Phone(_) | Command::Capture | Command::Record | Command::Settings
                 ),
                 "{title:?}"
             );

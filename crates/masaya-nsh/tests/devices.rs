@@ -9,13 +9,13 @@ use std::time::Duration;
 
 use masaya_core::ErrorCode;
 use masaya_core::adb::pairing::PairingCode;
-use masaya_core::adb::{AndroidDevice, DeviceStatus};
+use masaya_core::adb::{AndroidDevice, DeviceSettingKey, DeviceSettings, DeviceStatus};
 use masaya_nsh::i18n::{Key, t};
 use masaya_nsh::mirror::actions::PhoneAction;
 use masaya_nsh::settings::SettingsHub;
 use masaya_nsh::source::{
-    CheckFuture, DeviceSource, DevicesFuture, DevicesResult, InstallFuture, LoadError,
-    MessageFuture, MessageResult, MirrorFuture,
+    CheckFuture, DeviceSettingsFuture, DeviceSource, DevicesFuture, DevicesResult, InstallFuture,
+    LoadError, MessageFuture, MessageResult, MirrorFuture,
 };
 use masaya_nsh::windows::{MirrorRequest, OpenMirrors, WindowEvent, WindowHost};
 use nsh_core::Command;
@@ -103,6 +103,28 @@ impl DeviceSource for Script {
             self.disconnected.lock().expect("disconnected").push(id);
             Err("Sin red de prueba".to_owned())
         })
+    }
+
+    fn diagnostics(self: Arc<Self>) -> MessageFuture {
+        Box::pin(async { Ok("Masaya diagnostic report".to_owned()) })
+    }
+
+    fn device_settings(self: Arc<Self>, _serial: String) -> DeviceSettingsFuture {
+        Box::pin(async {
+            Ok(DeviceSettings {
+                show_touches: false,
+                stay_awake: true,
+            })
+        })
+    }
+
+    fn set_device_setting(
+        self: Arc<Self>,
+        _serial: String,
+        _key: DeviceSettingKey,
+        _enabled: bool,
+    ) -> CheckFuture {
+        Box::pin(async { Ok(()) })
     }
 
     fn use_adb(self: Arc<Self>, _path: std::path::PathBuf) -> CheckFuture {
@@ -724,4 +746,49 @@ fn only_wifi_phones_offer_to_disconnect_and_a_failure_says_why() {
         *source.disconnected.lock().expect("disconnected"),
         ["10.0.0.3:37123"]
     );
+}
+
+#[test]
+fn the_menu_opens_the_settings_panel_with_every_section_and_close_hides_it() {
+    let mut started = start_root(
+        Script::new(|_, _| Ok(vec![pixel()])),
+        Root::of::<TestMirror>(),
+        Key::MirrorStarting,
+    );
+    let app = &mut started.app;
+    assert!(!app.screen().shows(t(Key::SectionQuality)));
+    assert!(started.mirrors.send("A1", 1, WindowEvent::Settings));
+    app.wait_for(t(Key::SectionWindow)).unwrap();
+    for section in [Key::SectionQuality, Key::SectionDevice, Key::SectionSupport] {
+        assert!(app.screen().shows(t(section)), "{section:?}");
+    }
+    for row in [
+        Key::SettingNavigationBar,
+        Key::SettingCaptureAction,
+        Key::SettingCodec,
+        Key::SettingStayAwake,
+        Key::DiagnosticsCopy,
+        Key::ResetDefaults,
+    ] {
+        assert!(app.screen().shows(t(row)), "{row:?}");
+    }
+    // The failed mirror behind the panel has a Close button of its own.
+    let close = format!("label:{} >> {}", t(Key::SettingsTitle), t(Key::Close));
+    app.press(&close).unwrap();
+    app.wait_for_gone(t(Key::SectionQuality), Duration::from_secs(5))
+        .unwrap();
+}
+
+#[test]
+fn the_toolbar_has_a_settings_button() {
+    let mut started = start_root(
+        Script::new(|_, _| Ok(vec![pixel()])),
+        Root::of::<TestMirror>(),
+        Key::MirrorStarting,
+    );
+    let app = &mut started.app;
+    let button = format!("label:{}", t(Key::SettingsTitle));
+    assert!(app.screen().matches(&button).unwrap());
+    app.press(&button).unwrap();
+    app.wait_for(t(Key::SectionWindow)).unwrap();
 }

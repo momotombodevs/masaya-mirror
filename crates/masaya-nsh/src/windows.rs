@@ -57,6 +57,8 @@ pub enum WindowEvent {
     Capture,
     /// The menu asked to start or stop recording (the window is key).
     Record,
+    /// The menu asked for the settings panel (the window is key).
+    Settings,
 }
 
 #[derive(Default)]

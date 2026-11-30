@@ -7,8 +7,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::diagnostics::Report;
 use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
-use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice};
+use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice, DeviceSettingKey, DeviceSettings};
+use masaya_core::scrcpy::options::SERVER_VERSION;
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
 use masaya_core::{AdbError, ErrorCode, Locale, Msg};
 
@@ -69,6 +71,10 @@ pub type MessageFuture = Pin<Box<dyn Future<Output = MessageResult> + Send>>;
 /// The future of a check, `Err` with the text to show.
 pub type CheckFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 
+/// The future of reading the phone's developer options, `Err` with the text to show.
+pub type DeviceSettingsFuture =
+    Pin<Box<dyn Future<Output = Result<DeviceSettings, String>> + Send>>;
+
 pub trait DeviceSource: Send + Sync + 'static {
     /// Lists the phones. `start_server` is true on the first load and on a retry, when adb may
     /// not be running yet; the 2 s refreshes skip it.
@@ -81,6 +87,20 @@ pub trait DeviceSource: Send + Sync + 'static {
     /// Installs (or reinstalls) the APK at `path` on the phone `serial`. `path` passed
     /// [`crate::apk::check`].
     fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture;
+
+    /// The diagnostic report ([`crate::diagnostics`]): versions, adb, the phones and the log.
+    fn diagnostics(self: Arc<Self>) -> MessageFuture;
+
+    /// Reads Show touches and Stay awake on the phone `serial`.
+    fn device_settings(self: Arc<Self>, serial: String) -> DeviceSettingsFuture;
+
+    /// Turns `key` on or off on the phone `serial`.
+    fn set_device_setting(
+        self: Arc<Self>,
+        serial: String,
+        key: DeviceSettingKey,
+        enabled: bool,
+    ) -> CheckFuture;
 
     /// Waits for the phone that scans the QR of `code`, pairs with it and connects to it.
     /// Dropping the future cancels the pairing.
@@ -100,6 +120,18 @@ fn mirror_options(settings: &Settings) -> MirrorOptions {
         video_codec: VideoCodec::H264,
         ..settings.mirror_options()
     }
+}
+
+/// "macOS 15.1 aarch64", from `sw_vers`.
+fn system_description() -> String {
+    let version = std::process::Command::new("/usr/bin/sw_vers")
+        .arg("-productVersion")
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "?".to_owned());
+    format!("macOS {version} {}", std::env::consts::ARCH)
 }
 
 /// The phones adb sees, through the `adb` executable.
@@ -160,6 +192,66 @@ impl DeviceSource for AdbSource {
             )
             .await
             .map_err(|error| error.user_message(locale))
+        })
+    }
+
+    fn diagnostics(self: Arc<Self>) -> MessageFuture {
+        Box::pin(async move {
+            let home = std::env::var("HOME").unwrap_or_default();
+            let log = crate::logging::log_directory(&home)
+                .and_then(|folder| std::fs::read_to_string(folder.join("nsh.log")).ok())
+                .unwrap_or_default();
+            let report = Report {
+                generated: crate::logging::iso_utc(std::time::SystemTime::now()),
+                app_version: env!("CARGO_PKG_VERSION").to_owned(),
+                scrcpy_version: SERVER_VERSION.to_owned(),
+                system: system_description(),
+                language: match crate::i18n::locale() {
+                    Locale::Es => "es",
+                    Locale::En => "en",
+                }
+                .to_owned(),
+                adb_path: self
+                    .adb
+                    .executable_path()
+                    .await
+                    .map(|path| path.to_string_lossy().into_owned()),
+                adb_version: self
+                    .adb
+                    .version()
+                    .await
+                    .map_err(|error| error.user_message(Locale::En)),
+                devices: self
+                    .adb
+                    .list_devices()
+                    .await
+                    .map_err(|error| error.user_message(Locale::En)),
+                log,
+            };
+            Ok(report.render(&home))
+        })
+    }
+
+    fn device_settings(self: Arc<Self>, serial: String) -> DeviceSettingsFuture {
+        Box::pin(async move {
+            self.adb
+                .device_settings(&serial)
+                .await
+                .map_err(|error| error.user_message(self.adb.locale()))
+        })
+    }
+
+    fn set_device_setting(
+        self: Arc<Self>,
+        serial: String,
+        key: DeviceSettingKey,
+        enabled: bool,
+    ) -> CheckFuture {
+        Box::pin(async move {
+            self.adb
+                .set_device_setting(&serial, key, enabled)
+                .await
+                .map_err(|error| error.user_message(self.adb.locale()))
         })
     }
 
