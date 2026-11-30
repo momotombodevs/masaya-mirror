@@ -1,72 +1,89 @@
 # Masaya
 
-> Tu Android, en grande. App nativa y gratuita de macOS para ver y controlar un teléfono Android desde el Mac con mouse y teclado, y capturar y grabar lo que pasa mientras pruebas. Funciona por USB o por Wi-Fi con un código QR. Sin cuentas, anuncios, nube ni telemetría.
+> Tu Android, en grande. App nativa, ligera, gratuita y de código abierto (MIT) de macOS para duplicar y controlar un teléfono Android desde el Mac con mouse y teclado, y capturar y grabar lo que pasa mientras pruebas. Funciona por USB o por Wi-Fi con un código QR. Sin cuentas, anuncios, nube ni telemetría.
 
-Sitio: https://momotombodevs.github.io/masaya-mirror/ (español; inglés con ?lang=en)
+Sitio: https://masaya.momotombo.dev/ (español; inglés en https://masaya.momotombo.dev/?lang=en)
 Descargas: https://github.com/momotombodevs/masaya-mirror/releases/latest
-Código: https://github.com/momotombodevs/masaya-mirror
+Código: https://github.com/momotombodevs/masaya-mirror (licencia MIT)
 
-Para macOS 14 o superior con Apple Silicon, y teléfonos Android. Soporte para iPhone y iPad (iOS): próximamente.
+Para macOS 14 o superior con Apple Silicon, y teléfonos y tablets Android.
 
 ## Ventajas
 
 - Sin cuentas: ni registro ni correo.
 - Sin anuncios: ni planes de pago.
-- Sin nube: ni analítica ni telemetría.
-- Nativa: hecha en Rust para el Mac, sin Chromium ni Node.
+- Sin telemetría: ni nube ni analítica.
+- Código abierto: licencia MIT, hecha en Rust para el Mac, sin Chromium ni Node.
 
-## Hecho para probar apps en un teléfono real
+## Prueba apps en un teléfono real
 
 Ves la pantalla, la controlas y guardas lo que pasa, sin instalar ninguna app en el teléfono.
 
-- Una ventana por dispositivo: abre varios teléfonos a la vez, cada uno con su barra y su navegación (Atrás, Inicio, Apps recientes).
+- Una ventana por dispositivo: abre varios teléfonos a la vez, cada uno con su barra y su navegación (Atrás, Inicio, Apps recientes). Si se desconecta, se reconecta solo.
 - Wi-Fi con un QR: sin cable ni direcciones IP; escanea el código desde Depuración inalámbrica.
 - Captura y grabación: desde la barra o con atajos. Graba en MP4 o en GIF, y elige si cada captura se muestra, se copia o se guarda.
-- Control completo: toques, arrastre, rueda, trackpad y teclado con acentos.
-- Audio y portapapeles: oye el teléfono en el Mac y copia y pega texto entre los dos.
-- Instalar APK: arrastra el archivo a la ventana.
+- Control completo: toques, arrastre, rueda, trackpad y teclado con acentos. Clic derecho es «Atrás» y clic central, «Inicio».
+- Audio y portapapeles: oye el teléfono en el Mac y comparte el texto que copias; ⌘V lo pega en el teléfono.
+- Instalar APK: arrastra el archivo a la ventana, o elígelo desde la barra.
 - Calidad ajustable: preajustes (Equilibrada 1280 px, Alta 1920 px, Máxima 2560 px), resolución de hasta 3840 px, velocidad de datos y códec (H.264 o H.265).
+- Ajustes y diagnóstico: ⌘, abre calidad, idioma, audio, portapapeles y opciones del teléfono, y «Copiar diagnóstico» para reportar un problema.
 - Claro y oscuro: sigue el tema del sistema. En español e inglés, cambiable en vivo.
-- Privado: lo que ves y escribes se queda entre tu Mac y tu teléfono.
 
 ## En marcha en tres pasos
 
-1. Instala: descarga Masaya para macOS. Aún no está firmada, así que la primera vez macOS te pide confirmar.
-2. Activa la depuración USB: en el teléfono, Opciones de desarrollador → Depuración USB. Si falta adb, la app te ofrece descargarlo.
-3. Conecta y abre: por cable, o por Wi-Fi escaneando un QR. Haz clic en el dispositivo para ver su pantalla en una ventana.
+1. Instala Masaya: descarga el DMG de la última versión, ábrelo y arrastra Masaya a Aplicaciones.
+2. Instala adb: con Homebrew, `brew install android-platform-tools`. Si la app no lo encuentra, te lleva a la descarga oficial de Android o te deja elegir el tuyo.
+3. Conecta el teléfono: activa Opciones de desarrollador → Depuración USB. Conéctalo por cable o por Wi-Fi con un QR, y haz clic en él para abrir su ventana.
 
 ## Requisitos
 
+- Un Mac con Apple Silicon (M1 o posterior) y macOS 14 o superior. En Windows, Linux o un Mac Intel, la última versión es la v0.3.3 (https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3), que ya no recibe correcciones.
+- adb (Android platform-tools): `brew install android-platform-tools`, o la descarga oficial de Android. La app no lo incluye.
 - Un teléfono Android con Opciones de desarrollador y Depuración USB activadas.
-- adb (Android platform-tools). Si no lo tienes, la app te ofrece descargarlo o elegir el tuyo.
-- Un Mac con Apple Silicon y macOS 14 o superior. En Windows, Linux o un Mac Intel, la última versión es la v0.3.3 (https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3), que ya no recibe correcciones.
 
 ## La primera vez que la abres
 
-La app aún no está firmada, así que macOS pide confirmación una sola vez: mueve Masaya a Aplicaciones y ábrela. Si macOS la bloquea, ve a Ajustes del Sistema → Privacidad y seguridad, pulsa «Abrir igualmente» y confirma. Después se abre sin preguntar.
+Si macOS dice que no puede verificar al desarrollador, autorízala una sola vez: mueve Masaya a Aplicaciones y ábrela, ve a Ajustes del Sistema → Privacidad y seguridad, pulsa «Abrir igualmente» y confirma. Después se abre sin preguntar.
 
-## Atajos
+Para actualizar: la app no busca actualizaciones por su cuenta. Descarga el DMG nuevo desde GitHub Releases y reemplaza Masaya en Aplicaciones; tus ajustes se conservan.
+
+## Atajos del menú
+
+Funcionan aunque el video tenga el foco. Las demás teclas van al teléfono.
 
 | Acción | Atajo |
 | --- | --- |
-| Actualizar lista de dispositivos | ⌘R |
-| Captura | ⇧⌘S |
+| Capturar pantalla | ⇧⌘S |
 | Grabar o detener | ⇧⌘R |
+| Actualizar la lista de dispositivos | ⌘R |
 | Conectar por Wi-Fi | ⇧⌘W |
 | Ajustes | ⌘, |
-| Girar la pantalla | ⌘→ |
-| Subir o bajar el volumen | ⌘↑ / ⌘↓ |
+| Girar la pantalla | ⌘→ (o ⌘←) |
+| Subir el volumen | ⌘↑ |
+| Bajar el volumen | ⌘↓ |
 | Botón de encendido | ⇧⌘P |
 | Mantener encima | ⇧⌘T |
 | Pantalla completa | ⌃⌘F |
 | Ventana de dispositivos | ⌘0 |
-| «Atrás» en el teléfono | Clic derecho, o Esc con el foco en el video |
+| Cerrar la ventana | ⌘W |
+| Minimizar | ⌘M |
 
-Con el foco en el video, las demás teclas van al teléfono.
+## En la ventana del teléfono
+
+| Acción en el teléfono | En el Mac |
+| --- | --- |
+| Tocar | Clic |
+| Deslizar | Arrastrar |
+| Desplazar | Rueda o trackpad |
+| «Atrás» | Clic derecho, o Esc |
+| «Inicio» | Clic central |
+| Pegar lo copiado en el Mac | ⌘V o ⌃V (con el portapapeles compartido, activado por defecto) |
+
+Al escribir, el texto llega al teléfono con acentos y símbolos. Las flechas, Retorno, Borrar y Tab van como teclas. «Inicio» y «Recientes» también están en la barra de navegación.
 
 ## Lo que Vysor cobra, aquí viene incluido
 
-Comparación con los planes públicos de Vysor, que cambian con el tiempo; confirma en su sitio.
+Según los planes públicos de Vysor, que cambian con el tiempo: confírmalo en su sitio.
 
 - Wi-Fi: Masaya lo incluye; Vysor lo ofrece solo en Pro.
 - Calidad: Masaya es ajustable hasta 3840 px; en Vysor gratis es limitada y HD es de Pro.
@@ -75,21 +92,27 @@ Comparación con los planes públicos de Vysor, que cambian con el tiempo; confi
 
 ## Preguntas frecuentes
 
+### ¿Es gratis?
+Sí. Masaya es gratis y de código abierto, con licencia MIT: sin anuncios, sin planes de pago y sin funciones bloqueadas.
+
+### ¿Qué Mac necesito?
+Un Mac con Apple Silicon (M1 o posterior) y macOS 14 o superior. En Windows, Linux o un Mac Intel, la última versión es la v0.3.3, que ya no recibe correcciones.
+
 ### La app dice «Falta adb»
-Pulsa «Descargar platform-tools» e instálalo, o elige el adb que ya tienes con «Elegir adb…». Luego pulsa «Reintentar».
+Instálalo con `brew install android-platform-tools`, pulsa «Descargar platform-tools» para ir a la página oficial de Android, o elige el adb que ya tienes con «Elegir adb…». Luego pulsa «Reintentar».
 
 ### Mi teléfono aparece como «Sin autorizar»
 Desbloquea el teléfono y acepta el aviso «¿Permitir depuración USB?». Marca «Permitir siempre desde este equipo» para no repetirlo.
 
-### ¿Funciona con iPhone?
-Todavía no. El soporte para iPhone y iPad (iOS) está en camino. Por ahora, Masaya funciona con teléfonos y tablets Android.
-
 ### ¿Necesito cable?
-No. Puedes vincular por Wi-Fi escaneando un código QR. El teléfono y el Mac deben estar en la misma red.
+No. Puedes vincular por Wi-Fi escaneando un código QR desde Depuración inalámbrica. El teléfono y el Mac deben estar en la misma red.
+
+### ¿Funciona con iPhone?
+No. Masaya funciona con teléfonos y tablets Android.
 
 ### ¿Envía mis datos a internet?
-No. Tu pantalla, tus capturas y lo que escribes se quedan entre tu Mac y tu teléfono. La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano desde GitHub Releases.
+No. No hay cuentas, analítica ni telemetría. Tu pantalla, tus capturas y lo que escribes se quedan entre tu Mac y tu teléfono, y la app no se conecta a internet por su cuenta: las actualizaciones se descargan a mano desde GitHub Releases.
 
 ## Privacidad
 
-La app no tiene servidores propios y no envía tus datos a ninguna parte. El video y el audio viajan del teléfono al Mac por USB o por la red local. Las capturas y grabaciones se guardan solo en la carpeta que elijas. La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano desde GitHub Releases. El sitio web no carga recursos de terceros. Política completa: https://momotombodevs.github.io/masaya-mirror/privacy.html
+La app no tiene servidores propios y no envía tus datos a ninguna parte. El video y el audio viajan del teléfono al Mac por USB o por la red local. Las capturas y grabaciones se guardan solo en la carpeta que elijas. La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano desde GitHub Releases. El sitio web no carga recursos de terceros. Política completa: https://masaya.momotombo.dev/privacy.html

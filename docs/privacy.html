@@ -1,26 +1,39 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" class="no-js">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Política de privacidad — Masaya</title>
+    <title data-i18n="pv.metaTitle">Política de privacidad — Masaya</title>
     <meta
       name="description"
+      data-i18n-content="pv.metaDesc"
       content="Masaya no recopila ni envía datos personales. Todo se procesa en tu Mac."
     />
     <meta name="theme-color" content="#18181b" />
     <meta name="color-scheme" content="dark" />
     <link rel="icon" type="image/svg+xml" href="masaya-logo.svg" />
-    <link rel="canonical" href="https://momotombodevs.github.io/masaya-mirror/privacy.html" />
+    <link rel="canonical" href="https://masaya.momotombo.dev/privacy.html" />
+    <link rel="alternate" hreflang="es" href="https://masaya.momotombo.dev/privacy.html" />
+    <link rel="alternate" hreflang="en" href="https://masaya.momotombo.dev/privacy.html?lang=en" />
+    <link rel="alternate" hreflang="x-default" href="https://masaya.momotombo.dev/privacy.html" />
     <meta property="og:type" content="article" />
-    <meta property="og:url" content="https://momotombodevs.github.io/masaya-mirror/privacy.html" />
-    <meta property="og:title" content="Política de privacidad — Masaya" />
+    <meta property="og:site_name" content="Masaya" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta property="og:url" content="https://masaya.momotombo.dev/privacy.html" />
+    <meta property="og:title" data-i18n-content="pv.metaTitle" content="Política de privacidad — Masaya" />
+    <meta
+      property="og:description"
+      data-i18n-content="pv.metaDesc"
+      content="Masaya no recopila ni envía datos personales. Todo se procesa en tu Mac."
+    />
     <meta
       property="og:image"
-      content="https://momotombodevs.github.io/masaya-mirror/og-image.png"
+      content="https://masaya.momotombo.dev/og-image.png"
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="style.css?v=7" />
+    <link rel="stylesheet" href="style.css?v=8" />
+    <script src="site.js?v=8" defer></script>
   </head>
   <body>
     <svg width="0" height="0" class="d-sprite" aria-hidden="true">
@@ -29,24 +42,31 @@
       </defs>
     </svg>
 
-    <a class="d-skip" href="#contenido">Saltar al contenido</a>
+    <a class="d-skip" href="#contenido" data-i18n="nav.skip">Saltar al contenido</a>
 
     <header class="d-nav">
       <div class="d-wrap d-nav__in">
         <a class="d-brand" href="./"
           ><img src="masaya-logo.svg" alt="" width="28" height="28" />Masaya</a
         >
-        <nav class="d-links" aria-label="Principal">
-          <a href="./#funciones">Funciones</a>
+        <nav class="d-links" aria-label="Principal" data-i18n-label="nav.label">
+          <a href="./#funciones" data-i18n="nav.features">Funciones</a>
+          <a href="./#atajos" data-i18n="nav.keys">Atajos</a>
           <a href="./#vysor">Vs. Vysor</a>
+          <a href="./#ayuda" data-i18n="nav.help">Ayuda</a>
         </nav>
+        <div class="d-lang" role="group" aria-label="Idioma" data-i18n-label="nav.lang">
+          <a href="privacy.html" data-lang="es" hreflang="es" lang="es" aria-current="true">ES</a>
+          <a href="privacy.html?lang=en" data-lang="en" hreflang="en" lang="en">EN</a>
+        </div>
         <a
           class="d-btn d-btn--main d-btn--sm d-nav__dl"
           href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
+          data-i18n="nav.download"
           >Descargar</a
         >
         <details class="d-menu">
-          <summary class="d-menu__btn" aria-label="Menú">
+          <summary class="d-menu__btn" aria-label="Menú" data-i18n-label="nav.menu">
             <svg
               width="20"
               height="20"
@@ -61,15 +81,21 @@
             </svg>
           </summary>
           <div class="d-menu__panel">
-            <nav aria-label="Principal">
-              <a href="./#funciones">Funciones</a>
+            <nav aria-label="Menú principal" data-i18n-label="nav.menuLabel">
+              <a href="./#funciones" data-i18n="nav.features">Funciones</a>
+              <a href="./#atajos" data-i18n="nav.keys">Atajos</a>
               <a href="./#vysor">Vs. Vysor</a>
-              <a href="./#ayuda">Ayuda</a>
+              <a href="./#ayuda" data-i18n="nav.help">Ayuda</a>
             </nav>
             <div class="d-menu__row">
+              <div class="d-lang" role="group" aria-label="Idioma" data-i18n-label="nav.lang">
+                <a href="privacy.html" data-lang="es" hreflang="es" lang="es" aria-current="true">ES</a>
+                <a href="privacy.html?lang=en" data-lang="en" hreflang="en" lang="en">EN</a>
+              </div>
               <a
                 class="d-btn d-btn--main d-btn--sm"
                 href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
+                data-i18n="nav.download"
                 >Descargar</a
               >
             </div>
@@ -78,78 +104,78 @@
       </div>
     </header>
 
-    <main class="d-wrap d-prose" id="contenido">
-      <h1>Política de privacidad</h1>
-      <p class="d-stamp">Última actualización: 30 de noviembre de 2026.</p>
+    <main class="d-wrap d-prose" id="contenido" tabindex="-1">
+      <h1 data-i18n="pv.title">Política de privacidad</h1>
+      <p class="d-stamp" data-i18n="pv.stamp">Última actualización: 30 de noviembre de 2026.</p>
 
-      <h2>Resumen</h2>
-      <p>
+      <h2 data-i18n="pv.summary">Resumen</h2>
+      <p data-i18n="pv.summaryV">
         Masaya es una app nativa de macOS que funciona en tu Mac. No recopila, almacena en
         servidores ni comparte datos personales, y no incluye analítica ni telemetría.
       </p>
 
-      <h2>Qué se procesa y dónde</h2>
+      <h2 data-i18n="pv.what">Qué se procesa y dónde</h2>
       <ul>
-        <li>
+        <li data-i18n="pv.screen">
           <strong>Pantalla y audio del dispositivo:</strong> el video y, si lo activas, el audio
           viajan del teléfono a tu Mac por USB o por tu red local, y se muestran y reproducen en
           Masaya. No salen de tu red.
         </li>
-        <li>
+        <li data-i18n="pv.captures">
           <strong>Capturas y grabaciones:</strong> se guardan solo en la carpeta que elijas. La app
           no las sube a ningún lado.
         </li>
-        <li>
+        <li data-i18n="pv.input">
           <strong>Entrada de mouse y teclado:</strong> se envía al dispositivo conectado para
           controlarlo y no se registra.
         </li>
-        <li>
+        <li data-i18n="pv.clipboard">
           <strong>Portapapeles:</strong> si activas el portapapeles compartido, el texto que copias
           pasa entre tu Mac y el teléfono conectado. La app no lo registra.
         </li>
-        <li>
+        <li data-i18n="pv.settings">
           <strong>Ajustes y registros:</strong> idioma, calidad, carpeta de guardado y similares se
           guardan localmente en tu Mac. El registro de la app (<code>~/Library/Logs/Masaya</code>)
           también se queda en tu Mac; el informe de diagnóstico solo se copia cuando lo pides, y tú
           decides si lo compartes.
         </li>
-        <li>
+        <li data-i18n="pv.apk">
           <strong>APK:</strong> los archivos que instalas se envían directamente al dispositivo.
         </li>
       </ul>
 
-      <h2>Conexiones de red</h2>
-      <p>
+      <h2 data-i18n="pv.network">Conexiones de red</h2>
+      <p data-i18n="pv.networkV">
         La app no tiene servidores propios y no envía tus datos a ninguna parte. La conexión por
         Wi-Fi usa tu red local (descubrimiento mDNS y <code>adb</code>) entre tu Mac y tu
         teléfono. Si necesitas descargar <code>adb</code>, la app abre en tu navegador la página
         oficial de Android (developer.android.com); esa descarga ocurre entre tú y ese sitio.
       </p>
-      <p>
+      <p data-i18n="pv.updates">
         La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano
         desde GitHub Releases. GitHub, como cualquier sitio web, puede registrar la dirección IP de
         esa descarga según su propia política.
       </p>
 
-      <h2>Contenido en tu pantalla</h2>
-      <p>
+      <h2 data-i18n="pv.content">Contenido en tu pantalla</h2>
+      <p data-i18n="pv.contentV">
         Lo que muestre tu teléfono puede incluir información sensible. Las capturas y grabaciones
         también la contendrán: protégelas como cualquier otro archivo.
       </p>
 
-      <h2>Menores y terceros</h2>
-      <p>
+      <h2 data-i18n="pv.minors">Menores y terceros</h2>
+      <p data-i18n="pv.minorsV">
         La app no recopila datos, por lo que no los comparte con terceros ni los recoge de menores.
       </p>
 
-      <h2>Cambios</h2>
-      <p>
+      <h2 data-i18n="pv.changes">Cambios</h2>
+      <p data-i18n="pv.changesV">
         Si esta política cambia, actualizaremos la fecha de arriba y publicaremos la nueva versión
         en esta página.
       </p>
 
-      <h2>Contacto</h2>
-      <p>
+      <h2 data-i18n="pv.contact">Contacto</h2>
+      <p data-i18n="pv.contactV">
         Escríbenos abriendo una incidencia en
         <a href="https://github.com/momotombodevs/masaya-mirror/issues">GitHub</a>.
       </p>
@@ -194,11 +220,16 @@
               /></svg
           ></a>
         </p>
-        <nav aria-label="Pie de página">
-          <a href="./#empezar">Guía</a>
-          <a href="./#ayuda">Ayuda</a>
-          <a href="privacy.html" aria-current="page">Privacidad</a>
+        <nav aria-label="Pie de página" data-i18n-label="foot.label">
+          <a href="./#empezar" data-i18n="foot.guide">Guía</a>
+          <a href="./#ayuda" data-i18n="nav.help">Ayuda</a>
+          <a href="privacy.html" aria-current="page" data-i18n="foot.privacy">Privacidad</a>
           <a href="https://github.com/momotombodevs/masaya-mirror">GitHub</a>
+          <a
+            href="https://github.com/momotombodevs/masaya-mirror/blob/main/LICENSE"
+            data-i18n="foot.license"
+            >Licencia MIT</a
+          >
         </nav>
       </div>
     </footer>
