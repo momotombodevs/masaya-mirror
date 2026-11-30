@@ -1,27 +1,27 @@
 # Masaya
 
-> App nativa y gratuita de macOS (14 o superior, Apple Silicon) para ver y controlar un teléfono Android desde el Mac. Funciona por USB o por Wi-Fi con un código QR, captura y graba la pantalla en MP4 o GIF, reproduce el audio del teléfono y comparte el portapapeles. No usa cuentas, anuncios, nube ni telemetría.
+> App nativa, gratuita y de código abierto (MIT) de macOS (14 o superior, Apple Silicon) para duplicar y controlar un teléfono Android desde el Mac con mouse y teclado. Funciona por USB o por Wi-Fi con un código QR, captura y graba la pantalla en MP4 o GIF, reproduce el audio del teléfono y comparte el portapapeles. No usa cuentas, anuncios, nube ni telemetría.
 
-Masaya muestra la pantalla del teléfono en una ventana del Mac y permite controlarlo con mouse y teclado, sin instalar ninguna app en el teléfono. Está escrita en Rust, sin Chromium ni Node. Usa adb (Android platform-tools; si falta, la app ofrece descargarlo) y el servidor de scrcpy. Es una alternativa gratuita a Vysor. Soporte para iPhone y iPad (iOS): próximamente.
+Masaya muestra la pantalla del teléfono en una ventana del Mac y permite controlarlo con mouse y teclado, sin instalar ninguna app en el teléfono. Está escrita en Rust, sin Chromium ni Node. Usa adb (Android platform-tools: `brew install android-platform-tools`; la app no lo incluye) y el servidor de scrcpy. Es una alternativa gratuita a Vysor. Solo funciona con Android.
 
 ## Documentación
 
-- [Página principal](https://momotombodevs.github.io/masaya-mirror/): funciones, primeros pasos, requisitos, primera apertura en macOS, atajos, comparativa con Vysor y preguntas frecuentes. En español, con versión en inglés (`?lang=en`).
-- [Texto completo para LLM](https://momotombodevs.github.io/masaya-mirror/llms-full.txt): el contenido de la página en un solo archivo.
-- [Política de privacidad](https://momotombodevs.github.io/masaya-mirror/privacy.html): qué se procesa y qué conexiones hace la app.
+- [Página principal](https://masaya.momotombo.dev/): funciones, primeros pasos, requisitos, primera apertura en macOS, atajos de teclado y mouse, comparativa con Vysor y preguntas frecuentes. En español; en inglés en [?lang=en](https://masaya.momotombo.dev/?lang=en).
+- [Texto completo para LLM](https://masaya.momotombo.dev/llms-full.txt): el contenido de la página en un solo archivo.
+- [Política de privacidad](https://masaya.momotombo.dev/privacy.html): qué se procesa y qué conexiones hace la app.
 
 ## Descargas y código
 
-- [Última versión](https://github.com/momotombodevs/masaya-mirror/releases/latest): la app para macOS.
-- [Repositorio en GitHub](https://github.com/momotombodevs/masaya-mirror): código, incidencias y notas de versión.
+- [Última versión](https://github.com/momotombodevs/masaya-mirror/releases/latest): la app para macOS, en un DMG.
+- [Repositorio en GitHub](https://github.com/momotombodevs/masaya-mirror): código, incidencias y notas de versión. Licencia MIT.
 
 ## Datos clave
 
 - Sistema: macOS 14 o superior en Apple Silicon. Windows, Linux y Mac Intel ya no tienen soporte; su última versión es la [v0.3.3](https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3), que no recibe más correcciones.
 - Conexión: USB o Wi-Fi con QR (depuración inalámbrica de Android; el teléfono y el Mac en la misma red).
-- Funciones: una ventana por dispositivo, control con mouse y teclado (toques, arrastre, rueda, trackpad, acentos), captura y grabación en MP4 o GIF, audio del teléfono, portapapeles compartido, instalación de APK arrastrando el archivo, calidad ajustable con preajustes de 1280 a 2560 px y resolución de hasta 3840 px (H.264 o H.265), panel de ajustes y diagnóstico.
+- Funciones: una ventana por dispositivo, control con mouse y teclado (toques, arrastre, rueda, trackpad, acentos; clic derecho o Esc es «Atrás», clic central es «Inicio»), captura (⇧⌘S) y grabación (⇧⌘R) en MP4 o GIF, audio del teléfono, portapapeles compartido (⌘V pega en el teléfono), instalación de APK arrastrando el archivo, calidad ajustable con preajustes de 1280 a 2560 px y resolución de hasta 3840 px (H.264 o H.265), panel de ajustes (⌘,) y diagnóstico.
 - Idiomas de la app: español e inglés, cambiables en vivo. Tema claro y oscuro.
-- Precio: gratis, sin funciones bloqueadas.
+- Precio: gratis y de código abierto (MIT), sin funciones bloqueadas.
 
 ## Optional
 
