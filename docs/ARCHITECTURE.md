@@ -50,6 +50,27 @@ qué hacer si no se pueden abrir.
 `masaya_core::adb::path` busca `adb` en `ADB_PATH`, el SDK de Android (`ANDROID_HOME`, `ANDROID_SDK_ROOT`),
 las rutas habituales y el `PATH`.
 
+### Conectar por Wi-Fi
+
+`Dispositivo › Conectar por Wi-Fi…` (`⇧⌘W`) o el botón de la lista abren el panel de `screens/wifi.rs`
+sobre la lista. Al pulsar «Mostrar código QR»:
+
+1. `masaya_core::adb::pairing::PairingCode` crea un nombre `masaya-xxxxxx` y una contraseña de 12
+   caracteres con `arc4random_uniform`. La contraseña es el código de vinculación y nunca se escribe
+   en el log.
+2. `macos::qr` pide el QR de `WIFI:T:ADB;S:<nombre>;P:<contraseña>;;` a `CIQRCodeGenerator` de Core
+   Image y `qr::QrModules` lo dibuja como SVG, negro sobre blanco con cualquier tema.
+3. `pairing::pair_by_qr` comprueba `adb mdns check` y consulta `adb mdns services` cada 1,5 s,
+   hasta 120 s, buscando el servicio de vinculación con ese nombre. Luego ejecuta `adb pair`, espera
+   hasta 15 s el servicio de conexión del mismo host y ejecuta `adb connect`. Si el teléfono no lo
+   anuncia a tiempo, la vinculación queda hecha y el teléfono aparece solo en la lista.
+
+Cancelar o cerrar el panel aborta la tarea. Las filas con id `host:puerto` muestran «Wi-Fi» y un botón
+Desconectar (`adb disconnect`, que el core solo acepta para esos ids).
+
+Si falta adb, la lista ofrece descargar platform-tools, elegir un adb (se comprueba con `adb version`
+y se guarda en `adbPath` de `settings.json`) o reintentar. `AdbSource` usa ese adb al arrancar.
+
 ### Abrir un espejo
 
 1. `screens/mirror.rs` arranca la sesión: `masaya_core::scrcpy::session` sube `scrcpy-server.jar`
