@@ -3,15 +3,18 @@
 # build/icon.png, scrcpy-server, LICENSE and THIRD-PARTY-NOTICES.md. Signs it with the hardened
 # runtime and build/Masaya.entitlements, with a Developer ID identity or ad hoc without one.
 #
-#   scripts/bundle-macos.sh [--release | --debug] [--sign "Developer ID Application: …"] [--notarize] [--dmg]
+#   scripts/bundle-macos.sh [--release | --debug] [--no-build] [--sign "Developer ID Application: …"] [--notarize] [--dmg]
 #
 #   --release    the default: cargo's release profile.
 #   --debug      the debug profile, for a quicker local build.
-#   --sign ID    signs with this identity (from `security find-identity -v -p codesigning`).
+#   --no-build   uses the binary and the jar already there (CI builds before the secrets load).
+#   --sign ID    signs with this identity (from `security find-identity -v -p codesigning`). With
+#                APPLE_TEAM_ID set, the signature's team must be that one.
 #   --dmg        also makes target/bundle/Masaya-<version>-arm64.dmg: the app and a link to
 #                /Applications, signed with ID when given.
-#   --notarize   needs --sign. Notarizes and staples the app, and the DMG with --dmg. Credentials:
-#                NOTARY_PROFILE (a `xcrun notarytool store-credentials` keychain profile), or
+#   --notarize   needs --sign. Notarizes and staples the app, and the DMG with --dmg, and checks
+#                that Gatekeeper accepts them. Credentials: NOTARY_PROFILE (a `xcrun notarytool
+#                store-credentials` profile, in NOTARY_KEYCHAIN if not the default keychain), or
 #                APPLE_ID, APPLE_TEAM_ID and APPLE_APP_PASSWORD (an app-specific password).
 set -eu
 
@@ -22,7 +25,7 @@ APP="${BUNDLE_DIR}/Masaya.app"
 ENTITLEMENTS="${ROOT}/build/Masaya.entitlements"
 
 usage() {
-  sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
+  sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0" >&2
   exit "${1:-2}"
 }
 
@@ -35,10 +38,12 @@ profile=release
 identity=""
 notarize=false
 dmg=false
+build=true
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --release) profile=release ;;
     --debug) profile=debug ;;
+    --no-build) build=false ;;
     --sign)
       [ "$#" -ge 2 ] && [ -n "$2" ] || usage
       identity="$2"
@@ -73,13 +78,16 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-sh "${ROOT}/scripts/setup-scrcpy.sh"
-
-if [ "$profile" = release ]; then
-  cargo build --release --locked -p masaya-nsh --manifest-path "${ROOT}/Cargo.toml"
-else
-  cargo build --locked -p masaya-nsh --manifest-path "${ROOT}/Cargo.toml"
+if [ "$build" = true ]; then
+  sh "${ROOT}/scripts/setup-scrcpy.sh"
+  if [ "$profile" = release ]; then
+    cargo build --release --locked -p masaya-nsh --manifest-path "${ROOT}/Cargo.toml"
+  else
+    cargo build --locked -p masaya-nsh --manifest-path "${ROOT}/Cargo.toml"
+  fi
 fi
+[ -x "${TARGET_DIR}/${profile}/masaya-nsh" ] || fail "no ${TARGET_DIR}/${profile}/masaya-nsh: build it first."
+[ -f "${ROOT}/resources/scrcpy-server/scrcpy-server.jar" ] || fail "no scrcpy-server.jar: run scripts/setup-scrcpy.sh."
 
 echo "Bundling ${APP} (${version}, ${profile})..."
 rm -rf "$APP"
@@ -159,8 +167,18 @@ else
 fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 
+# A keychain can hold more than one Developer ID: the signature must be the expected team's.
+check_team() {
+  [ -n "$identity" ] && [ -n "${APPLE_TEAM_ID:-}" ] || return 0
+  team="$(codesign --display --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+  [ "$team" = "$APPLE_TEAM_ID" ] || fail "$1 is signed by team '${team}', not APPLE_TEAM_ID '${APPLE_TEAM_ID}'."
+}
+check_team "$APP"
+
 notarytool() {
-  if [ -n "${NOTARY_PROFILE:-}" ]; then
+  if [ -n "${NOTARY_PROFILE:-}" ] && [ -n "${NOTARY_KEYCHAIN:-}" ]; then
+    xcrun notarytool "$@" --keychain-profile "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN"
+  elif [ -n "${NOTARY_PROFILE:-}" ]; then
     xcrun notarytool "$@" --keychain-profile "$NOTARY_PROFILE"
   else
     xcrun notarytool "$@" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
@@ -185,6 +203,7 @@ if [ "$notarize" = true ]; then
   notarize "${work}/Masaya.zip"
   xcrun stapler staple "$APP"
   xcrun stapler validate "$APP"
+  spctl --assess --type execute --verbose=2 "$APP"
 fi
 
 if [ "$dmg" = true ]; then
@@ -197,12 +216,14 @@ if [ "$dmg" = true ]; then
   hdiutil create -volname Masaya -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$DMG"
   if [ -n "$identity" ]; then
     codesign --force --timestamp --sign "$identity" "$DMG"
+    check_team "$DMG"
   fi
   hdiutil verify "$DMG"
   if [ "$notarize" = true ]; then
     notarize "$DMG"
     xcrun stapler staple "$DMG"
     xcrun stapler validate "$DMG"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
   fi
   echo "DMG ready at ${DMG}"
 fi
