@@ -15,4 +15,5 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }

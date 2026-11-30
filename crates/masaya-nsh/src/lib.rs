@@ -16,6 +16,8 @@ pub mod macos;
 pub mod media;
 pub(crate) mod menu;
 pub mod mirror;
+#[cfg(test)]
+mod proptests;
 pub(crate) mod qr;
 pub(crate) mod reconnect;
 pub mod screens;

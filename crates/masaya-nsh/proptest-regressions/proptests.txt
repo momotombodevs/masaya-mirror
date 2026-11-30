@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e7b885d179a952de9675a41bf5f75545fee08a42d25f65d8359f228ee8fc91f4 # shrinks to settings = Settings { mirror: MirrorSettings { max_size: 256, video_bit_rate: 1000000, video_codec: H264 }, navigation_bar: false, always_on_top: false, show_clicks: false, capture_action: Preview, recording_format: Video, audio: false, clipboard_sync: false, language: System, adb_path: None, save_directory: None, extra: {"a": Array [Number(-265359076.66673306)]} }
+cc 13f907378a78086a5898d27f0c09bc82c4c408dcd4450ca8a34edaf9d217bf48 # shrinks to settings = Settings { mirror: MirrorSettings { max_size: 256, video_bit_rate: 1000000, video_codec: H264 }, navigation_bar: false, always_on_top: false, show_clicks: false, capture_action: Preview, recording_format: Video, audio: false, clipboard_sync: false, language: System, adb_path: None, save_directory: None, extra: {"a": Array [Number(208580397.13688266)]} }, field = 0, bad = Null
+cc 53f22fc6078649cbbba51d414f51b136361bc9f18a9f8fa2a6763408656b78a0 # shrinks to settings = Settings { mirror: MirrorSettings { max_size: 256, video_bit_rate: 1000000, video_codec: H264 }, navigation_bar: false, always_on_top: false, show_clicks: false, capture_action: Preview, recording_format: Video, audio: false, clipboard_sync: false, language: System, adb_path: None, save_directory: None, extra: {"a": Array [Number(-965021349.4987329)]} }

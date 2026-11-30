@@ -11,6 +11,8 @@ pub mod i18n;
 pub mod scrcpy;
 
 #[cfg(test)]
+mod proptests;
+#[cfg(test)]
 mod testing;
 
 pub use error::AdbError;
