@@ -34,7 +34,7 @@ use crate::mirror::codec::CodecConfig;
 use crate::mirror::sink::Snapshot;
 
 /// Decodes one stream's frames into pictures, one call at a time.
-pub struct FrameDecoder {
+pub(crate) struct FrameDecoder {
     session: CFRetained<VTDecompressionSession>,
     format: VideoFormat,
     size: (u32, u32),
@@ -47,7 +47,7 @@ pub struct FrameDecoder {
 unsafe impl Send for FrameDecoder {}
 
 /// A decoded picture, kept by the decoder's output.
-pub struct Picture(pub CFRetained<CVPixelBuffer>);
+pub(crate) struct Picture(pub CFRetained<CVPixelBuffer>);
 
 /// SAFETY: a pixel buffer the decoder is done with is only read.
 unsafe impl Send for Picture {}
@@ -55,7 +55,7 @@ unsafe impl Send for Picture {}
 impl FrameDecoder {
     /// A decoder of the stream `config` describes, giving pictures that fit `max_edge`
     /// (VideoToolbox scales them down) or at the stream's own size.
-    pub fn new(config: &CodecConfig, max_edge: Option<u32>) -> Result<Self, SampleError> {
+    pub(crate) fn new(config: &CodecConfig, max_edge: Option<u32>) -> Result<Self, SampleError> {
         let format = VideoFormat::new(config)?;
         let stream = format.size();
         let stream = (stream.width, stream.height);
@@ -97,13 +97,13 @@ impl FrameDecoder {
         })
     }
 
-    pub fn picture_size(&self) -> (u32, u32) {
+    pub(crate) fn picture_size(&self) -> (u32, u32) {
         self.size
     }
 
     /// Decodes one frame (Annex-B) presented at `pts` (microseconds): its picture, or `None`
     /// when the decoder dropped it.
-    pub fn decode(&mut self, data: &[u8], pts: u64) -> Result<Option<Picture>, SampleError> {
+    pub(crate) fn decode(&mut self, data: &[u8], pts: u64) -> Result<Option<Picture>, SampleError> {
         let sample =
             self.format
                 .sample(data, &mut self.scratch, Timing::Presented(pts_time(pts)))?;
@@ -150,7 +150,7 @@ impl Drop for FrameDecoder {
     }
 }
 
-pub fn to_cg_image(picture: &Picture) -> Result<CFRetained<CGImage>, CmError> {
+pub(crate) fn to_cg_image(picture: &Picture) -> Result<CFRetained<CGImage>, CmError> {
     coremedia::create("VTCreateCGImageFromCVPixelBuffer", |out| {
         // SAFETY: a valid pixel buffer.
         unsafe { VTCreateCGImageFromCVPixelBuffer(&picture.0, None, out) }
@@ -159,14 +159,14 @@ pub fn to_cg_image(picture: &Picture) -> Result<CFRetained<CGImage>, CmError> {
 
 /// A picture copied out of the decoder's buffer (BGRA, rows packed): holding it keeps none of
 /// VideoToolbox's buffers, which a GIF of hundreds of frames would otherwise pin.
-pub struct Bitmap {
+pub(crate) struct Bitmap {
     width: usize,
     height: usize,
     bytes: Vec<u8>,
 }
 
 impl Bitmap {
-    pub fn copy(picture: &Picture) -> Result<Self, CmError> {
+    pub(crate) fn copy(picture: &Picture) -> Result<Self, CmError> {
         let buffer = &picture.0;
         // SAFETY: a valid pixel buffer, unlocked below with the same flags.
         let status =
@@ -201,7 +201,7 @@ impl Bitmap {
         })
     }
 
-    pub fn to_cg_image(&self) -> Result<CFRetained<CGImage>, CmError> {
+    pub(crate) fn to_cg_image(&self) -> Result<CFRetained<CGImage>, CmError> {
         let data = CFData::from_bytes(&self.bytes);
         let provider = CGDataProvider::with_cf_data(Some(&data))
             .ok_or(CmError::Failed("CGDataProviderCreate"))?;
@@ -230,12 +230,12 @@ impl Bitmap {
 }
 
 /// ImageIO properties of a file or of one of its images.
-pub type Properties = CFRetained<CFDictionary<CFString, CFType>>;
+pub(crate) type Properties = CFRetained<CFDictionary<CFString, CFType>>;
 
 /// Writes `count` images with ImageIO as one file of the type `uti` (`public.png`,
 /// `com.compuserve.gif`): `properties` of the file, and of each image beside it. Each image is
 /// made as it is added.
-pub fn encode(
+pub(crate) fn encode(
     uti: &'static str,
     properties: Option<&CFDictionary<CFString, CFType>>,
     count: usize,
@@ -294,14 +294,14 @@ pub fn screenshot(snapshot: &Snapshot) -> Result<Vec<u8>, ScreenshotError> {
 }
 
 /// `png` as the base64 `data:` URI NSH's `set_clipboard_image` takes.
-pub fn png_data_uri(png: &[u8]) -> String {
+pub(crate) fn png_data_uri(png: &[u8]) -> String {
     let base64 = NSData::with_bytes(png)
         .base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
     format!("data:image/png;base64,{base64}")
 }
 
 /// How many seconds the Mac's time zone is east of UTC now, for [`crate::media::stamp`].
-pub fn utc_offset() -> i64 {
+pub(crate) fn utc_offset() -> i64 {
     NSTimeZone::localTimeZone().secondsFromGMT() as i64
 }
 

@@ -29,7 +29,7 @@ const STABLE_AFTER: Duration = Duration::from_secs(10);
 
 /// What the screen does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Next {
+pub(crate) enum Next {
     /// Wait `delay`, then try to open the mirror again; report the result with `run`.
     Attempt {
         attempt: usize,
@@ -50,7 +50,7 @@ enum ReconnectState {
 }
 
 #[derive(Debug, Clone)]
-pub struct Reconnect {
+pub(crate) struct Reconnect {
     delays: Vec<Duration>,
     stable_after: Duration,
     /// Attempts spent from the budget.
@@ -69,7 +69,7 @@ impl Default for Reconnect {
 
 impl Reconnect {
     /// `delays` must not be empty.
-    pub fn new(delays: Vec<Duration>, stable_after: Duration) -> Self {
+    pub(crate) fn new(delays: Vec<Duration>, stable_after: Duration) -> Self {
         assert!(!delays.is_empty(), "a reconnect needs at least one attempt");
         Self {
             delays,
@@ -81,13 +81,13 @@ impl Reconnect {
         }
     }
 
-    pub fn max_attempts(&self) -> usize {
+    pub(crate) fn max_attempts(&self) -> usize {
         self.delays.len()
     }
 
     /// The stream ended without the user asking for it (or the user pressed Try again after it
     /// gave up).
-    pub fn begin(&mut self, now: Instant) -> Next {
+    pub(crate) fn begin(&mut self, now: Instant) -> Next {
         if matches!(self.state, ReconnectState::Reconnecting { .. }) {
             return Next::AlreadyRunning;
         }
@@ -103,7 +103,7 @@ impl Reconnect {
 
     /// Try again by hand (after giving up): a fresh cycle with the whole budget, whatever the
     /// earlier drops spent, so the button always tries.
-    pub fn retry(&mut self) -> Next {
+    pub(crate) fn retry(&mut self) -> Next {
         self.run = self.run.wrapping_add(1);
         self.used = 0;
         self.next_attempt()
@@ -111,13 +111,13 @@ impl Reconnect {
 
     /// The attempt of `run` could not open the mirror: the next one, or give up. `None` for a
     /// report of a cycle that was cancelled or begun again since.
-    pub fn failed(&mut self, run: u64) -> Option<Next> {
+    pub(crate) fn failed(&mut self, run: u64) -> Option<Next> {
         (run == self.run && matches!(self.state, ReconnectState::Reconnecting { .. }))
             .then(|| self.next_attempt())
     }
 
     /// The attempt of `run` brought the stream back. Whether it was the current cycle's.
-    pub fn succeeded(&mut self, run: u64, now: Instant) -> bool {
+    pub(crate) fn succeeded(&mut self, run: u64, now: Instant) -> bool {
         if run != self.run || !matches!(self.state, ReconnectState::Reconnecting { .. }) {
             return false;
         }
@@ -128,12 +128,12 @@ impl Reconnect {
 
     /// Whether `run` is the cycle running now: an attempt whose wait ended checks before it
     /// opens anything.
-    pub fn is_current(&self, run: u64) -> bool {
+    pub(crate) fn is_current(&self, run: u64) -> bool {
         run == self.run && matches!(self.state, ReconnectState::Reconnecting { .. })
     }
 
     /// Stops retrying (the user closed the window, or started over by hand).
-    pub fn cancel(&mut self) {
+    pub(crate) fn cancel(&mut self) {
         self.run = self.run.wrapping_add(1);
         self.state = ReconnectState::Idle;
     }

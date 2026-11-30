@@ -25,7 +25,7 @@ pub enum CmError {
 }
 
 /// `Ok` for `noErr`, else the call and its status.
-pub fn check(call: &'static str, status: i32) -> Result<(), CmError> {
+pub(crate) fn check(call: &'static str, status: i32) -> Result<(), CmError> {
     if status == 0 {
         Ok(())
     } else {
@@ -35,7 +35,7 @@ pub fn check(call: &'static str, status: i32) -> Result<(), CmError> {
 
 /// The object a "Create" function made: `make` calls it with the out pointer it writes to and
 /// returns its status. The caller owns the reference it returns.
-pub fn create<T: Type>(
+pub(crate) fn create<T: Type>(
     call: &'static str,
     make: impl FnOnce(NonNull<*mut T>) -> i32,
 ) -> Result<CFRetained<T>, CmError> {
@@ -48,7 +48,7 @@ pub fn create<T: Type>(
 
 /// A sample buffer of `samples` samples of `sample_size` bytes each, holding a copy of `bytes`
 /// (which the caller can reuse at once), shown as `timing` says or as soon as it is decoded.
-pub fn sample_buffer(
+pub(crate) fn sample_buffer(
     bytes: &[u8],
     format: &CMFormatDescription,
     samples: isize,
@@ -105,7 +105,7 @@ pub fn sample_buffer(
 
 /// Runs `body`, an Objective-C call that may raise (AVFoundation raises on a call it finds out of
 /// order): the exception becomes an error, where uncaught it would abort the app.
-pub fn objc_try<R>(call: &'static str, body: impl FnOnce() -> R) -> Result<R, CmError> {
+pub(crate) fn objc_try<R>(call: &'static str, body: impl FnOnce() -> R) -> Result<R, CmError> {
     objc2::exception::catch(AssertUnwindSafe(body)).map_err(|exception| CmError::Exception {
         call,
         reason: exception.map_or_else(|| "nil".to_owned(), |exception| exception.to_string()),

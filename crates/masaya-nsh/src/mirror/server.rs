@@ -10,7 +10,7 @@ const JAR: &str = "scrcpy-server/scrcpy-server.jar";
 /// The places to look, in order: the environment's choice, the app bundle's `Resources`
 /// (`Masaya.app/Contents/MacOS/<exe>` → `Contents/Resources/...`), then the repository's
 /// `resources/`, where `scripts/setup-scrcpy.sh` downloads it.
-pub fn jar_candidates(
+pub(crate) fn jar_candidates(
     env: Option<PathBuf>,
     exe: Option<&Path>,
     manifest_dir: &Path,
@@ -25,7 +25,7 @@ pub fn jar_candidates(
 }
 
 /// The first candidate that exists, or the last one tried (to tell the user where it should be).
-pub fn pick(candidates: &[PathBuf]) -> Result<PathBuf, PathBuf> {
+pub(crate) fn pick(candidates: &[PathBuf]) -> Result<PathBuf, PathBuf> {
     if let Some(found) = candidates.iter().find(|path| path.is_file()) {
         return Ok(found.clone());
     }
@@ -36,7 +36,7 @@ pub fn pick(candidates: &[PathBuf]) -> Result<PathBuf, PathBuf> {
 }
 
 /// The jar for this process.
-pub fn server_jar() -> Result<PathBuf, PathBuf> {
+pub(crate) fn server_jar() -> Result<PathBuf, PathBuf> {
     let exe = std::env::current_exe().ok();
     pick(&jar_candidates(
         std::env::var_os(JAR_ENV).map(PathBuf::from),

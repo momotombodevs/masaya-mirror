@@ -16,7 +16,7 @@ use crate::qr::QrModules;
 const MAX_SIDE: usize = 177;
 
 /// The modules of the QR of `payload`, with medium error correction.
-pub fn qr_modules(payload: &str) -> Option<QrModules> {
+pub(crate) fn qr_modules(payload: &str) -> Option<QrModules> {
     let message = NSData::with_bytes(payload.as_bytes());
     let level = NSString::from_str("M");
     let keys = [

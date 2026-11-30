@@ -48,7 +48,7 @@ fn append_to(path: &Path, text: &str) -> io::Result<()> {
 
 /// An append-only log file with a size cap. Writes are synchronous, so the last lines before a
 /// crash reach the disk, and they never fail: a full or read-only disk must not break the app.
-pub struct RotatingLog {
+pub(crate) struct RotatingLog {
     directory: PathBuf,
     /// `nsh` writes `nsh.log`, then rotates it to `nsh.1.log`, `nsh.2.log`…
     base_name: String,
@@ -59,7 +59,7 @@ pub struct RotatingLog {
 }
 
 impl RotatingLog {
-    pub fn new(
+    pub(crate) fn new(
         directory: impl Into<PathBuf>,
         base_name: impl Into<String>,
         max_bytes: u64,
@@ -74,11 +74,11 @@ impl RotatingLog {
         }
     }
 
-    pub fn file_path(&self) -> PathBuf {
+    pub(crate) fn file_path(&self) -> PathBuf {
         self.file_at(0)
     }
 
-    pub fn append(&mut self, text: &str) {
+    pub(crate) fn append(&mut self, text: &str) {
         if self.try_append(text).is_err() {
             // Nowhere left to report it; the app keeps working without a log.
             self.size = None;
@@ -150,7 +150,7 @@ impl RotatingLog {
 /// Only the whole folder is replaced: with home `/Users/ana`, `/Users/anabel` is someone else's
 /// and stays. A match ends at `/`, the end of the text, or any character that cannot continue a
 /// macOS account name (they are letters, digits, `_`, `-` and `.`), such as a space or `:`.
-pub fn redact_home(text: &str, home: &str) -> String {
+pub(crate) fn redact_home(text: &str, home: &str) -> String {
     let home = home.trim_end_matches('/');
     if home.is_empty() {
         return text.to_owned();
@@ -177,7 +177,7 @@ fn ends_home(next: char) -> bool {
 
 /// One entry per line, `2026-11-07T12:00:00.000Z INFO  [target] message`; continuation lines
 /// (a multi-line message) are indented under it.
-pub fn format_line(
+pub(crate) fn format_line(
     time: SystemTime,
     level: Level,
     target: &str,
@@ -192,7 +192,7 @@ pub fn format_line(
 }
 
 /// `SystemTime` as an ISO 8601 UTC timestamp with milliseconds, like JavaScript's `toISOString`.
-pub fn iso_utc(time: SystemTime) -> String {
+pub(crate) fn iso_utc(time: SystemTime) -> String {
     let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let seconds = since_epoch.as_secs();
     let (days, seconds_of_day) = (seconds / 86_400, seconds % 86_400);
@@ -208,7 +208,7 @@ pub fn iso_utc(time: SystemTime) -> String {
 
 /// Which lines reach the file, whatever `RUST_LOG` says: Masaya's own (`masaya_nsh::…`,
 /// `masaya_core::…`) from `info` up, everyone else's (NSH) from `warn` up.
-pub fn file_accepts(metadata: &Metadata) -> bool {
+pub(crate) fn file_accepts(metadata: &Metadata) -> bool {
     let floor = if metadata.target().starts_with("masaya_") {
         Level::Info
     } else {
@@ -218,10 +218,10 @@ pub fn file_accepts(metadata: &Metadata) -> bool {
 }
 
 /// The log file shared by the logger and the panic hook.
-pub type SharedLog = Arc<Mutex<RotatingLog>>;
+pub(crate) type SharedLog = Arc<Mutex<RotatingLog>>;
 
 /// Writes `record` to the file when [`file_accepts`] it.
-pub fn write_record(file: &SharedLog, home: &str, record: &Record) {
+pub(crate) fn write_record(file: &SharedLog, home: &str, record: &Record) {
     if !file_accepts(record.metadata()) {
         return;
     }
@@ -236,7 +236,7 @@ pub fn write_record(file: &SharedLog, home: &str, record: &Record) {
 }
 
 /// The text of a panic: its message and where it happened.
-pub fn describe_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
+pub(crate) fn describe_panic(info: &std::panic::PanicHookInfo<'_>) -> String {
     let payload = info.payload();
     let message = payload
         .downcast_ref::<&str>()
@@ -261,7 +261,7 @@ const PANIC_LOCK_ATTEMPTS: u32 = 10;
 const PANIC_LOCK_WAIT: Duration = Duration::from_millis(5);
 
 /// Writes every panic to `file`, then runs the hook that was there before (which prints it).
-pub fn install_panic_hook(file: SharedLog, home: String) {
+pub(crate) fn install_panic_hook(file: SharedLog, home: String) {
     let previous = std::panic::take_hook();
     let path = file.lock_ok().file_path();
     std::panic::set_hook(Box::new(move |info| {
@@ -295,7 +295,7 @@ fn write_panic_line(file: &SharedLog, path: &Path, line: &str) {
 }
 
 /// `~/Library/Logs/Masaya`. `None` without a `$HOME`.
-pub fn log_directory(home: &str) -> Option<PathBuf> {
+pub(crate) fn log_directory(home: &str) -> Option<PathBuf> {
     (!home.is_empty()).then(|| Path::new(home).join("Library").join("Logs").join("Masaya"))
 }
 

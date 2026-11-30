@@ -97,7 +97,7 @@ fn split_state(rest: &str) -> Option<(&str, &str)> {
 }
 
 /// Parses `adb devices -l`. Daemon chatter ("* daemon started") and unknown lines are skipped.
-pub fn parse_adb_devices_output(stdout: &str) -> Vec<AndroidDevice> {
+pub(crate) fn parse_adb_devices_output(stdout: &str) -> Vec<AndroidDevice> {
     let mut devices = Vec::new();
     for line in stdout.lines() {
         let trimmed = line.trim();
@@ -158,7 +158,7 @@ fn parse_mdns_kind(service: &str) -> Option<MdnsKind> {
 
 /// Parses `adb mdns services`, keeping only wireless-debugging entries with an IPv4/host address
 /// (no IPv6 literal, no leading `-`), which adb can take as an argument.
-pub fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
+pub(crate) fn parse_mdns_services(stdout: &str) -> Vec<MdnsService> {
     stdout
         .lines()
         .filter_map(|line| {

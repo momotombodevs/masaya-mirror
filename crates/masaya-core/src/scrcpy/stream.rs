@@ -5,11 +5,11 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::error::AdbError;
 
 /// Length of the device name the server sends first, padded with NUL bytes.
-pub const DEVICE_NAME_LEN: usize = 64;
+pub(crate) const DEVICE_NAME_LEN: usize = 64;
 /// Set in a packet's `pts` word when it carries codec configuration (SPS/PPS or the like).
-pub const PTS_CONFIG: u64 = 1 << 63;
+pub(crate) const PTS_CONFIG: u64 = 1 << 63;
 /// Set in a packet's `pts` word when it is a keyframe.
-pub const PTS_KEYFRAME: u64 = 1 << 62;
+pub(crate) const PTS_KEYFRAME: u64 = 1 << 62;
 /// A real packet is far smaller; a bigger length means the stream is corrupt.
 const MAX_PACKET_LEN: usize = 64 * 1024 * 1024;
 
@@ -35,7 +35,7 @@ impl VideoCodecId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoHeader {
+pub(crate) struct VideoHeader {
     pub device_name: Option<String>,
     pub codec: VideoCodecId,
     pub width: u32,
@@ -44,7 +44,7 @@ pub struct VideoHeader {
 
 /// Reads what the server sends first on the video socket: the device name, then the codec and the
 /// size of the first frame.
-pub async fn read_video_header<R: AsyncRead + Unpin>(
+pub(crate) async fn read_video_header<R: AsyncRead + Unpin>(
     reader: &mut R,
     with_device_name: bool,
 ) -> Result<VideoHeader, AdbError> {
@@ -92,7 +92,7 @@ impl AudioCodec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioHeader {
+pub(crate) enum AudioHeader {
     /// The server has no audio to send (the option is off, or the phone is older than Android 11).
     Disabled,
     /// The server tried to capture audio and failed.
@@ -100,7 +100,7 @@ pub enum AudioHeader {
     Codec(AudioCodec),
 }
 
-pub async fn read_audio_header<R: AsyncRead + Unpin>(
+pub(crate) async fn read_audio_header<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<AudioHeader, AdbError> {
     match reader.read_u32().await? {
@@ -165,14 +165,19 @@ pub(crate) mod fixtures {
     use super::*;
 
     /// A packet as the server writes it.
-    pub fn packet(pts_and_flags: u64, data: &[u8]) -> Vec<u8> {
+    pub(crate) fn packet(pts_and_flags: u64, data: &[u8]) -> Vec<u8> {
         let mut out = pts_and_flags.to_be_bytes().to_vec();
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
         out.extend_from_slice(data);
         out
     }
 
-    pub fn video_header(name: &str, codec: VideoCodecId, width: u32, height: u32) -> Vec<u8> {
+    pub(crate) fn video_header(
+        name: &str,
+        codec: VideoCodecId,
+        width: u32,
+        height: u32,
+    ) -> Vec<u8> {
         let mut out = vec![0u8; DEVICE_NAME_LEN];
         out[..name.len()].copy_from_slice(name.as_bytes());
         out.extend_from_slice(&codec.id().to_be_bytes());
@@ -181,7 +186,7 @@ pub(crate) mod fixtures {
         out
     }
 
-    pub fn audio_header(codec: AudioCodec) -> Vec<u8> {
+    pub(crate) fn audio_header(codec: AudioCodec) -> Vec<u8> {
         codec.id().to_be_bytes().to_vec()
     }
 }

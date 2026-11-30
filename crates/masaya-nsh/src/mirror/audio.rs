@@ -14,12 +14,12 @@ use masaya_core::scrcpy::stream::MediaPacket;
 use thiserror::Error;
 
 /// scrcpy's raw audio: 48 kHz, two interleaved 16-bit little-endian channels.
-pub const SAMPLE_RATE: u32 = 48_000;
-pub const CHANNELS: u32 = 2;
-pub const BITS_PER_SAMPLE: u32 = 16;
-pub const BYTES_PER_FRAME: usize = (CHANNELS * BITS_PER_SAMPLE / 8) as usize;
+pub(crate) const SAMPLE_RATE: u32 = 48_000;
+pub(crate) const CHANNELS: u32 = 2;
+pub(crate) const BITS_PER_SAMPLE: u32 = 16;
+pub(crate) const BYTES_PER_FRAME: usize = (CHANNELS * BITS_PER_SAMPLE / 8) as usize;
 /// What the server reads at a time: 5 ms.
-pub const READ_FRAMES: usize = 240;
+pub(crate) const READ_FRAMES: usize = 240;
 /// A packet longer than a second of audio is not one the server sends.
 const MAX_PACKET_BYTES: usize = SAMPLE_RATE as usize * BYTES_PER_FRAME;
 
@@ -28,7 +28,7 @@ const fn ms(millis: i64) -> i64 {
 }
 
 /// How far ahead of the clock playback starts, and again after the queue ran dry.
-pub const MIN_LEAD: i64 = ms(40);
+pub(crate) const MIN_LEAD: i64 = ms(40);
 /// Each time the queue runs dry the lead grows by this, up to [`MAX_LEAD`]: a network that
 /// stalls often gets a little more cushion instead of a gap every time.
 const LEAD_STEP: i64 = ms(20);
@@ -65,7 +65,7 @@ impl Pcm {
         Ok(Self(data))
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         &self.0
     }
 
@@ -76,7 +76,7 @@ impl Pcm {
 
 /// What to do with a packet on the player's clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place {
+pub(crate) enum Place {
     /// Play it right after the previous packet.
     Next(i64),
     /// The first packet, or the queue ran dry: a short silence, then this.
@@ -90,7 +90,7 @@ pub enum Place {
 /// [`Timeline::plan`] says where a packet goes; [`Timeline::played`] records it once the
 /// player took it, so a packet the player refused changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Timeline {
+pub(crate) struct Timeline {
     /// When the frame after the last packet plays. `None` before the first packet.
     next: Option<i64>,
     lead: i64,
@@ -113,7 +113,7 @@ impl Default for Timeline {
 
 impl Timeline {
     /// Where a packet of `frames` frames goes, the clock being at `now`.
-    pub fn plan(&self, now: i64, frames: i64) -> Place {
+    pub(crate) fn plan(&self, now: i64, frames: i64) -> Place {
         match self.next {
             None => Place::AfterGap(now + self.lead),
             Some(next) if next - now < MIN_AHEAD => {
@@ -126,7 +126,7 @@ impl Timeline {
     }
 
     /// The player took the packet `plan` placed.
-    pub fn played(&mut self, place: Place, now: i64, frames: i64) {
+    pub(crate) fn played(&mut self, place: Place, now: i64, frames: i64) {
         match place {
             Place::Skip => self.trim -= frames,
             Place::Next(at) => {
@@ -146,14 +146,15 @@ impl Timeline {
         }
     }
 
-    pub fn lead(&self) -> i64 {
+    #[cfg(test)]
+    pub(crate) fn lead(&self) -> i64 {
         self.lead
     }
 }
 
 /// A time of `value / timescale` seconds (a `CMTime`) in frames. Zero for a timescale that
 /// cannot be one.
-pub fn frames_at(value: i64, timescale: i32) -> i64 {
+pub(crate) fn frames_at(value: i64, timescale: i32) -> i64 {
     if timescale <= 0 {
         return 0;
     }
@@ -177,7 +178,7 @@ impl Packets for PacketReader {
 }
 
 /// Hands one packet to the output. Raw PCM has no codec configuration, so one is ignored.
-pub fn deliver(output: &impl AudioOutput, packet: MediaPacket) -> Result<(), AudioError> {
+pub(crate) fn deliver(output: &impl AudioOutput, packet: MediaPacket) -> Result<(), AudioError> {
     match packet {
         MediaPacket::Configuration { .. } => Ok(()),
         MediaPacket::Data { data, .. } if data.is_empty() => Ok(()),
@@ -216,7 +217,7 @@ pub async fn pump(mut packets: impl Packets, output: impl AudioOutput) {
 
 /// Reads and drops every packet until the stream ends: audio that cannot play still has to
 /// leave the socket, or the server could block on it.
-pub async fn drain(mut packets: impl Packets) {
+pub(crate) async fn drain(mut packets: impl Packets) {
     while let Ok(Some(_)) = packets.next().await {}
 }
 

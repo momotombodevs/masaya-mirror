@@ -27,7 +27,7 @@ pub enum SampleError {
 }
 
 /// The phone's presentation time (microseconds) as a `CMTime`.
-pub fn pts_time(pts: u64) -> CMTime {
+pub(crate) fn pts_time(pts: u64) -> CMTime {
     // SAFETY: plain value construction.
     unsafe { CMTime::new(pts.min(i64::MAX as u64) as i64, 1_000_000) }
 }
@@ -40,13 +40,13 @@ pub fn hevc_supported() -> bool {
 
 /// A stream's format: its codec, and CoreMedia's description of it from its parameter sets.
 #[derive(Debug, Clone)]
-pub struct VideoFormat {
+pub(crate) struct VideoFormat {
     codec: Codec,
     description: CFRetained<CMFormatDescription>,
 }
 
 impl VideoFormat {
-    pub fn new(config: &CodecConfig) -> Result<Self, SampleError> {
+    pub(crate) fn new(config: &CodecConfig) -> Result<Self, SampleError> {
         let sets = ParameterSets::from_config(config)?;
         let units = sets.units();
         let pointers: Vec<NonNull<u8>> = units.iter().map(|unit| NonNull::from(&unit[0])).collect();
@@ -90,12 +90,12 @@ impl VideoFormat {
         })
     }
 
-    pub fn description(&self) -> &CMFormatDescription {
+    pub(crate) fn description(&self) -> &CMFormatDescription {
         &self.description
     }
 
     /// The picture's size, as the parameter sets give it.
-    pub fn size(&self) -> VideoSize {
+    pub(crate) fn size(&self) -> VideoSize {
         // SAFETY: a valid video format description.
         let size = unsafe { CMVideoFormatDescriptionGetDimensions(&self.description) };
         VideoSize {
@@ -106,7 +106,7 @@ impl VideoFormat {
 
     /// One frame (Annex-B) of this stream as a sample buffer shown as `timing` says. `scratch`
     /// holds the length-prefixed frame during the call, so one buffer serves every frame.
-    pub fn sample(
+    pub(crate) fn sample(
         &self,
         annexb: &[u8],
         scratch: &mut Vec<u8>,
@@ -136,7 +136,7 @@ impl VideoFormat {
 
 /// When a sample shows.
 #[derive(Debug, Clone, Copy)]
-pub enum Timing {
+pub(crate) enum Timing {
     /// At the phone's presentation time, as a file or a decoder needs.
     Presented(CMTime),
     /// As soon as it is decoded: the mirror wants the newest frame now, and the phone's timing

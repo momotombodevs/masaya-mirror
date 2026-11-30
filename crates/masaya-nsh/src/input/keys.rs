@@ -14,7 +14,7 @@ const NS_OPTION: u64 = 1 << 19;
 const NS_COMMAND: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Modifiers {
+pub(crate) struct Modifiers {
     pub shift: bool,
     pub control: bool,
     pub option: bool,
@@ -23,7 +23,7 @@ pub struct Modifiers {
 
 impl Modifiers {
     /// From `NSEvent::modifierFlags`.
-    pub fn from_flags(flags: u64) -> Self {
+    pub(crate) fn from_flags(flags: u64) -> Self {
         Self {
             shift: flags & NS_SHIFT != 0,
             control: flags & NS_CONTROL != 0,
@@ -33,7 +33,7 @@ impl Modifiers {
     }
 
     /// Android's meta state. Option is Alt and Command is Meta.
-    pub fn meta_state(self) -> u32 {
+    pub(crate) fn meta_state(self) -> u32 {
         let mut state = 0;
         if self.shift {
             state |= meta::SHIFT;
@@ -53,7 +53,7 @@ impl Modifiers {
 
 /// The Android key code of a `kVK_*` virtual key: letters, digits, Enter, Delete, Tab, Space,
 /// the arrows and Escape (Back). `None` for the rest, which are ignored.
-pub fn android_keycode(mac_key_code: u16) -> Option<u32> {
+pub(crate) fn android_keycode(mac_key_code: u16) -> Option<u32> {
     // kVK_ANSI_A … kVK_ANSI_Z are not in alphabetical order.
     const LETTERS: [(u16, u8); 26] = [
         (0x00, b'A'),
@@ -110,7 +110,7 @@ pub fn android_keycode(mac_key_code: u16) -> Option<u32> {
 
 /// How a key press reaches the phone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeyAction {
+pub(crate) enum KeyAction {
     /// Injected as text, so accents and symbols of any layout arrive as typed.
     Text(String),
     /// Sent as a key down and up with the meta state.
@@ -131,7 +131,11 @@ fn printable(characters: &str) -> Option<char> {
 /// A printable character without a Control or Command shortcut is text; anything else is a key
 /// code with the modifiers, or `None` when the key has no Android code. `characters` is
 /// `NSEvent::characters`: empty while a dead key waits for the next one, which sends nothing yet.
-pub fn resolve(mac_key_code: u16, characters: &str, modifiers: Modifiers) -> Option<KeyAction> {
+pub(crate) fn resolve(
+    mac_key_code: u16,
+    characters: &str,
+    modifiers: Modifiers,
+) -> Option<KeyAction> {
     if characters.is_empty() {
         return None;
     }
@@ -147,7 +151,7 @@ pub fn resolve(mac_key_code: u16, characters: &str, modifiers: Modifiers) -> Opt
 
 /// ⌘V alone, which the mirror takes before the menu: AppKit hands a ⌘ key to the menu bar
 /// first, and Edit > Paste has nothing to paste into on the video, so the key would die there.
-pub fn is_command_paste(unmodified: &str, flags: u64) -> bool {
+pub(crate) fn is_command_paste(unmodified: &str, flags: u64) -> bool {
     let modifiers = Modifiers::from_flags(flags);
     modifiers.command
         && !modifiers.control

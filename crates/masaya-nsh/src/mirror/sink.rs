@@ -32,7 +32,7 @@ use crate::mirror::gop::{Frame, Gop};
 pub struct SessionKey(String);
 
 impl SessionKey {
-    pub fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -45,7 +45,7 @@ impl Borrow<str> for SessionKey {
 
 /// The echo guard of a session whose clipboard syncs, shared by the view (the Mac's text going
 /// to the phone) and the screen (the phone's text coming to the Mac).
-pub type SharedClipboard = Arc<Mutex<ClipboardSync>>;
+pub(crate) type SharedClipboard = Arc<Mutex<ClipboardSync>>;
 
 /// What shows a mirror's frames. Called from the pump's thread.
 pub trait FrameSink: Send + Sync {
@@ -107,7 +107,7 @@ impl Registry {
     }
 
     /// The open session whose key reads `key`.
-    pub fn open_key(&self, key: &str) -> Option<SessionKey> {
+    pub(crate) fn open_key(&self, key: &str) -> Option<SessionKey> {
         self.slots().get_key_value(key).map(|(key, _)| key.clone())
     }
 
@@ -128,7 +128,7 @@ impl Registry {
     }
 
     /// The view went. Only `sink` is removed: a newer view of the same key stays.
-    pub fn detach(&self, key: &SessionKey, sink: &Arc<dyn FrameSink>) {
+    pub(crate) fn detach(&self, key: &SessionKey, sink: &Arc<dyn FrameSink>) {
         let mut slots = self.slots();
         if let Some(slot) = slots.get_mut(key)
             && slot
@@ -141,7 +141,7 @@ impl Registry {
     }
 
     /// The session of `key` takes input on `sender`.
-    pub fn set_input(&self, key: &SessionKey, sender: UnboundedSender<InputBatch>) {
+    pub(crate) fn set_input(&self, key: &SessionKey, sender: UnboundedSender<InputBatch>) {
         if let Some(slot) = self.slots().get_mut(key) {
             slot.input = Some(sender);
         }
@@ -153,21 +153,22 @@ impl Registry {
     }
 
     /// The session of `key` keeps the clipboards equal through `clipboard`.
-    pub fn set_clipboard(&self, key: &SessionKey, clipboard: SharedClipboard) {
+    pub(crate) fn set_clipboard(&self, key: &SessionKey, clipboard: SharedClipboard) {
         if let Some(slot) = self.slots().get_mut(key) {
             slot.clipboard = Some(clipboard);
         }
     }
 
     /// The clipboard guard of the session of `key`, when it syncs the clipboard.
-    pub fn clipboard(&self, key: &SessionKey) -> Option<SharedClipboard> {
+    pub(crate) fn clipboard(&self, key: &SessionKey) -> Option<SharedClipboard> {
         self.slots()
             .get(key)
             .and_then(|slot| slot.clipboard.clone())
     }
 
     /// Whether the session of `key` is open.
-    pub fn is_open(&self, key: &SessionKey) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_open(&self, key: &SessionKey) -> bool {
         self.slots().contains_key(key)
     }
 
@@ -232,7 +233,7 @@ impl Registry {
     }
 
     /// Stops feeding `recorder`.
-    pub fn stop_recording(&self, key: &SessionKey, recorder: &Arc<dyn RecordSink>) {
+    pub(crate) fn stop_recording(&self, key: &SessionKey, recorder: &Arc<dyn RecordSink>) {
         if let Some(slot) = self.slots().get_mut(key)
             && slot
                 .recorder

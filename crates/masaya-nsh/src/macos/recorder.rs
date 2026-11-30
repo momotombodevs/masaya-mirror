@@ -191,7 +191,7 @@ impl Drop for Saving {
 }
 
 /// Runs `save` on a thread of its own, counted until it is done ([`wait_for_saves`]).
-pub fn save_in_background(save: impl FnOnce() + Send + 'static) {
+pub(crate) fn save_in_background(save: impl FnOnce() + Send + 'static) {
     let saving = Saving::begin();
     let spawned = std::thread::Builder::new()
         .name("masaya-recording-save".to_owned())

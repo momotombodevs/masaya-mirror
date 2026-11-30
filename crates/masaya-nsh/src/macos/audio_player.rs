@@ -48,13 +48,13 @@ enum PlayError {
 }
 
 /// A session's audio output. Dropping it stops the sound.
-pub struct AudioPlayer {
+pub(crate) struct AudioPlayer {
     packets: SyncSender<Pcm>,
     gone: AtomicBool,
 }
 
 impl AudioPlayer {
-    pub fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let (packets, waiting) = mpsc::sync_channel(WAITING_PACKETS);
         if let Err(error) = std::thread::Builder::new()
             .name("masaya-audio".into())

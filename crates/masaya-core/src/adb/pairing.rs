@@ -61,14 +61,14 @@ fn host_of(address: &str) -> &str {
 }
 
 /// The pairing service the phone announced after scanning the QR of `name`.
-pub fn find_pairing<'a>(services: &'a [MdnsService], name: &str) -> Option<&'a MdnsService> {
+pub(crate) fn find_pairing<'a>(services: &'a [MdnsService], name: &str) -> Option<&'a MdnsService> {
     services
         .iter()
         .find(|service| service.kind == MdnsKind::Pairing && service.name == name)
 }
 
 /// The connect service of the phone that paired from `pairing_address` (same host, its own port).
-pub fn find_connect<'a>(
+pub(crate) fn find_connect<'a>(
     services: &'a [MdnsService],
     pairing_address: &str,
 ) -> Option<&'a MdnsService> {

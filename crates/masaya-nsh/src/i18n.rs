@@ -231,7 +231,7 @@ pub fn t(key: Key) -> &'static str {
 }
 
 /// The label of the button that disconnects the Wi-Fi phone `name`.
-pub fn disconnect_label(name: &str) -> String {
+pub(crate) fn disconnect_label(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Desconectar {name}"),
         Locale::En => format!("Disconnect {name}"),
@@ -239,7 +239,7 @@ pub fn disconnect_label(name: &str) -> String {
 }
 
 /// The screen reader's label of the video.
-pub fn mirror_label(name: &str) -> String {
+pub(crate) fn mirror_label(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Pantalla de {name}"),
         Locale::En => format!("{name} screen"),
@@ -247,7 +247,7 @@ pub fn mirror_label(name: &str) -> String {
 }
 
 /// Announced when the stream of `name` drops and the reconnect starts.
-pub fn reconnecting_announcement(name: &str) -> String {
+pub(crate) fn reconnecting_announcement(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Se perdió la conexión con {name}. Reconectando…"),
         Locale::En => format!("Lost connection to {name}. Reconnecting…"),
@@ -255,7 +255,7 @@ pub fn reconnecting_announcement(name: &str) -> String {
 }
 
 /// Announced when the reconnect to `name` gives up.
-pub fn gave_up_announcement(name: &str) -> String {
+pub(crate) fn gave_up_announcement(name: &str) -> String {
     match locale() {
         Locale::Es => format!("No se pudo reconectar con {name}."),
         Locale::En => format!("Could not reconnect to {name}."),
@@ -263,7 +263,7 @@ pub fn gave_up_announcement(name: &str) -> String {
 }
 
 /// Which reconnect attempt runs: "Intento 3 de 12".
-pub fn reconnect_attempt(attempt: usize, max: usize) -> String {
+pub(crate) fn reconnect_attempt(attempt: usize, max: usize) -> String {
     match locale() {
         Locale::Es => format!("Intento {attempt} de {max}"),
         Locale::En => format!("Attempt {attempt} of {max}"),
@@ -271,7 +271,7 @@ pub fn reconnect_attempt(attempt: usize, max: usize) -> String {
 }
 
 /// The screen reader's label of a phone that opens.
-pub fn open_label(name: &str) -> String {
+pub(crate) fn open_label(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Abrir {name}"),
         Locale::En => format!("Open {name}"),
@@ -280,7 +280,7 @@ pub fn open_label(name: &str) -> String {
 
 /// The screen reader's label of a phone whose mirror window is open: pressing it shows the
 /// window.
-pub fn mirroring_label(name: &str) -> String {
+pub(crate) fn mirroring_label(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Mostrar ventana de {name}, duplicando"),
         Locale::En => format!("Show {name}'s window, mirroring"),
@@ -288,7 +288,7 @@ pub fn mirroring_label(name: &str) -> String {
 }
 
 /// Announced when a mirror window starts connecting.
-pub fn mirror_connecting_announcement(name: &str) -> String {
+pub(crate) fn mirror_connecting_announcement(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Conectando con {name}"),
         Locale::En => format!("Connecting to {name}"),
@@ -296,7 +296,7 @@ pub fn mirror_connecting_announcement(name: &str) -> String {
 }
 
 /// Announced once the video shows.
-pub fn mirror_live_announcement(name: &str) -> String {
+pub(crate) fn mirror_live_announcement(name: &str) -> String {
     match locale() {
         Locale::Es => format!("Espejo de {name} activo. Escape es Atrás."),
         Locale::En => format!("{name}'s mirror is live. Escape is Back."),
@@ -304,7 +304,7 @@ pub fn mirror_live_announcement(name: &str) -> String {
 }
 
 /// What the screen reader announces when the list shows `count` phones.
-pub fn devices_announcement(count: usize) -> String {
+pub(crate) fn devices_announcement(count: usize) -> String {
     match (count, locale()) {
         (1, Locale::Es) => "1 dispositivo".to_owned(),
         (count, Locale::Es) => format!("{count} dispositivos"),
@@ -364,7 +364,7 @@ fn decode(value: u8) -> Option<Locale> {
 /// from then on it follows changes of the `language` setting. Screens read their texts when they
 /// render: the parts that show text render again on a change ([`crate::screens::ui::live_locale`]),
 /// and the menu bar is built again.
-pub fn locale() -> Locale {
+pub(crate) fn locale() -> Locale {
     if let Some(locale) = decode(CURRENT.load(Ordering::Acquire)) {
         return locale;
     }
@@ -392,7 +392,7 @@ pub fn set_locale(locale: Locale) {
 }
 
 /// The language `settings` asks for on this Mac.
-pub fn locale_for(settings: &Settings) -> Locale {
+pub(crate) fn locale_for(settings: &Settings) -> Locale {
     resolve_locale(settings.language, &system_language())
 }
 

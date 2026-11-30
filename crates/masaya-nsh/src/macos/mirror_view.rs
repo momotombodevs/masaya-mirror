@@ -24,7 +24,7 @@ use crate::mirror::sink::{self, FrameSink, SessionKey};
 
 /// The native view: the video, and the input that goes back to the phone
 /// ([`super::input_view`]).
-pub struct MirrorView {
+pub(crate) struct MirrorView {
     view: Retained<MirrorNSView>,
     sink: Arc<LayerSink>,
     context: ComponentContext,
@@ -33,7 +33,7 @@ pub struct MirrorView {
 }
 
 impl MirrorView {
-    pub fn new(context: ComponentContext, mtm: MainThreadMarker) -> Self {
+    pub(crate) fn new(context: ComponentContext, mtm: MainThreadMarker) -> Self {
         // SAFETY: plain object creation and configuration on the main thread.
         let layer = unsafe { AVSampleBufferDisplayLayer::new() };
         if let Some(gravity) = unsafe { AVLayerVideoGravityResizeAspect } {

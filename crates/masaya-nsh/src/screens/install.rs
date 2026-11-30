@@ -15,7 +15,7 @@ use crate::source::DeviceSource;
 
 /// A window's APK installs (see the module docs).
 #[derive(Clone)]
-pub struct Installer {
+pub(crate) struct Installer {
     source: Arc<dyn DeviceSource>,
     serial: String,
     installing: Signal<bool>,
@@ -25,7 +25,7 @@ pub struct Installer {
 
 impl Installer {
     /// Under the current owner (call it while the screen's component runs).
-    pub fn new(source: Arc<dyn DeviceSource>, serial: String, status: StatusLine) -> Self {
+    pub(crate) fn new(source: Arc<dyn DeviceSource>, serial: String, status: StatusLine) -> Self {
         Self {
             source,
             serial,
@@ -36,12 +36,12 @@ impl Installer {
     }
 
     /// Whether an install runs now.
-    pub fn installing(&self) -> Signal<bool> {
+    pub(crate) fn installing(&self) -> Signal<bool> {
         self.installing
     }
 
     /// Installs the APK at `path`, unless one is being installed or it is not an APK.
-    pub fn install(&self, path: PathBuf) {
+    pub(crate) fn install(&self, path: PathBuf) {
         if self.installing.get_untracked() {
             return;
         }
@@ -69,7 +69,7 @@ impl Installer {
     }
 
     /// Asks which APK to install, then installs it.
-    pub fn pick(&self) {
+    pub(crate) fn pick(&self) {
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {

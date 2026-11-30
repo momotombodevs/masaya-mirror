@@ -1,5 +1,7 @@
 //! Masaya as a native macOS app on NSH: `nsh.json` `"root"` names [`App`].
 
+#![warn(unreachable_pub)]
+
 pub mod apk;
 pub(crate) mod choices;
 pub mod clipboard;

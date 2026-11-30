@@ -5,17 +5,17 @@ use crate::settings::MirrorSettings;
 
 /// A named pair of maximum size and bit rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QualityPreset {
+pub(crate) enum QualityPreset {
     Balanced,
     High,
     Maximum,
 }
 
 impl QualityPreset {
-    pub const ALL: [QualityPreset; 3] = [Self::Balanced, Self::High, Self::Maximum];
+    pub(crate) const ALL: [QualityPreset; 3] = [Self::Balanced, Self::High, Self::Maximum];
 
     /// Its maximum size in pixels and its bit rate in bits per second.
-    pub fn values(self) -> (u32, u32) {
+    pub(crate) fn values(self) -> (u32, u32) {
         match self {
             Self::Balanced => (1280, 8_000_000),
             Self::High => (1920, 16_000_000),
@@ -24,19 +24,19 @@ impl QualityPreset {
     }
 
     /// The preset `mirror` matches exactly, if any: a size or rate picked by hand matches none.
-    pub fn of(mirror: &MirrorSettings) -> Option<Self> {
+    pub(crate) fn of(mirror: &MirrorSettings) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|preset| preset.values() == (mirror.max_size, mirror.video_bit_rate))
     }
 }
 
-pub const MAX_SIZES: [u32; 6] = [720, 1024, 1280, 1920, 2560, 3840];
+pub(crate) const MAX_SIZES: [u32; 6] = [720, 1024, 1280, 1920, 2560, 3840];
 const BIT_RATES_MBPS: [u32; 6] = [2, 4, 8, 16, 32, 48];
 
 /// `choices`, with `current` added in order when it is not one of them (a value saved by hand or
 /// by an older version), so the select always shows what is in use.
-pub fn with_current(choices: &[u32], current: u32) -> Vec<u32> {
+pub(crate) fn with_current(choices: &[u32], current: u32) -> Vec<u32> {
     let mut all = choices.to_vec();
     if !all.contains(&current) {
         all.push(current);
@@ -46,13 +46,13 @@ pub fn with_current(choices: &[u32], current: u32) -> Vec<u32> {
 }
 
 /// The bit rates to offer, in bits per second.
-pub fn bit_rates(current: u32) -> Vec<u32> {
+pub(crate) fn bit_rates(current: u32) -> Vec<u32> {
     let listed: Vec<u32> = BIT_RATES_MBPS.iter().map(|mbps| mbps * 1_000_000).collect();
     with_current(&listed, current)
 }
 
 /// "16 Mbps", or "2.5 Mbps" for a rate that is not a whole number of megabits.
-pub fn bit_rate_label(bits_per_second: u32) -> String {
+pub(crate) fn bit_rate_label(bits_per_second: u32) -> String {
     if bits_per_second.is_multiple_of(1_000_000) {
         format!("{} Mbps", bits_per_second / 1_000_000)
     } else {
@@ -60,7 +60,7 @@ pub fn bit_rate_label(bits_per_second: u32) -> String {
     }
 }
 
-pub fn size_label(pixels: u32) -> String {
+pub(crate) fn size_label(pixels: u32) -> String {
     format!("{pixels} px")
 }
 

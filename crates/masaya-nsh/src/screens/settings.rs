@@ -47,7 +47,7 @@ fn reset(settings: &mut Settings) {
 type SettingsWriter = Rc<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
 
 /// What the panel needs from its window.
-pub struct PanelContext {
+pub(crate) struct PanelContext {
     pub serial: String,
     pub source: Arc<dyn DeviceSource>,
     pub settings: Signal<Settings>,
@@ -75,7 +75,7 @@ fn settings_writer(restart_mirror: Rc<dyn Fn()>) -> SettingsWriter {
     })
 }
 
-pub fn settings_panel(context: PanelContext) -> impl IntoElement {
+pub(crate) fn settings_panel(context: PanelContext) -> impl IntoElement {
     let PanelContext {
         serial,
         source,

@@ -7,7 +7,7 @@ use crate::i18n::Key;
 
 /// Why a path is not installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NotAnApk {
+pub(crate) enum NotAnApk {
     /// Not an absolute path to a regular `.apk` file.
     Refused,
     /// Nothing could be read at the path.
@@ -16,7 +16,7 @@ pub enum NotAnApk {
 
 impl NotAnApk {
     /// What the toolbar says.
-    pub fn message(self) -> Key {
+    pub(crate) fn message(self) -> Key {
         match self {
             Self::Refused => Key::ApkOnlyApk,
             Self::Missing => Key::ApkNotFound,
@@ -25,7 +25,7 @@ impl NotAnApk {
 }
 
 /// Whether `path` is an absolute path to a regular file ending in `.apk` (any case).
-pub fn check(path: &Path) -> Result<(), NotAnApk> {
+pub(crate) fn check(path: &Path) -> Result<(), NotAnApk> {
     let apk = path
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("apk"));
