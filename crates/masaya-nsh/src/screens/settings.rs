@@ -12,9 +12,9 @@ use masaya_core::scrcpy::VideoCodec;
 use nsh_base::{SelectItem, button, select, switch, theme};
 use nsh_core::prelude::*;
 
+use crate::choices::{self, QualityPreset};
 use crate::i18n::{Key, t};
 use crate::mirror::codec::hevc_supported;
-use crate::preferences::{self, QualityPreset};
 use crate::screens::secondary_button;
 use crate::settings::{CaptureAction, Language, RecordingFormat, Settings, SettingsHub};
 use crate::source::DeviceSource;
@@ -444,9 +444,9 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
             Key::SettingMaxSize,
             move || {
                 let current = settings.with(|settings| settings.mirror.max_size);
-                preferences::with_current(&preferences::MAX_SIZES, current)
+                choices::with_current(&choices::MAX_SIZES, current)
                     .into_iter()
-                    .map(|size| SelectItem::new(size.to_string(), preferences::size_label(size)))
+                    .map(|size| SelectItem::new(size.to_string(), choices::size_label(size)))
                     .collect()
             },
             move || settings.with(|settings| settings.mirror.max_size.to_string()),
@@ -463,11 +463,9 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
             Key::SettingBitRate,
             move || {
                 let current = settings.with(|settings| settings.mirror.video_bit_rate);
-                preferences::bit_rates(current)
+                choices::bit_rates(current)
                     .into_iter()
-                    .map(|rate| {
-                        SelectItem::new(rate.to_string(), preferences::bit_rate_label(rate))
-                    })
+                    .map(|rate| SelectItem::new(rate.to_string(), choices::bit_rate_label(rate)))
                     .collect()
             },
             move || settings.with(|settings| settings.mirror.video_bit_rate.to_string()),

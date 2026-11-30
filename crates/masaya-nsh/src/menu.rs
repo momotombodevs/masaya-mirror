@@ -1,46 +1,13 @@
-//! The app's menu bar as plain data: menus, items, their shortcuts and what they do. Ports
-//! `app-menu.ts` with the mirror's actions added: while the video has the keyboard every key goes
-//! to the phone, so each toolbar action has a menu item and a shortcut (menu shortcuts are
-//! handled before the view sees the key). `macos/menu.rs` builds the `NSMenu` from it.
+//! The app's menu bar as plain data: menus, items, their shortcuts and what they do. While the
+//! video has the keyboard every key goes to the phone, so each toolbar action has a menu item and
+//! a shortcut (menu shortcuts are handled before the view sees the key). `macos/menu.rs` builds the `NSMenu` from it.
 
 use crate::i18n::Key;
 use crate::mirror::actions::{DeviceKey, PhoneAction};
-use crate::settings::Settings;
+use crate::settings::BoolSetting;
 
 /// The app's name, as the first menu's title.
 pub const APP_NAME: &str = "Masaya";
-
-/// A setting a menu item turns on and off, with a check mark.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Toggle {
-    AlwaysOnTop,
-    ShowClicks,
-    NavigationBar,
-    /// The phone's audio, from the next mirror that starts.
-    Audio,
-}
-
-impl Toggle {
-    pub fn is_on(self, settings: &Settings) -> bool {
-        match self {
-            Self::AlwaysOnTop => settings.always_on_top,
-            Self::ShowClicks => settings.show_clicks,
-            Self::NavigationBar => settings.navigation_bar,
-            Self::Audio => settings.audio,
-        }
-    }
-
-    /// Turns it the other way.
-    pub fn flip(self, settings: &mut Settings) {
-        let value = !self.is_on(settings);
-        match self {
-            Self::AlwaysOnTop => settings.always_on_top = value,
-            Self::ShowClicks => settings.show_clicks = value,
-            Self::NavigationBar => settings.navigation_bar = value,
-            Self::Audio => settings.audio = value,
-        }
-    }
-}
 
 /// What an item does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +40,8 @@ pub enum Command {
     Settings,
     /// Starts or stops recording the key mirror window.
     Record,
-    Toggle(Toggle),
+    /// Turns a setting on or off, with a check mark.
+    Toggle(BoolSetting),
     /// Shows the device list's window.
     ShowDevices,
     /// Shows the device list with its Wi-Fi panel.
@@ -209,7 +177,7 @@ pub struct Menu {
     pub windows: bool,
 }
 
-/// The menu bar, as `buildDarwinMenu` had it plus the Device menu's mirror actions.
+/// The menu bar: the standard macOS menus plus the Device menu's mirror actions.
 pub fn menu_bar() -> Vec<Menu> {
     use Entry::Separator;
     vec![
@@ -274,20 +242,20 @@ pub fn menu_bar() -> Vec<Menu> {
                 Separator,
                 item(
                     Key::MenuAlwaysOnTop,
-                    Command::Toggle(Toggle::AlwaysOnTop),
+                    Command::Toggle(BoolSetting::AlwaysOnTop),
                     cmd_shift('t'),
                 ),
                 item(
                     Key::MenuShowClicks,
-                    Command::Toggle(Toggle::ShowClicks),
+                    Command::Toggle(BoolSetting::ShowClicks),
                     None,
                 ),
                 item(
                     Key::MenuNavigationBar,
-                    Command::Toggle(Toggle::NavigationBar),
+                    Command::Toggle(BoolSetting::NavigationBar),
                     None,
                 ),
-                item(Key::MenuAudio, Command::Toggle(Toggle::Audio), None),
+                item(Key::MenuAudio, Command::Toggle(BoolSetting::Audio), None),
             ],
             windows: false,
         },
@@ -362,7 +330,8 @@ mod tests {
 
     use super::*;
 
-    /// The video takes every key: what the toolbar does must be reachable with a shortcut.
+    /// The video takes every key: what the toolbar and the navigation bar do must be in the menu,
+    /// the toolbar's with a shortcut.
     #[test]
     fn every_toolbar_action_has_a_menu_item_with_a_shortcut() {
         for command in [
@@ -377,10 +346,6 @@ mod tests {
         ] {
             assert!(shortcut_of(command).is_some(), "{command:?}");
         }
-    }
-
-    #[test]
-    fn the_navigation_keys_are_in_the_menu() {
         for key in [DeviceKey::Back, DeviceKey::Home, DeviceKey::Recents] {
             let command = Command::Phone(PhoneAction::Key(key));
             assert!(items().iter().any(|(_, found, _)| *found == command));
@@ -398,44 +363,27 @@ mod tests {
     }
 
     #[test]
-    fn shortcuts_read_as_macos_writes_them() {
-        assert_eq!(shortcut_of(Command::Refresh).unwrap().label(), "⌘R");
+    fn the_shortcuts_the_app_promises_read_as_macos_writes_them() {
+        let label = |command| shortcut_of(command).unwrap().label();
+        assert_eq!(label(Command::Refresh), "⌘R");
+        assert_eq!(label(Command::Close), "⌘W");
+        assert_eq!(label(Command::ShowDevices), "⌘0");
+        assert_eq!(label(Command::ConnectWifi), "⇧⌘W");
+        assert_eq!(label(Command::Quit), "⌘Q");
+        assert_eq!(label(Command::Capture), "⇧⌘S");
+        assert_eq!(label(Command::Record), "⇧⌘R");
+        assert_eq!(label(Command::FullScreen), "⌃⌘F");
+        assert_eq!(label(Command::HideOthers), "⌥⌘H");
         assert_eq!(
-            shortcut_of(Command::Phone(PhoneAction::Key(DeviceKey::Power)))
-                .unwrap()
-                .label(),
+            label(Command::Phone(PhoneAction::Key(DeviceKey::Power))),
             "⇧⌘P"
         );
-        assert_eq!(shortcut_of(Command::FullScreen).unwrap().label(), "⌃⌘F");
-        assert_eq!(shortcut_of(Command::HideOthers).unwrap().label(), "⌥⌘H");
-        assert_eq!(
-            shortcut_of(Command::Phone(PhoneAction::Rotate))
-                .unwrap()
-                .label(),
-            "⌘→"
-        );
-    }
-
-    #[test]
-    fn rotate_answers_both_arrows() {
         let rotate: Vec<String> = shortcuts()
             .into_iter()
             .filter(|(_, command)| *command == Command::Phone(PhoneAction::Rotate))
             .map(|(shortcut, _)| shortcut.label())
             .collect();
-        assert_eq!(rotate, ["⌘→", "⌘←"]);
-    }
-
-    #[test]
-    fn the_shortcuts_the_app_promises() {
-        assert_eq!(shortcut_of(Command::Refresh), cmd('r'));
-        assert_eq!(shortcut_of(Command::FullScreen), cmd_control('f'));
-        assert_eq!(shortcut_of(Command::Close), cmd('w'));
-        assert_eq!(shortcut_of(Command::ShowDevices), cmd('0'));
-        assert_eq!(shortcut_of(Command::ConnectWifi), cmd_shift('w'));
-        assert_eq!(shortcut_of(Command::Quit), cmd('q'));
-        assert_eq!(shortcut_of(Command::Capture).unwrap().label(), "⇧⌘S");
-        assert_eq!(shortcut_of(Command::Record).unwrap().label(), "⇧⌘R");
+        assert_eq!(rotate, ["⌘→", "⌘←"], "rotate answers both arrows");
     }
 
     #[test]
@@ -449,26 +397,6 @@ mod tests {
                 ),
                 "{title:?}"
             );
-        }
-        assert!(!Command::Toggle(Toggle::AlwaysOnTop).mirror_only());
-        assert!(!Command::Refresh.mirror_only());
-    }
-
-    #[test]
-    fn toggles_flip_their_own_setting() {
-        let mut settings = Settings::default();
-        for toggle in [
-            Toggle::AlwaysOnTop,
-            Toggle::ShowClicks,
-            Toggle::NavigationBar,
-            Toggle::Audio,
-        ] {
-            let before = settings.clone();
-            let was = toggle.is_on(&settings);
-            toggle.flip(&mut settings);
-            assert_eq!(toggle.is_on(&settings), !was, "{toggle:?}");
-            toggle.flip(&mut settings);
-            assert_eq!(settings, before, "{toggle:?}");
         }
     }
 

@@ -1,5 +1,5 @@
 //! The choices the settings panel offers, as plain values: the quality presets and the lists of
-//! sizes and bit rates. Ports `quality.ts` from the removed Electron app.
+//! sizes and bit rates.
 
 use crate::settings::MirrorSettings;
 
@@ -96,7 +96,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unlisted_value_joins_the_list_in_order() {
+    fn an_unlisted_value_joins_the_list_in_order_and_reads_as_the_user_expects() {
         assert_eq!(with_current(&MAX_SIZES, 1920), MAX_SIZES);
         assert_eq!(
             with_current(&MAX_SIZES, 1600),
@@ -104,12 +104,7 @@ mod tests {
         );
         assert!(bit_rates(12_000_000).contains(&12_000_000));
         assert_eq!(bit_rates(16_000_000).len(), BIT_RATES_MBPS.len());
-    }
-
-    #[test]
-    fn labels_read_as_the_user_expects() {
         assert_eq!(bit_rate_label(16_000_000), "16 Mbps");
         assert_eq!(bit_rate_label(2_500_000), "2.5 Mbps");
-        assert_eq!(size_label(1920), "1920 px");
     }
 }

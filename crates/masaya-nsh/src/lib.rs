@@ -2,6 +2,7 @@
 
 pub mod apk;
 pub mod bench;
+pub mod choices;
 pub mod clipboard;
 pub mod diagnostics;
 pub mod i18n;
@@ -14,7 +15,6 @@ pub mod media;
 pub mod menu;
 pub mod metrics;
 pub mod mirror;
-pub mod preferences;
 pub mod qr;
 pub mod reconnect;
 pub mod screens;
