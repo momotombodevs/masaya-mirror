@@ -140,5 +140,3 @@ opciones y mensajes de control antes de convertirlos en bytes. `adb` se lanza di
 ## Decisiones
 
 - [ADR 0004 — Reescribir Masaya como app nativa en Rust con NSH](adr/0004-app-nativa-con-nsh.md)
-- Historial de la app Electron, ya reemplazada: [ADR 0001](adr/0001-video-por-messageport.md),
-  [ADR 0002](adr/0002-validacion-ipc.md) y [ADR 0003](adr/0003-migracion-a-tauri.md).
