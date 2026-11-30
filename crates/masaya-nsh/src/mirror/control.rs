@@ -9,7 +9,6 @@
 use std::future::Future;
 
 use masaya_core::scrcpy::ControlMessage;
-use masaya_core::scrcpy::validate::Invalid;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// The messages of one event, sent as one item of the input channel.
@@ -24,7 +23,7 @@ where
 {
     while let Some(batch) = batches.recv().await {
         for message in batch {
-            if let Err(invalid) = sendable(&message) {
+            if let Err(invalid) = message.validate() {
                 log::warn!("mirror: input not sent ({invalid:?})");
                 continue;
             }
@@ -32,15 +31,6 @@ where
                 return;
             }
         }
-    }
-}
-
-/// The core's rules are for messages from outside the app, which may never set the clipboard.
-/// The app builds its own clipboard messages, and encoding checks their size.
-fn sendable(message: &ControlMessage) -> Result<(), Invalid> {
-    match message {
-        ControlMessage::SetClipboard { .. } => Ok(()),
-        other => other.validate(),
     }
 }
 

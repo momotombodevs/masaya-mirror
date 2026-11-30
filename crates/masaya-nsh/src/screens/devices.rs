@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use masaya_core::ErrorCode;
 use nsh_base::{button, theme};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
@@ -234,9 +233,8 @@ fn error_message(
     on_choose_adb: Rc<dyn Fn()>,
 ) -> impl IntoElement {
     let error = computed(move || state.with(DevicesView::error));
-    let missing_adb = move || {
-        error.with(|error| matches!(error, Some(e) if e.code == Some(ErrorCode::AdbNotFound)))
-    };
+    let missing_adb =
+        move || error.with(|error| error.as_ref().is_some_and(|error| error.missing_adb));
     dynamic(move || {
         if missing_adb() {
             let on_choose_adb = on_choose_adb.clone();

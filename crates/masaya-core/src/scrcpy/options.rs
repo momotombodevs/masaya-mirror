@@ -1,13 +1,14 @@
 //! Launching the scrcpy server on the phone.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Must match the `scrcpy-server.jar` in `resources/scrcpy-server` (see `scripts/setup-scrcpy.sh`).
 pub const SERVER_VERSION: &str = "3.3.3";
 /// Where the jar is pushed on the device.
 pub const SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Serializes as `"h264"` or `"h265"`, the value the app's settings file stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VideoCodec {
     H264,
@@ -23,9 +24,8 @@ impl VideoCodec {
     }
 }
 
-/// What the user can tune. Same fields and defaults as the removed Electron app's `MirrorOptions`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// What the user can tune.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirrorOptions {
     /// Longest edge of the video, in pixels. 1920 is Full HD.
     pub max_size: u32,
@@ -48,9 +48,43 @@ impl Default for MirrorOptions {
     }
 }
 
-/// The abstract socket the server listens on: `scrcpy_` plus the session id as 8 hex digits.
-pub fn socket_name(scid: u32) -> String {
-    format!("scrcpy_{scid:08x}")
+/// A session id: it names the server's socket and tells its process apart from other sessions'.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scid(u32);
+
+impl Scid {
+    /// The official client's ids are 31 bits.
+    pub const fn new(id: u32) -> Self {
+        Self(id & 0x7fff_ffff)
+    }
+
+    pub fn random() -> Self {
+        use std::hash::{BuildHasher, Hasher, RandomState};
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos()),
+        );
+        Self::new(hasher.finish() as u32)
+    }
+
+    /// The abstract socket the server listens on: `scrcpy_` plus the id as 8 hex digits.
+    pub fn socket_name(self) -> String {
+        format!("scrcpy_{:08x}", self.0)
+    }
+
+    /// The server's first argument. It ends at a space in the launch command, which
+    /// [`Self::kill_command`] relies on.
+    fn server_arg(self) -> String {
+        format!("scid={:x}", self.0)
+    }
+
+    /// A shell command that kills the server of this session, and only it. The `[s]` keeps
+    /// `pkill -f` from matching the shell that runs it, whose own command line holds the pattern.
+    pub fn kill_command(self) -> String {
+        format!("pkill -f '[s]cid={:x} '", self.0)
+    }
 }
 
 /// `key=value` arguments for the server. Everything is spelled out, defaults included, so a
@@ -59,10 +93,10 @@ pub fn socket_name(scid: u32) -> String {
 /// The tunnel is always `forward`: the client connects to the device, which needs no reverse
 /// tunnel support (and so works on every adb), and the server sends a dummy byte on the first
 /// connection to say it is really listening.
-pub fn server_args(scid: u32, options: &MirrorOptions) -> Vec<String> {
+pub fn server_args(scid: Scid, options: &MirrorOptions) -> Vec<String> {
     let flag = |value: bool| if value { "true" } else { "false" };
     let mut args = vec![
-        format!("scid={scid:x}"),
+        scid.server_arg(),
         "log_level=info".to_owned(),
         "video=true".to_owned(),
         format!("audio={}", flag(options.audio_enabled)),
@@ -86,7 +120,7 @@ pub fn server_args(scid: u32, options: &MirrorOptions) -> Vec<String> {
 
 /// The shell command that starts the server, as the official client does: `CLASSPATH` in the
 /// environment and `app_process` with a dummy parent directory.
-pub fn launch_command(scid: u32, options: &MirrorOptions) -> String {
+pub fn launch_command(scid: Scid, options: &MirrorOptions) -> String {
     let args = server_args(scid, options).join(" ");
     format!(
         "CLASSPATH={SERVER_REMOTE_PATH} app_process / com.genymobile.scrcpy.Server {SERVER_VERSION} {args}"
@@ -98,24 +132,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn socket_name_pads_the_session_id_to_eight_hex_digits() {
-        assert_eq!(socket_name(0xabcd), "scrcpy_0000abcd");
-        assert_eq!(socket_name(0x7fff_ffff), "scrcpy_7fffffff");
+    fn session_ids_are_31_bits_and_name_the_socket_with_eight_hex_digits() {
+        assert_eq!(Scid::new(0xabcd).socket_name(), "scrcpy_0000abcd");
+        assert_eq!(Scid::new(u32::MAX).socket_name(), "scrcpy_7fffffff");
     }
 
     #[test]
-    fn default_options_match_the_electron_defaults() {
-        let options = MirrorOptions::default();
-        assert_eq!(options.max_size, 1920);
-        assert_eq!(options.video_bit_rate, 16_000_000);
-        assert_eq!(options.video_codec, VideoCodec::H264);
-        assert!(!options.audio_enabled);
-        assert!(options.clipboard_sync);
+    fn the_kill_pattern_matches_this_servers_command_line_and_not_its_own() {
+        let scid = Scid::new(0xabcd);
+        let launch = launch_command(scid, &MirrorOptions::default());
+        let kill = scid.kill_command();
+        assert_eq!(kill, "pkill -f '[s]cid=abcd '");
+        let pattern = "scid=abcd ";
+        assert!(launch.contains(pattern));
+        assert!(!kill.contains(pattern));
+        assert!(!launch_command(Scid::new(0xabcde), &MirrorOptions::default()).contains(pattern));
     }
 
     #[test]
     fn launch_command_carries_the_version_and_every_option() {
-        let command = launch_command(0xabcd, &MirrorOptions::default());
+        let command = launch_command(Scid::new(0xabcd), &MirrorOptions::default());
         assert!(!command.contains("audio_codec"));
         assert!(command.starts_with(
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server 3.3.3 "
@@ -150,7 +186,7 @@ mod tests {
             audio_enabled: true,
             clipboard_sync: false,
         };
-        let args = server_args(1, &options);
+        let args = server_args(Scid::new(1), &options);
         assert!(args.contains(&"video_codec=h265".to_owned()));
         assert!(args.contains(&"audio=true".to_owned()));
         assert!(args.contains(&"audio_codec=raw".to_owned()));
@@ -161,19 +197,7 @@ mod tests {
 
     #[test]
     fn no_argument_contains_whitespace_that_would_split_the_shell_command() {
-        let args = server_args(1, &MirrorOptions::default());
+        let args = server_args(Scid::new(1), &MirrorOptions::default());
         assert!(args.iter().all(|arg| !arg.contains(char::is_whitespace)));
-    }
-
-    #[test]
-    fn options_deserialize_from_the_renderer_json_with_defaults_for_missing_fields() {
-        let options: MirrorOptions =
-            serde_json::from_str(r#"{"maxSize":1280,"videoCodec":"h265","audioEnabled":true}"#)
-                .unwrap();
-        assert_eq!(options.max_size, 1280);
-        assert_eq!(options.video_codec, VideoCodec::H265);
-        assert!(options.audio_enabled);
-        assert_eq!(options.video_bit_rate, 16_000_000);
-        assert!(options.clipboard_sync);
     }
 }

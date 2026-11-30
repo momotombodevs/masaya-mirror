@@ -1,5 +1,4 @@
-//! Wireless debugging by QR code. Ports `QrPairingService` from the removed Electron app: the Mac
-//! shows a QR with a random name and password, the phone scans it and announces a pairing service
+//! Wireless debugging by QR code: the Mac shows a QR with a random name and password, the phone scans it and announces a pairing service
 //! with that name over mDNS, adb pairs with it, then connects to the phone's connect service.
 //!
 //! Cancelling is dropping the future: nothing outlives it.
@@ -96,8 +95,8 @@ pub fn is_wifi_device_id(id: &str) -> bool {
 pub trait PairingAdb {
     fn check_mdns(&self) -> impl Future<Output = Result<(), AdbError>>;
     fn list_mdns_services(&self) -> impl Future<Output = Result<Vec<MdnsService>, AdbError>>;
-    fn pair(&self, address: &str, code: &str) -> impl Future<Output = Result<String, AdbError>>;
-    fn connect(&self, address: &str) -> impl Future<Output = Result<String, AdbError>>;
+    fn pair(&self, address: &str, code: &str) -> impl Future<Output = Result<(), AdbError>>;
+    fn connect(&self, address: &str) -> impl Future<Output = Result<(), AdbError>>;
 }
 
 impl PairingAdb for super::AdbCli {
@@ -107,15 +106,15 @@ impl PairingAdb for super::AdbCli {
     fn list_mdns_services(&self) -> impl Future<Output = Result<Vec<MdnsService>, AdbError>> {
         super::AdbCli::list_mdns_services(self)
     }
-    fn pair(&self, address: &str, code: &str) -> impl Future<Output = Result<String, AdbError>> {
+    fn pair(&self, address: &str, code: &str) -> impl Future<Output = Result<(), AdbError>> {
         super::AdbCli::pair(self, address, code)
     }
-    fn connect(&self, address: &str) -> impl Future<Output = Result<String, AdbError>> {
+    fn connect(&self, address: &str) -> impl Future<Output = Result<(), AdbError>> {
         super::AdbCli::connect(self, address)
     }
 }
 
-/// How long each step waits (Electron's numbers by default).
+/// How long each step waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PairingTiming {
     /// Between two `adb mdns services`.
@@ -140,15 +139,17 @@ impl Default for PairingTiming {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Paired {
     /// Paired and connected: adb lists the phone now.
-    Connected { address: String, message: String },
+    Connected { address: String },
     /// Paired, but the phone has not said where to connect yet: it shows up on its own soon.
-    Pending { message: String },
+    Pending,
 }
 
 impl Paired {
-    pub fn message(&self) -> &str {
+    /// What to tell the user.
+    pub fn message(&self, locale: Locale) -> String {
         match self {
-            Self::Connected { message, .. } | Self::Pending { message } => message,
+            Self::Connected { address } => Msg::ConnectedTo(address).text(locale),
+            Self::Pending => Msg::PairedPending.text(locale),
         }
     }
 }
@@ -177,14 +178,13 @@ pub async fn pair_by_qr<A: PairingAdb>(
     adb: &A,
     code: &PairingCode,
     timing: PairingTiming,
-    locale: Locale,
 ) -> Result<Paired, AdbError> {
     adb.check_mdns().await?;
     let pairing = wait_for(adb, timing, timing.search, |services| {
         find_pairing(services, &code.name).cloned()
     })
     .await?
-    .ok_or_else(|| AdbError::Failed(Msg::PairingTimeout.text(locale)))?;
+    .ok_or(AdbError::PairingTimeout)?;
 
     adb.pair(&pairing.address, &code.password).await?;
 
@@ -193,14 +193,11 @@ pub async fn pair_by_qr<A: PairingAdb>(
     })
     .await?;
     let Some(connect) = connect else {
-        return Ok(Paired::Pending {
-            message: Msg::PairedPending.text(locale),
-        });
+        return Ok(Paired::Pending);
     };
-    let message = adb.connect(&connect.address).await?;
+    adb.connect(&connect.address).await?;
     Ok(Paired::Connected {
         address: connect.address,
-        message,
     })
 }
 
@@ -330,8 +327,7 @@ mod tests {
 
     impl PairingAdb for FakeAdb {
         async fn check_mdns(&self) -> Result<(), AdbError> {
-            self.mdns
-                .map_err(|()| AdbError::Failed(Msg::MdnsUnsupported.text(Locale::En)))
+            self.mdns.map_err(|()| AdbError::MdnsUnsupported)
         }
         async fn list_mdns_services(&self) -> Result<Vec<MdnsService>, AdbError> {
             let mut queue = self.services.borrow_mut();
@@ -341,18 +337,15 @@ mod tests {
                 queue.front().cloned().unwrap_or_default()
             })
         }
-        async fn pair(&self, address: &str, code: &str) -> Result<String, AdbError> {
+        async fn pair(&self, address: &str, code: &str) -> Result<(), AdbError> {
             self.calls
                 .borrow_mut()
                 .push(format!("pair {address} {code}"));
-            self.pair
-                .clone()
-                .map(|()| "Device paired.".into())
-                .map_err(AdbError::Failed)
+            self.pair.clone().map_err(AdbError::Failed)
         }
-        async fn connect(&self, address: &str) -> Result<String, AdbError> {
+        async fn connect(&self, address: &str) -> Result<(), AdbError> {
             self.calls.borrow_mut().push(format!("connect {address}"));
-            Ok(Msg::ConnectedTo(address).text(Locale::En))
+            Ok(())
         }
     }
 
@@ -390,14 +383,14 @@ mod tests {
             )],
             vec![service("adb-y", MdnsKind::Connect, "10.0.0.3:37123")],
         ]);
-        let paired = run(pair_by_qr(&adb, &code(), fast(), Locale::En)).unwrap();
+        let paired = run(pair_by_qr(&adb, &code(), fast())).unwrap();
         assert_eq!(
             paired,
             Paired::Connected {
                 address: "10.0.0.3:37123".into(),
-                message: "Connected to 10.0.0.3:37123.".into(),
             }
         );
+        assert_eq!(paired.message(Locale::En), "Connected to 10.0.0.3:37123.");
         assert_eq!(
             *adb.calls.borrow(),
             ["pair 10.0.0.3:41000 Pass23456789", "connect 10.0.0.3:37123"]
@@ -407,11 +400,8 @@ mod tests {
     #[test]
     fn a_phone_that_never_scans_times_out() {
         let adb = FakeAdb::new(vec![vec![]]);
-        let error = run(pair_by_qr(&adb, &code(), fast(), Locale::Es)).unwrap_err();
-        assert_eq!(
-            error.user_message(Locale::Es),
-            Msg::PairingTimeout.text(Locale::Es)
-        );
+        let error = run(pair_by_qr(&adb, &code(), fast())).unwrap_err();
+        assert!(matches!(error, AdbError::PairingTimeout), "{error:?}");
         assert!(adb.calls.borrow().is_empty());
     }
 
@@ -423,11 +413,8 @@ mod tests {
             "10.0.0.3:41000",
         )]]);
         adb.mdns = Err(());
-        let error = run(pair_by_qr(&adb, &code(), fast(), Locale::En)).unwrap_err();
-        assert_eq!(
-            error.user_message(Locale::En),
-            Msg::MdnsUnsupported.text(Locale::En)
-        );
+        let error = run(pair_by_qr(&adb, &code(), fast())).unwrap_err();
+        assert!(matches!(error, AdbError::MdnsUnsupported), "{error:?}");
         assert!(adb.calls.borrow().is_empty());
     }
 
@@ -439,7 +426,7 @@ mod tests {
             "10.0.0.3:41000",
         )]]);
         adb.pair = Err("Failed: Wrong password or connection was dropped.".into());
-        let error = run(pair_by_qr(&adb, &code(), fast(), Locale::En)).unwrap_err();
+        let error = run(pair_by_qr(&adb, &code(), fast())).unwrap_err();
         assert_eq!(
             error.user_message(Locale::En),
             "Failed: Wrong password or connection was dropped."
@@ -454,12 +441,7 @@ mod tests {
             MdnsKind::Pairing,
             "10.0.0.3:41000",
         )]]);
-        let paired = run(pair_by_qr(&adb, &code(), fast(), Locale::Es)).unwrap();
-        assert_eq!(
-            paired,
-            Paired::Pending {
-                message: Msg::PairedPending.text(Locale::Es)
-            }
-        );
+        let paired = run(pair_by_qr(&adb, &code(), fast())).unwrap();
+        assert_eq!(paired, Paired::Pending);
     }
 }
