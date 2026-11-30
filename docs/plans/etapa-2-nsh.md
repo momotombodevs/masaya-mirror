@@ -1,7 +1,7 @@
 # Plan de la etapa 2: Masaya nativo con NSH
 
 Plan generado el 2026-11-07 tras aceptar [ADR-0004](../adr/0004-app-nativa-con-nsh.md). Estado
-(2026-11-30): **F1–F4 hechas; F5 en curso; F6 pendiente.**
+(2026-11-30): **F1–F4 hechas; F5 y F6 en curso.**
 
 Meta: paridad con la app Electron en macOS 14+ (Apple Silicon) con ~6× menos memoria y ~4× menos CPU, y
 retirar Electron.
@@ -19,7 +19,7 @@ recordar posición de ventanas; fallback WebM.
 | F4   | Ajustes, idioma en vivo, diagnóstico, H.265                                                          | Hecha     |
 | —    | Borrar Electron y Node (antes la última fase; se adelantó al PR 2 del stack y se cerró en F5)        | Hecha     |
 | F5   | Calidad para release: interfaz, limpieza de código, deuda técnica, tests, eliminar Electron y legado | En curso  |
-| F6   | `.app` firmada y notarizada, DMG, actualizaciones, GitHub Release, beta, aviso a usuarios de v0.3.3  | Pendiente |
+| F6   | `.app` firmada y notarizada, DMG, actualizaciones, GitHub Release, beta, aviso a usuarios de v0.3.3  | En curso  |
 
 ### F5: calidad para release
 
@@ -42,6 +42,16 @@ Salida: `cargo fmt`, `clippy` y los tests de los dos crates en verde; prueba con
 `.app` con icono (`build/icon.png` → `.icns`), firmada y notarizada, DMG y GitHub Release desde el
 workflow **Release**; un mecanismo de actualización; beta; aviso en la web y en el README para usuarios
 de v0.3.3. `security-reviewer` revisa la firma y el actualizador.
+
+- **Hecho:** `scripts/bundle-macos.sh` arma `Masaya.app` (Info.plist, `.icns`, scrcpy-server, licencias),
+  la firma con el hardened runtime y entitlements vacíos (ad hoc o con un Developer ID), la notariza y
+  grapa, y crea el DMG. El workflow **Release** lo usa: firma y notariza si están los seis secretos, si no
+  firma ad hoc y lo dice en el resumen; opcionalmente crea un borrador de GitHub Release. Ver
+  [RELEASING.md](../RELEASING.md).
+- **Falta el certificado:** la primera firma y notarización reales necesitan la cuenta de Apple Developer
+  y los secretos del repositorio; hasta entonces el camino firmado no se ha probado de punta a punta.
+- **Pendiente:** beta con el DMG firmado; aviso a usuarios de v0.3.3. Las actualizaciones siguen siendo
+  manuales desde GitHub Releases: un actualizador queda fuera de esta fase.
 
 ## Decisiones que siguen vigentes
 
