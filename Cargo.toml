@@ -8,7 +8,7 @@ default-members = ["crates/masaya-core", "crates/masaya-nsh"]
 [workspace.package]
 version = "0.4.0"
 edition = "2021"
-license = "UNLICENSED"
+license = "MIT"
 authors = ["Manuel Duarte"]
 repository = "https://github.com/momotombodevs/masaya-mirror"
 rust-version = "1.85"

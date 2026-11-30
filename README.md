@@ -82,3 +82,8 @@ Para el detalle, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
   Reintentar.
 - **El dispositivo aparece «Sin autorizar»:** desbloquea el teléfono y acepta el diálogo de depuración USB.
 - **«Falta scrcpy-server»:** ejecuta `./scripts/setup-scrcpy.sh`.
+
+## Licencia
+
+[MIT](LICENSE). `scrcpy-server.jar` (Apache 2.0) y las fuentes del sitio (SIL OFL 1.1) tienen sus propias
+licencias: ver [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
