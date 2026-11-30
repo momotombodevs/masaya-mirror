@@ -967,23 +967,21 @@ proptest! {
 
     #[test]
     fn a_qr_bitmap_becomes_its_grid(
-        width in 0usize..40,
-        height in 0usize..40,
-        padding in 0usize..8,
+        size in 0usize..40,
         pixels in proptest::collection::vec(any::<u8>(), 0..2_000),
     ) {
-        let row_bytes = width + padding;
-        let Some(modules) = QrModules::from_luma(width, height, row_bytes, &pixels) else {
+        let Some(modules) = QrModules::from_luma(size, &pixels) else {
+            prop_assert!(size == 0 || pixels.len() < size * size);
             return Ok(());
         };
         let mut dark = 0;
-        for y in 0..height {
-            for x in 0..width {
-                prop_assert_eq!(modules.is_dark(x, y), pixels[y * row_bytes + x] < 128);
+        for y in 0..size {
+            for x in 0..size {
+                prop_assert_eq!(modules.is_dark(x, y), pixels[y * size + x] < 128);
                 dark += usize::from(modules.is_dark(x, y));
             }
         }
-        prop_assert!(!modules.is_dark(width, 0) && !modules.is_dark(0, height));
+        prop_assert!(!modules.is_dark(size, 0) && !modules.is_dark(0, size));
         prop_assert_eq!(modules.svg().matches('M').count(), dark);
     }
 }
