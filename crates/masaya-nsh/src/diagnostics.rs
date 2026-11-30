@@ -1,6 +1,6 @@
-//! The diagnostic report "Copy diagnostics" puts on the clipboard, for a bug report. Ports
-//! `diagnostic-report.ts`: plain English, whatever the app's language, so whoever reads the report
-//! can, and with `$HOME` hidden in every path.
+//! The diagnostic report "Copy diagnostics" puts on the clipboard, for a bug report: plain
+//! English, whatever the app's language, so whoever reads the report can, and with `$HOME` hidden
+//! in every path.
 
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 

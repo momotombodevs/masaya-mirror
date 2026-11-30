@@ -1,7 +1,6 @@
 //! How big a mirror window is: the video fitted into the screen, with the toolbar above it and
-//! the navigation bar under it, and turned with the phone. Ports `mirror-layout.ts` and the
-//! sizing half of `setVideoLayout` in `mirror-window.service.ts` from the removed Electron app, as
-//! plain numbers so every rule is unit tested; `macos/windows.rs` applies the result.
+//! the navigation bar under it, and turned with the phone, as plain numbers so every rule is unit
+//! tested; `macos/windows.rs` applies the result.
 
 /// Height of the toolbar at the top of the window's content.
 pub const TOOLBAR_HEIGHT: f64 = 52.0;
@@ -30,7 +29,7 @@ impl Size {
     }
 }
 
-/// JavaScript's `Math.round` (halves round up), so the sizes match Electron's to the point.
+/// Rounds halves up, so a window keeps the size earlier versions gave it, to the point.
 fn round(value: f64) -> f64 {
     (value + 0.5).floor()
 }

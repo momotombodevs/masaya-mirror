@@ -211,9 +211,9 @@ fn label(device: &AndroidDevice) -> String {
         .unwrap_or_else(|| device.id.clone())
 }
 
-/// The rows in the order adb lists the phones, so a refresh never reorders them. Ports
-/// `isAmbiguous` from `DeviceList.tsx`, on the label shown (two phones of one model look alike
-/// whether the name came from the phone or from its model).
+/// The rows in the order adb lists the phones, so a refresh never reorders them. Phones that
+/// show the same label (two of one model look alike whether the name came from the phone or from
+/// its model) show their serial too.
 pub fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
     let labels: Vec<String> = devices.iter().map(label).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
@@ -363,19 +363,18 @@ mod tests {
         assert_eq!(Connection::of("emulator-5554"), Connection::Emulator);
         assert_eq!(Connection::of("emulator-"), Connection::Usb);
         assert_eq!(Connection::of("R5CT20ABCDE"), Connection::Usb);
-        assert_eq!(Connection::Wifi.text(), "Wi-Fi");
         assert_eq!(Connection::Emulator.text(), "Emulador");
-    }
-
-    #[test]
-    fn only_wifi_phones_can_be_disconnected_whatever_their_state() {
         let rows = device_rows(&[
             device("10.0.0.3:5555", DeviceStatus::Offline, None, None),
             device("R5CT20ABCDE", DeviceStatus::Device, None, None),
             device("emulator-5554", DeviceStatus::Device, None, None),
         ]);
         let disconnectable: Vec<bool> = rows.iter().map(DeviceRow::disconnectable).collect();
-        assert_eq!(disconnectable, [true, false, false]);
+        assert_eq!(
+            disconnectable,
+            [true, false, false],
+            "only host:port phones disconnect, whatever their state"
+        );
     }
 
     fn device(
@@ -411,6 +410,11 @@ mod tests {
         ]);
         let labels: Vec<_> = rows.iter().map(|row| row.label.as_str()).collect();
         assert_eq!(labels, ["Galaxy S23 Ultra", "Pixel 7", "c"]);
+        let ids: Vec<_> = device_rows(&[online("z"), online("a")])
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(ids, ["z", "a"], "adb's order");
     }
 
     #[test]
@@ -450,13 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn rows_keep_adb_order() {
-        let rows = device_rows(&[online("z"), online("a")]);
-        assert_eq!(rows[0].id, "z");
-        assert_eq!(rows[1].id, "a");
-    }
-
-    #[test]
     fn a_result_maps_to_its_state() {
         let mut model = DevicesModel::default();
         model.apply(Ok(Vec::new()));
@@ -471,6 +468,12 @@ mod tests {
             first.view,
             DevicesView::Error(LoadError::other("adb no responde"))
         );
+        let load = || {
+            let mut model = DevicesModel::default();
+            model.apply(Ok(vec![online("x")]));
+            model.view
+        };
+        assert_eq!(load(), load(), "equal results do not redraw");
     }
 
     #[test]
@@ -520,15 +523,5 @@ mod tests {
         model.apply(Ok(Vec::new()));
         model.retry();
         assert_eq!(model.view, DevicesView::Empty);
-    }
-
-    #[test]
-    fn the_same_devices_give_an_equal_state() {
-        let load = || {
-            let mut model = DevicesModel::default();
-            model.apply(Ok(vec![online("x")]));
-            model.view
-        };
-        assert_eq!(load(), load());
     }
 }

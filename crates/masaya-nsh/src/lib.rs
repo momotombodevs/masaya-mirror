@@ -27,6 +27,7 @@ pub mod windows;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -62,13 +63,17 @@ pub fn App() -> impl IntoElement {
     if let Some(serial) = metrics::env_value(metrics::AUTO_OPEN_ENV) {
         mirrors.open_or_focus(&serial, &serial);
     }
-    shell(source, mirrors)
+    shell(source, mirrors, store::REFRESH_EVERY)
 }
 
 /// The list with its device source and the windows it opens, so tests can give it fakes. The
-/// list's state and its refresh live here.
-pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> impl IntoElement {
-    let devices = DevicesStore::start(source.clone());
+/// list's state and its refresh, every `refresh_every`, live here.
+pub fn shell(
+    source: Arc<dyn source::DeviceSource>,
+    mirrors: OpenMirrors,
+    refresh_every: Duration,
+) -> impl IntoElement {
+    let devices = DevicesStore::start(source.clone(), refresh_every);
     // The phones with a window open, whichever thread their windows run on.
     // Subscribed before the first read, so a window that opens in between is not missed.
     let mut serials = mirrors.subscribe();
