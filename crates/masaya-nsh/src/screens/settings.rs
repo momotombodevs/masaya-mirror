@@ -31,8 +31,8 @@ fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
         || before.clipboard_sync != after.clipboard_sync
 }
 
-/// "Reset to defaults": the window's options and the video. Audio, the clipboard and the
-/// language stay as the user left them.
+/// "Reset to defaults": the window's options and the video, including video keys of a newer
+/// version. Audio, the clipboard and the language stay as the user left them.
 fn reset(settings: &mut Settings) {
     let defaults = Settings::default();
     settings.navigation_bar = defaults.navigation_bar;
@@ -60,17 +60,15 @@ fn settings_writer(restart_mirror: Rc<dyn Fn()>) -> SettingsWriter {
     let owner = Owner::current();
     Rc::new(move |change| {
         let restart_mirror = restart_mirror.clone();
-        owner.run(|| {
-            spawn(async move {
-                match SettingsHub::global().change_async(change).await {
-                    Ok((before, after)) if restarts_the_mirror(&before, &after) => {
-                        log::info!("settings: the mirror reconnects with the new settings");
-                        restart_mirror()
-                    }
-                    Ok(_) => {}
-                    Err(error) => log::error!("settings: the save task failed: {error}"),
+        ui::spawn_owned(owner, async move {
+            match SettingsHub::global().change_async(change).await {
+                Ok((before, after)) if restarts_the_mirror(&before, &after) => {
+                    log::info!("settings: the mirror reconnects with the new settings");
+                    restart_mirror()
                 }
-            })
+                Ok(_) => {}
+                Err(error) => log::error!("settings: the save task failed: {error}"),
+            }
         });
     })
 }
@@ -459,27 +457,25 @@ fn device_section(
     }
     let set_phone = Rc::new(move |key: DeviceSettingKey, on: bool| {
         let (source, serial) = (source.clone(), serial.clone());
-        owner.run(|| {
-            spawn(async move {
-                match background(source.set_device_setting(serial, key, on)).await {
-                    Ok(Ok(())) => {
-                        failure.set(None);
-                        phone.update(|phone| {
-                            if let Some(phone) = phone {
-                                match key {
-                                    DeviceSettingKey::ShowTouches => phone.show_touches = on,
-                                    DeviceSettingKey::StayAwake => phone.stay_awake = on,
-                                }
+        ui::spawn_owned(owner, async move {
+            match background(source.set_device_setting(serial, key, on)).await {
+                Ok(Ok(())) => {
+                    failure.set(None);
+                    phone.update(|phone| {
+                        if let Some(phone) = phone {
+                            match key {
+                                DeviceSettingKey::ShowTouches => phone.show_touches = on,
+                                DeviceSettingKey::StayAwake => phone.stay_awake = on,
                             }
-                        });
-                    }
-                    Ok(Err(error)) => {
-                        log::warn!("settings: phone setting not changed: {error}");
-                        failure.set(Some(Key::DeviceSettingsWriteFailed));
-                    }
-                    Err(error) => log::error!("settings: the write task failed: {error}"),
+                        }
+                    });
                 }
-            })
+                Ok(Err(error)) => {
+                    log::warn!("settings: phone setting not changed: {error}");
+                    failure.set(Some(Key::DeviceSettingsWriteFailed));
+                }
+                Err(error) => log::error!("settings: the write task failed: {error}"),
+            }
         });
     });
     let phone_switch = move |label: Key, hint: Option<Key>, key: DeviceSettingKey| {
@@ -540,38 +536,34 @@ fn support_section(source: Arc<dyn DeviceSource>) -> impl IntoElement {
         copying.set(true);
         failure.set(None);
         let source = source.clone();
-        owner.run(|| {
-            spawn(async move {
-                match background(source.diagnostics()).await {
-                    Ok(Ok(report)) => {
-                        set_clipboard(report);
-                        copied.set(true);
-                        announce_for_accessibility(t(Key::CopiedShort).to_owned());
-                        timer(COPIED_FOR).await;
-                        copied.set(false);
-                    }
-                    Ok(Err(error)) => {
-                        log::warn!("diagnostics: the report failed: {error}");
-                        failure.set(Some(Key::DiagnosticsCopyFailed));
-                    }
-                    Err(error) => {
-                        log::error!("diagnostics: the report task failed: {error}");
-                        failure.set(Some(Key::DiagnosticsCopyFailed));
-                    }
+        ui::spawn_owned(owner, async move {
+            match background(source.diagnostics()).await {
+                Ok(Ok(report)) => {
+                    set_clipboard(report);
+                    copied.set(true);
+                    announce_for_accessibility(t(Key::CopiedShort).to_owned());
+                    timer(COPIED_FOR).await;
+                    copied.set(false);
                 }
-                copying.set(false);
-            })
+                Ok(Err(error)) => {
+                    log::warn!("diagnostics: the report failed: {error}");
+                    failure.set(Some(Key::DiagnosticsCopyFailed));
+                }
+                Err(error) => {
+                    log::error!("diagnostics: the report task failed: {error}");
+                    failure.set(Some(Key::DiagnosticsCopyFailed));
+                }
+            }
+            copying.set(false);
         });
     };
     let open_logs = move || {
         failure.set(None);
-        owner.run(|| {
-            spawn(async move {
-                let opened = background(async { open_log_folder() }).await;
-                if !matches!(opened, Ok(true)) {
-                    failure.set(Some(Key::OpenLogsFailed));
-                }
-            })
+        ui::spawn_owned(owner, async move {
+            let opened = background(async { open_log_folder() }).await;
+            if !matches!(opened, Ok(true)) {
+                failure.set(Some(Key::OpenLogsFailed));
+            }
         });
     };
     let copy_label = move || {
@@ -646,6 +638,10 @@ mod tests {
             ..Settings::default()
         };
         settings.mirror.max_size = 720;
+        settings
+            .mirror
+            .extra
+            .insert("maxFps".to_owned(), serde_json::json!(60));
         reset(&mut settings);
         let defaults = Settings::default();
         assert_eq!(settings.mirror, defaults.mirror);

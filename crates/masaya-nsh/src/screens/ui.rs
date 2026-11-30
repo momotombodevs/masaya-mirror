@@ -21,6 +21,11 @@ const SCRIM: u32 = 0x0000_0099;
 /// A Lucide-style chevron, for a select's trigger.
 pub(crate) const CHEVRON_DOWN: &str = r#"<path d="m6 9 6 6 6-6"/>"#;
 
+/// Starts `task` under `owner`, so it is cancelled with the owner (the window, or its screen).
+pub(crate) fn spawn_owned(owner: Owner, task: impl Future<Output = ()> + 'static) {
+    owner.run(|| spawn(task));
+}
+
 /// The settings as a signal of this window's engine: it follows every change, whichever window
 /// (or the menu) made it.
 pub(crate) fn live_settings(hub: &SettingsHub) -> Signal<Settings> {

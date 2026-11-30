@@ -121,7 +121,7 @@ define_class!(
         fn right_mouse_down(&self, event: &NSEvent) {
             self.handle(&InputEvent::RightMouseDown);
             let (x, y) = self.point(event);
-            let tapped = self.ivars().clicks.borrow_mut().tap(self.layer().as_deref(), x, y);
+            let tapped = self.ivars().clicks.borrow_mut().release(self.layer().as_deref(), x, y);
             self.expire_click_later(tapped);
         }
 

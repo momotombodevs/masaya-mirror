@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 use crate::apk;
 use crate::i18n::{self, Key, t};
 use crate::screens::overlays::StatusLine;
+use crate::screens::ui;
 use crate::source::DeviceSource;
 
 /// A window's APK installs (see the module docs).
@@ -52,40 +53,36 @@ impl Installer {
         self.status.hold(t(Key::ApkInstalling));
         let task = self.source.clone().install_apk(self.serial.clone(), path);
         let (installing, status) = (self.installing, self.status);
-        self.owner.run(|| {
-            spawn(async move {
-                let message = match background(task).await {
-                    Ok(Ok(())) => t(Key::ApkInstalled).to_owned(),
-                    Ok(Err(message)) => message,
-                    Err(error) => {
-                        log::error!("apk install task failed: {error}");
-                        Msg::InstallFailed.text(i18n::locale())
-                    }
-                };
-                installing.set(false);
-                status.show(&message);
-            })
+        ui::spawn_owned(self.owner, async move {
+            let message = match background(task).await {
+                Ok(Ok(())) => t(Key::ApkInstalled).to_owned(),
+                Ok(Err(message)) => message,
+                Err(error) => {
+                    log::error!("apk install task failed: {error}");
+                    Msg::InstallFailed.text(i18n::locale())
+                }
+            };
+            installing.set(false);
+            status.show(&message);
         });
     }
 
     /// Asks which APK to install, then installs it.
     pub(crate) fn pick(&self) {
         let this = self.clone();
-        self.owner.run(|| {
-            spawn(async move {
-                let dialog = OpenDialog::files()
-                    .filter(FileFilter::new("APK", ["apk"]))
-                    .title(t(Key::ToolbarInstallApk))
-                    .button_label(t(Key::ToolbarInstallApk));
-                match pick_paths(dialog).await {
-                    Ok(paths) => {
-                        if let Some(path) = paths.into_iter().flatten().next() {
-                            this.install(path);
-                        }
+        ui::spawn_owned(self.owner, async move {
+            let dialog = OpenDialog::files()
+                .filter(FileFilter::new("APK", ["apk"]))
+                .title(t(Key::ToolbarInstallApk))
+                .button_label(t(Key::ToolbarInstallApk));
+            match pick_paths(dialog).await {
+                Ok(paths) => {
+                    if let Some(path) = paths.into_iter().flatten().next() {
+                        this.install(path);
                     }
-                    Err(error) => log::warn!("apk: the open dialog did not show: {error}"),
                 }
-            })
+                Err(error) => log::warn!("apk: the open dialog did not show: {error}"),
+            }
         });
     }
 }

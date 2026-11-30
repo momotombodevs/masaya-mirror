@@ -112,18 +112,29 @@ impl Registry {
     }
 
     /// The view of `key` attached: frames go to `sink` from now on. Nothing for a session that
-    /// is not open.
+    /// is not open. The configuration is replayed outside the lock, so a newer one the pump sent
+    /// meanwhile is replayed after it: the view always ends on the newest.
     pub fn attach(&self, key: &SessionKey, sink: Arc<dyn FrameSink>) {
-        let config = {
+        {
             let mut slots = self.slots();
             let Some(slot) = slots.get_mut(key) else {
                 return;
             };
             slot.sink = Some(sink.clone());
-            slot.config.clone()
-        };
-        if let Some(config) = config {
-            sink.configure(&config);
+        }
+        let mut replayed = None;
+        loop {
+            let config = {
+                let slots = self.slots();
+                match slots.get(key) {
+                    Some(slot) if slot.config != replayed => slot.config.clone(),
+                    _ => return,
+                }
+            };
+            if let Some(config) = &config {
+                sink.configure(config);
+            }
+            replayed = config;
         }
     }
 
@@ -435,6 +446,49 @@ mod tests {
         assert_eq!(overflowed.calls(), ["pressed Some(2)", "config H264 1"]);
         registry.frame(&b, frame(3, true, 3));
         assert_eq!(overflowed.calls().last().unwrap(), "frame 3 true 3");
+    }
+
+    struct SlowFirstConfig {
+        seen: Seen,
+        entered: std::sync::Barrier,
+        release: std::sync::Barrier,
+        first: std::sync::atomic::AtomicBool,
+    }
+
+    impl FrameSink for SlowFirstConfig {
+        fn configure(&self, config: &CodecConfig) {
+            if !self.first.swap(true, Ordering::SeqCst) {
+                self.entered.wait();
+                self.release.wait();
+            }
+            FrameSink::configure(&self.seen, config);
+        }
+
+        fn frame(&self, frame: &Frame) {
+            FrameSink::frame(&self.seen, frame);
+        }
+    }
+
+    #[test]
+    fn a_view_attaching_while_the_stream_changes_ends_on_the_newest_configuration() {
+        let a = new_key("a");
+        let registry = Arc::new(open(&a));
+        registry.configure(&a, &h264(&[1]));
+        let view = Arc::new(SlowFirstConfig {
+            seen: Seen::default(),
+            entered: std::sync::Barrier::new(2),
+            release: std::sync::Barrier::new(2),
+            first: std::sync::atomic::AtomicBool::new(false),
+        });
+        let attaching = std::thread::spawn({
+            let (registry, view, a) = (registry.clone(), view.clone(), a.clone());
+            move || registry.attach(&a, view)
+        });
+        view.entered.wait();
+        registry.configure(&a, &h264(&[1, 2]));
+        view.release.wait();
+        attaching.join().unwrap();
+        assert_eq!(view.seen.calls().last().unwrap(), "config H264 2");
     }
 
     #[test]

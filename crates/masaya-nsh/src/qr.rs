@@ -12,22 +12,17 @@ pub(crate) struct QrModules {
 const QUIET_ZONE: usize = 4;
 
 impl QrModules {
-    /// The grid of an 8-bit grayscale bitmap with one pixel per module: dark below half
-    /// brightness. `None` unless the bitmap is square and `row_bytes` covers each row.
-    pub(crate) fn from_luma(
-        width: usize,
-        height: usize,
-        row_bytes: usize,
-        pixels: &[u8],
-    ) -> Option<Self> {
-        if width == 0 || width != height || row_bytes < width || pixels.len() < row_bytes * height {
+    /// The grid of a square 8-bit grayscale bitmap `size` pixels wide, one pixel per module, rows
+    /// unpadded: dark below half brightness. `None` when it is empty or `pixels` is short.
+    pub(crate) fn from_luma(size: usize, pixels: &[u8]) -> Option<Self> {
+        if size == 0 || pixels.len() < size * size {
             return None;
         }
-        let dark = (0..height)
-            .flat_map(|row| pixels[row * row_bytes..row * row_bytes + width].iter())
+        let dark = pixels[..size * size]
+            .iter()
             .map(|&luma| luma < 128)
             .collect();
-        Some(Self { size: width, dark })
+        Some(Self { size, dark })
     }
 
     #[cfg(test)]
@@ -62,9 +57,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dark_pixels_become_dark_modules_and_row_padding_is_skipped() {
-        let pixels = [0, 255, 9, 9, 255, 0, 9, 9];
-        let modules = QrModules::from_luma(2, 2, 4, &pixels).unwrap();
+    fn dark_pixels_become_dark_modules() {
+        let modules = QrModules::from_luma(2, &[0, 255, 255, 0]).unwrap();
         assert_eq!(modules.size(), 2);
         assert!(modules.is_dark(0, 0) && modules.is_dark(1, 1));
         assert!(!modules.is_dark(1, 0) && !modules.is_dark(0, 1));
@@ -73,15 +67,13 @@ mod tests {
 
     #[test]
     fn bitmaps_that_cannot_be_a_qr_are_refused() {
-        assert_eq!(QrModules::from_luma(0, 0, 0, &[]), None);
-        assert_eq!(QrModules::from_luma(2, 3, 2, &[0; 6]), None);
-        assert_eq!(QrModules::from_luma(2, 2, 1, &[0; 4]), None);
-        assert_eq!(QrModules::from_luma(2, 2, 2, &[0; 3]), None);
+        assert_eq!(QrModules::from_luma(0, &[]), None);
+        assert_eq!(QrModules::from_luma(2, &[0; 3]), None);
     }
 
     #[test]
     fn the_svg_draws_each_dark_module_inside_the_quiet_zone() {
-        let modules = QrModules::from_luma(2, 2, 2, &[0, 255, 255, 0]).unwrap();
+        let modules = QrModules::from_luma(2, &[0, 255, 255, 0]).unwrap();
         let svg = modules.svg();
         assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
         assert!(svg.contains(r#"viewBox="0 0 10 10""#));

@@ -74,6 +74,7 @@ mod tests {
             max_size,
             video_bit_rate,
             video_codec: VideoCodec::H264,
+            extra: serde_json::Map::new(),
         }
     }
 

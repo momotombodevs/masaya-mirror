@@ -212,7 +212,7 @@ pub fn hevc_supported() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{HEVC_64, annexb_with, hevc_config, hevc_units};
+    use crate::test_support::{HEVC_64, annexb_with, h264, hevc_config, hevc_units};
 
     const SPS: &[u8] = &[0x67, 0x42, 0xc0, 0x1f, 0xda, 0x01];
     const PPS: &[u8] = &[0x68, 0xce, 0x3c, 0x80];
@@ -222,13 +222,6 @@ mod tests {
 
     fn annexb(units: &[&[u8]], four_byte: bool) -> Vec<u8> {
         annexb_with(units, if four_byte { &[0, 0, 0, 1] } else { &[0, 0, 1] })
-    }
-
-    fn h264(units: &[&[u8]]) -> CodecConfig {
-        CodecConfig {
-            codec: Codec::H264,
-            data: annexb(units, true),
-        }
     }
 
     fn h265(units: &[&[u8]]) -> CodecConfig {
