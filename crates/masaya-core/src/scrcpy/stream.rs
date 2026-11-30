@@ -277,6 +277,38 @@ mod tests {
         assert_eq!(read_packet(&mut reader).await.unwrap(), None);
     }
 
+    #[test]
+    fn codec_ids_round_trip_and_never_collide_with_the_audio_markers() {
+        for codec in VideoCodecId::ALL {
+            assert_eq!(VideoCodecId::from_id(codec.id()), Some(codec));
+        }
+        for codec in AudioCodec::ALL {
+            assert_eq!(AudioCodec::from_id(codec.id()), Some(codec));
+            assert!(codec.id() > 1, "{codec:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn every_flag_combination_splits_into_configuration_or_a_flagless_pts() {
+        let pts = PTS_KEYFRAME - 1;
+        for flags in [0, PTS_KEYFRAME, PTS_CONFIG, PTS_CONFIG | PTS_KEYFRAME] {
+            let bytes = packet(flags | pts, &[1]);
+            let read = read_packet(&mut &bytes[..]).await.unwrap().unwrap();
+            match read {
+                MediaPacket::Configuration { .. } => assert_ne!(flags & PTS_CONFIG, 0),
+                MediaPacket::Data {
+                    keyframe,
+                    pts: read_pts,
+                    ..
+                } => {
+                    assert_eq!(flags & PTS_CONFIG, 0);
+                    assert_eq!(keyframe, flags & PTS_KEYFRAME != 0);
+                    assert_eq!(read_pts, pts);
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     async fn an_empty_payload_is_a_valid_packet() {
         let bytes = packet(5, &[]);

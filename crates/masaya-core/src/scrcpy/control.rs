@@ -303,6 +303,53 @@ mod tests {
         assert_eq!(&bytes[10..14], &[0xff, 0xff, 0xff, 0xfb]);
     }
 
+    fn toward_zero(value: f32) -> f32 {
+        f32::from_bits(value.to_bits() - 1)
+    }
+
+    /// Both conversions are monotone step functions, so pinning every step's first input (and
+    /// the input just before it) pins the whole `f32` domain.
+    #[test]
+    fn every_fixed_point_step_starts_exactly_at_its_value() {
+        for step in 1..=0xffffu16 {
+            let start = f32::from(step) / 65536.0;
+            assert_eq!(unsigned_fixed(start), step, "{start}");
+            assert_eq!(unsigned_fixed(toward_zero(start)), step - 1, "{start}");
+        }
+        for step in (-0x8000..=0x7fffi16).filter(|step| *step != 0) {
+            let start = f32::from(step) / 32768.0;
+            let next = if step > 0 { step - 1 } else { step + 1 };
+            assert_eq!(signed_fixed(start), step, "{start}");
+            assert_eq!(signed_fixed(toward_zero(start)), next, "{start}");
+        }
+        for (value, unsigned, signed) in [
+            (f32::NAN, 0, 0),
+            (f32::NEG_INFINITY, 0, -0x8000),
+            (f32::INFINITY, 0xffff, 0x7fff),
+            (-0.0, 0, 0),
+            (f32::from_bits(1), 0, 0),
+            (toward_zero(1.0), 0xffff, 0x7fff),
+            (1.0, 0xffff, 0x7fff),
+        ] {
+            assert_eq!(unsigned_fixed(value), unsigned, "{value}");
+            assert_eq!(signed_fixed(value), signed, "{value}");
+        }
+    }
+
+    #[test]
+    fn text_encodes_exactly_when_it_validates_for_every_length() {
+        for len in 0..=MAX_TEXT_BYTES + 1 {
+            let message = ControlMessage::Text {
+                text: "x".repeat(len),
+            };
+            let encoded = message.encode();
+            assert_eq!(encoded.is_ok(), len <= MAX_TEXT_BYTES, "{len}");
+            if message.validate().is_ok() {
+                assert_eq!(encoded.unwrap().len(), 5 + len, "{len}");
+            }
+        }
+    }
+
     #[test]
     fn scroll_is_21_bytes_with_notches_scaled_by_sixteen() {
         let bytes = ControlMessage::Scroll {
