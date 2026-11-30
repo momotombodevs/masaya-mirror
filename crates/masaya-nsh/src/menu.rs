@@ -70,10 +70,10 @@ pub struct Shortcut {
 
 /// AppKit's `NSUpArrowFunctionKey`, `NSDownArrowFunctionKey`, `NSLeftArrowFunctionKey` and
 /// `NSRightArrowFunctionKey`.
-pub const UP_ARROW: char = '\u{F700}';
-pub const DOWN_ARROW: char = '\u{F701}';
-pub const LEFT_ARROW: char = '\u{F702}';
-pub const RIGHT_ARROW: char = '\u{F703}';
+const UP_ARROW: char = '\u{F700}';
+const DOWN_ARROW: char = '\u{F701}';
+const LEFT_ARROW: char = '\u{F702}';
+const RIGHT_ARROW: char = '\u{F703}';
 
 impl Shortcut {
     /// How macOS writes it: the modifiers in their order (⌃⌥⇧⌘), then the key ("⇧⌘P").
@@ -299,23 +299,6 @@ pub fn items() -> Vec<(Key, Command, Option<Shortcut>)> {
         .collect()
 }
 
-/// Every shortcut of the bar, the hidden ones too, with what it does.
-pub fn shortcuts() -> Vec<(Shortcut, Command)> {
-    menu_bar()
-        .into_iter()
-        .flat_map(|menu| menu.entries)
-        .filter_map(|entry| match entry {
-            Entry::Item {
-                command,
-                shortcut: Some(shortcut),
-                ..
-            }
-            | Entry::Hidden { command, shortcut } => Some((shortcut, command)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The shortcut of the item that does `command` (the toolbar's tooltips show it).
 pub fn shortcut_of(command: Command) -> Option<Shortcut> {
     items()
@@ -329,6 +312,23 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    /// Every shortcut of the bar, the hidden ones too, with what it does.
+    pub fn shortcuts() -> Vec<(Shortcut, Command)> {
+        menu_bar()
+            .into_iter()
+            .flat_map(|menu| menu.entries)
+            .filter_map(|entry| match entry {
+                Entry::Item {
+                    command,
+                    shortcut: Some(shortcut),
+                    ..
+                }
+                | Entry::Hidden { command, shortcut } => Some((shortcut, command)),
+                _ => None,
+            })
+            .collect()
+    }
 
     /// The video takes every key: what the toolbar and the navigation bar do must be in the menu,
     /// the toolbar's with a shortcut.

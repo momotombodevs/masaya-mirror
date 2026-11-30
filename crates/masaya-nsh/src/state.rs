@@ -214,7 +214,7 @@ fn label(device: &AndroidDevice) -> String {
 /// The rows in the order adb lists the phones, so a refresh never reorders them. Phones that
 /// show the same label (two of one model look alike whether the name came from the phone or from
 /// its model) show their serial too.
-pub fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
+fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
     let labels: Vec<String> = devices.iter().map(label).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for label in &labels {
@@ -261,7 +261,7 @@ impl DevicesView {
     }
 
     /// A list was read (empty or not): a refresh that fails can keep showing it.
-    pub fn has_data(&self) -> bool {
+    fn has_data(&self) -> bool {
         matches!(self, Self::Empty | Self::Ready(_))
     }
 
@@ -289,7 +289,7 @@ pub enum DevicesKind {
 }
 
 /// Silent refreshes that may fail in a row before the list gives way to the error.
-pub const FAILURES_BEFORE_ERROR: u32 = 3;
+const FAILURES_BEFORE_ERROR: u32 = 3;
 
 /// The list's state across loads: what shows, and what is worth logging.
 #[derive(Debug, Clone, PartialEq, Eq)]

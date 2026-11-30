@@ -315,7 +315,7 @@ pub fn devices_announcement(count: usize) -> String {
 
 /// The language to show: the one picked, or the system's. `system_language` is a BCP 47 tag
 /// like `"es-NI"`; any language other than Spanish gets English.
-pub fn resolve_locale(preference: Language, system_language: &str) -> Locale {
+fn resolve_locale(preference: Language, system_language: &str) -> Locale {
     match preference {
         Language::Es => Locale::Es,
         Language::En => Locale::En,

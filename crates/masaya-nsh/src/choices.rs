@@ -32,7 +32,7 @@ impl QualityPreset {
 }
 
 pub const MAX_SIZES: [u32; 6] = [720, 1024, 1280, 1920, 2560, 3840];
-pub const BIT_RATES_MBPS: [u32; 6] = [2, 4, 8, 16, 32, 48];
+const BIT_RATES_MBPS: [u32; 6] = [2, 4, 8, 16, 32, 48];
 
 /// `choices`, with `current` added in order when it is not one of them (a value saved by hand or
 /// by an older version), so the select always shows what is in use.

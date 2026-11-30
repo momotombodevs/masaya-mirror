@@ -6,7 +6,7 @@ use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
 use crate::logging::redact_home;
 
-pub const LOG_LINES: usize = 200;
+const LOG_LINES: usize = 200;
 
 /// What the report says, gathered from the app, adb and the log.
 #[derive(Debug, Clone, PartialEq, Eq)]

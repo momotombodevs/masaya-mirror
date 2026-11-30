@@ -2,27 +2,27 @@
 
 pub mod apk;
 pub mod bench;
-pub mod choices;
+pub(crate) mod choices;
 pub mod clipboard;
-pub mod diagnostics;
+pub(crate) mod diagnostics;
 pub mod i18n;
 pub mod input;
-pub mod layout;
+pub(crate) mod layout;
 pub mod logging;
 #[cfg(target_os = "macos")]
 pub mod macos;
 pub mod media;
-pub mod menu;
+pub(crate) mod menu;
 pub mod metrics;
 pub mod mirror;
-pub mod qr;
-pub mod reconnect;
+pub(crate) mod qr;
+pub(crate) mod reconnect;
 pub mod screens;
 pub mod settings;
 pub mod source;
-pub mod state;
-pub mod status;
-pub mod store;
+pub(crate) mod state;
+pub(crate) mod status;
+pub(crate) mod store;
 pub mod windows;
 
 use std::collections::BTreeSet;

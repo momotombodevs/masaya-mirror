@@ -7,10 +7,10 @@ pub const TOOLBAR_HEIGHT: f64 = 52.0;
 /// Height of the navigation bar under the screen, when it is shown.
 pub const NAVIGATION_BAR_HEIGHT: f64 = 40.0;
 /// The smallest content a mirror window can be resized to.
-pub const MIN_CONTENT_WIDTH: f64 = 280.0;
-pub const MIN_CONTENT_HEIGHT: f64 = 480.0;
+const MIN_CONTENT_WIDTH: f64 = 280.0;
+const MIN_CONTENT_HEIGHT: f64 = 480.0;
 /// A landscape phone is short, so its window may be shorter than a portrait one.
-pub const MIN_CONTENT_HEIGHT_LANDSCAPE: f64 = 300.0;
+const MIN_CONTENT_HEIGHT_LANDSCAPE: f64 = 300.0;
 
 /// Share of the work area the window may take, leaving room for the window's frame.
 const WORK_AREA_SHARE: f64 = 0.9;
@@ -36,7 +36,7 @@ fn round(value: f64) -> f64 {
 
 /// Fits the video stage inside the work area keeping the video's aspect ratio. The video is never
 /// upscaled beyond its own size. `extra_chrome_height` is any bar besides the toolbar.
-pub fn compute_stage_size(video: Size, work_area: Size, extra_chrome_height: f64) -> Size {
+fn compute_stage_size(video: Size, work_area: Size, extra_chrome_height: f64) -> Size {
     let max_height = MIN_STAGE_HEIGHT
         .max(round(work_area.height * WORK_AREA_SHARE) - TOOLBAR_HEIGHT - extra_chrome_height);
     let max_width = round(work_area.width * WORK_AREA_SHARE);
@@ -53,7 +53,7 @@ pub enum Orientation {
 }
 
 /// A square video counts as portrait, the usual phone orientation.
-pub fn orientation_of(size: Size) -> Orientation {
+fn orientation_of(size: Size) -> Orientation {
     if size.width > size.height {
         Orientation::Landscape
     } else {
@@ -63,7 +63,7 @@ pub fn orientation_of(size: Size) -> Orientation {
 
 /// The stage for a video whose orientation just changed: keeps the longest edge of the current
 /// stage, so the window turns with the phone instead of snapping back to the default size.
-pub fn rotated_stage_size(
+fn rotated_stage_size(
     current_stage: Size,
     video: Size,
     work_area: Size,

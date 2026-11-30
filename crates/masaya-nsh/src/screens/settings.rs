@@ -25,7 +25,7 @@ use crate::source::DeviceSource;
 const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// Whether a change needs the mirror to reconnect: scrcpy reads these when the session starts.
-pub fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
+fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
     before.mirror != after.mirror
         || before.audio != after.audio
         || before.clipboard_sync != after.clipboard_sync
@@ -33,7 +33,7 @@ pub fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
 
 /// "Reset to defaults": the window's options and the video. Audio, the clipboard and the
 /// language stay as the user left them.
-pub fn reset(settings: &mut Settings) {
+fn reset(settings: &mut Settings) {
     let defaults = Settings::default();
     settings.navigation_bar = defaults.navigation_bar;
     settings.always_on_top = defaults.always_on_top;

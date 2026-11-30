@@ -72,7 +72,7 @@ fn command_of(action: ToolbarAction) -> Option<Command> {
 }
 
 /// A button's tooltip: its label, and its menu shortcut when it has one ("Subir volumen  ⌘↑").
-pub fn tooltip_text(label: &str, action: ToolbarAction) -> String {
+fn tooltip_text(label: &str, action: ToolbarAction) -> String {
     match command_of(action).and_then(shortcut_of) {
         Some(shortcut) => format!("{label}  {}", shortcut.label()),
         None => label.to_owned(),

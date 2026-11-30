@@ -177,7 +177,7 @@ impl BoolSetting {
 impl Settings {
     /// Lenient, for a file on disk: keeps every valid field and falls back to the default for
     /// the rest. Anything that is not a JSON object gives the defaults.
-    pub fn from_json(raw: &Value) -> Self {
+    fn from_json(raw: &Value) -> Self {
         let defaults = Self::default();
         let Some(raw) = raw.as_object() else {
             return defaults;
@@ -203,13 +203,13 @@ impl Settings {
         }
     }
 
-    pub fn to_json(&self) -> Value {
+    fn to_json(&self) -> Value {
         // Only plain fields and a JSON map: serializing cannot fail.
         serde_json::to_value(self).unwrap_or_else(|_| Value::Object(Map::new()))
     }
 
     /// The same settings with every out-of-range value back at its default, as if read from disk.
-    pub fn sanitized(&self) -> Self {
+    fn sanitized(&self) -> Self {
         Self::from_json(&self.to_json())
     }
 
