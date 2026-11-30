@@ -9,7 +9,7 @@ y las versiones, [SemVer](https://semver.org/lang/es/).
 
 - Masaya es ahora una app nativa de macOS escrita en Rust con [NSH](https://crates.io/crates/nsh-core),
   sin Chromium ni Node: usa unas 6 veces menos memoria y unas 4 veces menos CPU que la app Electron
-  ([ADR-0004](docs/adr/0004-app-nativa-con-nsh.md)).
+  ([por qué](docs/ARCHITECTURE.md#decisiones)).
 - El video se decodifica por hardware con VideoToolbox y se dibuja en una vista nativa.
 - Captura con `⇧⌘S` y grabación con `⇧⌘R` (`⇧⌘4` y `⇧⌘5` son atajos del sistema).
 - Los ajustes se siguen leyendo del mismo `settings.json`.

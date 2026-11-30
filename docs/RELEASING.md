@@ -196,5 +196,6 @@ compila desde cero.
 ## Usuarios de la versión Electron
 
 El bundle id de la app nativa (`dev.momotombo.app.masayamirror`) es distinto del de Electron
-(`com.masaya.app`), así que no hay actualización directa: macOS volverá a pedir los permisos. Cómo se avisa a
-los usuarios de v0.3.3 se decide antes de publicar la 0.4.0 (fase F6 del [plan](plans/etapa-2-nsh.md)).
+(`com.masaya.app`), así que no hay actualización directa: macOS volverá a pedir los permisos. Antes de publicar la 0.4.0
+falta: una beta con el DMG firmado y decidir cómo se avisa a los usuarios de v0.3.3 (la web ya solo
+ofrece macOS). Las actualizaciones siguen siendo manuales, desde GitHub Releases.

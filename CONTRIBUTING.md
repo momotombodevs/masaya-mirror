@@ -20,8 +20,8 @@ cargo run -p masaya-nsh     # abre la app
 `crates/masaya-core` (adb y scrcpy) no depende de la interfaz y compila en cualquier sistema con
 `cargo test -p masaya-core`; `crates/masaya-nsh` es la app y solo compila en macOS.
 
-Para entender cómo está armada la app, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), las
-decisiones en [docs/adr/](docs/adr/) y el plan en [docs/plans/](docs/plans/).
+Para entender cómo está armada la app, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); al final están
+las decisiones y por qué se tomaron.
 
 ## Antes de abrir un PR
 

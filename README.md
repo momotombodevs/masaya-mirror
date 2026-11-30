@@ -8,7 +8,7 @@ Sitio y descargas: **[masaya.momotombo.dev](https://masaya.momotombo.dev)**.
 
 > **Windows, Linux y Mac Intel ya no tienen soporte.** La última versión para ellos es la app Electron
 > [v0.3.3](https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3), que no recibe más
-> correcciones. La decisión está en [ADR-0004](docs/adr/0004-app-nativa-con-nsh.md).
+> correcciones. Por qué, en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#decisiones).
 
 ## Qué hace hoy
 
@@ -81,7 +81,7 @@ crates/
 build/           icon.png (la fuente del icono) y Masaya.entitlements (los de la firma)
 resources/       scrcpy-server.jar que se copia al teléfono
 scripts/         setup-scrcpy.sh; bundle-macos.sh (la .app y el DMG), check-version.sh y workspace-version.sh para publicar
-docs/            sitio web (inicio y privacidad), arquitectura, decisiones (ADR), planes y publicación
+docs/            sitio web (inicio y privacidad), arquitectura y decisiones, publicación
 ```
 
 Para el detalle, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
