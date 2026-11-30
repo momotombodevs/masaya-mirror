@@ -147,7 +147,7 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
         let still_pumping = !pumping.is_finished();
         drop(sender);
         let _ = forwarding.await;
-        session.close();
+        session.shutdown().await;
         pumping.abort();
         (
             start_time,
@@ -225,7 +225,7 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
         let png = screenshot(&snapshot).map_err(|error| format!("{error:?}"));
         recording.recorder.close();
         let recorded = recording.finished.await.expect("the recording finished");
-        session.close();
+        session.shutdown().await;
         pumping.abort();
         (codec, png, recorded)
     });

@@ -106,7 +106,7 @@ impl Session for ScrcpySession {
             Ok(runtime) => {
                 runtime.spawn(self.shutdown());
             }
-            Err(_) => ScrcpySession::close(self),
+            Err(_) => drop(self),
         }
     }
 }

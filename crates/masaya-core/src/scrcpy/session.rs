@@ -397,14 +397,10 @@ impl ScrcpySession {
         self.server_exited.clone()
     }
 
-    /// Stops the session without waiting: closes every socket, and kills the server in the
-    /// background when a Tokio runtime is current. [`Self::shutdown`] waits for the kill.
-    pub fn close(self) {
-        drop(self);
-    }
-
     /// Stops the session: closes every socket, then kills the server on the phone, giving up
-    /// after a couple of seconds when the phone does not answer.
+    /// after a couple of seconds when the phone does not answer. Dropping the session instead
+    /// closes the sockets and kills the server in the background when a Tokio runtime is
+    /// current.
     pub async fn shutdown(mut self) {
         let server = self.server.take();
         drop(self);
