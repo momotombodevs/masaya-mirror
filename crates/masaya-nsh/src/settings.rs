@@ -15,13 +15,15 @@
 use std::io::{self, Write as _};
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use masaya_core::scrcpy::{MirrorOptions, VideoCodec};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
+
+use crate::lock::LockExt;
 
 const MIN_MAX_SIZE: u32 = 256;
 const MAX_MAX_SIZE: u32 = 8192;
@@ -440,7 +442,7 @@ impl SettingsHub {
     /// is already the new one when windows redraw), on the thread that made it. It runs inside
     /// [`SettingsHub::update`]: it must be quick and must not call `update` (that deadlocks).
     pub fn observe(&self, observer: impl Fn(&Settings) + Send + Sync + 'static) {
-        lock(&self.inner.observers).push(Box::new(observer));
+        self.inner.observers.lock_ok().push(Box::new(observer));
     }
 
     /// Changes the settings, saves them and tells the subscribers. Out-of-range values go back to
@@ -456,7 +458,7 @@ impl SettingsHub {
     /// [`SettingsHub::update`], also giving back the settings it changed: both read under the same
     /// lock, so two changes at once never both see the old value.
     pub fn change(&self, change: impl FnOnce(&mut Settings)) -> (Settings, Settings) {
-        let mut writing = lock(&self.inner.writing);
+        let mut writing = self.inner.writing.lock_ok();
         let before = self.get();
         let mut next = before.clone();
         change(&mut next);
@@ -467,7 +469,7 @@ impl SettingsHub {
         if let Some(path) = &self.inner.path {
             save_with_backup(&mut writing, path, &next);
         }
-        for observer in lock(&self.inner.observers).iter() {
+        for observer in self.inner.observers.lock_ok().iter() {
             observer(&next);
         }
         self.inner.sender.send_replace(next.clone());
@@ -508,12 +510,6 @@ fn save_with_backup(writing: &mut WriteState, path: &Path, settings: &Settings) 
     if let Err(error) = save(path, settings) {
         log::error!("could not save the settings file: {error}");
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)]

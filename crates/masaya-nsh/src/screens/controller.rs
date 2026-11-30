@@ -18,6 +18,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::AbortHandle;
 
 use crate::i18n::{self, Key, t};
+use crate::lock::LockExt;
 use crate::mirror::control::{self, InputBatch};
 use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
@@ -370,10 +371,7 @@ impl<S: Session> Mirror<S> {
                     if this.running.borrow().generation != generation {
                         return;
                     }
-                    let text = guard
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .from_phone(text);
+                    let text = guard.lock_ok().from_phone(text);
                     if let Some(text) = text {
                         set_clipboard(text);
                     }
