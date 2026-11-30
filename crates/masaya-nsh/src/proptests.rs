@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use masaya_core::scrcpy::ControlMessage;
 use masaya_core::scrcpy::control::{MAX_TEXT_BYTES, key_action, motion};
 use proptest::prelude::*;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::clipboard::{self, ClipboardSync, MacText};
 use crate::input::android::{keycode, meta};
@@ -493,8 +493,22 @@ proptest! {
 }
 
 fn settings() -> impl Strategy<Value = Settings> {
-    let mirror = (256u32..=8192, 1_000_000u32..=100_000_000, any::<bool>()).prop_map(
-        |(max_size, video_bit_rate, h265)| MirrorSettings {
+    let mirror_extra = proptest::collection::btree_map("[a-z][A-Za-z0-9]{0,8}", json_value(), 0..3)
+        .prop_map(|extra| {
+            extra
+                .into_iter()
+                .filter(|(key, _)| {
+                    !matches!(key.as_str(), "maxSize" | "videoBitRate" | "videoCodec")
+                })
+                .collect::<Map<String, Value>>()
+        });
+    let mirror = (
+        256u32..=8192,
+        1_000_000u32..=100_000_000,
+        any::<bool>(),
+        mirror_extra,
+    )
+        .prop_map(|(max_size, video_bit_rate, h265, extra)| MirrorSettings {
             max_size,
             video_bit_rate,
             video_codec: if h265 {
@@ -502,8 +516,8 @@ fn settings() -> impl Strategy<Value = Settings> {
             } else {
                 masaya_core::scrcpy::VideoCodec::H264
             },
-        },
-    );
+            extra,
+        });
     let extra = proptest::collection::btree_map("[a-z][A-Za-z0-9]{0,8}", json_value(), 0..4)
         .prop_map(|extra| {
             let known = serde_json::to_value(Settings::default()).unwrap();
@@ -666,15 +680,15 @@ proptest! {
         let (_dir, hub) = open(raw.to_string().as_bytes());
         let key = keys[field];
         let loaded = serde_json::to_value(hub.get()).unwrap();
-        let default = serde_json::to_value(Settings::default()).unwrap();
-        let kept = match raw[key].as_object() {
-            Some(mirror) if key == "mirror" => json!({
-                "maxSize": mirror.get("maxSize"),
-                "videoBitRate": mirror.get("videoBitRate"),
-                "videoCodec": mirror.get("videoCodec"),
-            }),
-            _ => raw[key].clone(),
-        };
+        let mut default = serde_json::to_value(Settings::default()).unwrap();
+        if let (Some(fallback), Some(bad)) = (default[key].as_object_mut(), raw[key].as_object()) {
+            for (unknown, value) in bad {
+                if !matches!(unknown.as_str(), "maxSize" | "videoBitRate" | "videoCodec") {
+                    fallback.insert(unknown.clone(), value.clone());
+                }
+            }
+        }
+        let kept = raw[key].clone();
         prop_assert!(loaded[key] == kept || loaded[key] == default[key], "{}: {}", key, loaded[key]);
         let mut expected = serde_json::to_value(&settings).unwrap();
         expected[key] = loaded[key].clone();

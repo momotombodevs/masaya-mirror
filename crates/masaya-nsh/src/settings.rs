@@ -72,12 +72,15 @@ impl Language {
 }
 
 /// The video settings a mirror starts with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MirrorSettings {
     pub max_size: u32,
     pub video_bit_rate: u32,
     pub video_codec: VideoCodec,
+    /// Keys of `mirror` this version does not know, written back untouched.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 impl Default for MirrorSettings {
@@ -87,6 +90,7 @@ impl Default for MirrorSettings {
             max_size: options.max_size,
             video_bit_rate: options.video_bit_rate,
             video_codec: options.video_codec,
+            extra: Map::new(),
         }
     }
 }
@@ -186,7 +190,7 @@ impl Settings {
         };
         let known = defaults.to_json();
         Self {
-            mirror: parse_mirror(raw.get("mirror")).unwrap_or(defaults.mirror),
+            mirror: parse_mirror(raw.get("mirror")),
             navigation_bar: field(raw, "navigationBar").unwrap_or(defaults.navigation_bar),
             always_on_top: field(raw, "alwaysOnTop").unwrap_or(defaults.always_on_top),
             show_clicks: field(raw, "showClicks").unwrap_or(defaults.show_clicks),
@@ -240,13 +244,31 @@ fn integer_in_range(value: Option<&Value>, min: u32, max: u32) -> Option<u32> {
         .filter(|value| (min..=max).contains(value))
 }
 
-fn parse_mirror(value: Option<&Value>) -> Option<MirrorSettings> {
-    let value = value?.as_object()?;
-    Some(MirrorSettings {
-        max_size: integer_in_range(value.get("maxSize"), MIN_MAX_SIZE, MAX_MAX_SIZE)?,
-        video_bit_rate: integer_in_range(value.get("videoBitRate"), MIN_BIT_RATE, MAX_BIT_RATE)?,
-        video_codec: field(value, "videoCodec")?,
-    })
+/// The saved video settings, or the defaults when one of them is missing or out of range. Keys
+/// of a newer version are kept either way.
+fn parse_mirror(value: Option<&Value>) -> MirrorSettings {
+    let Some(value) = value.and_then(Value::as_object) else {
+        return MirrorSettings::default();
+    };
+    let known = || {
+        Some(MirrorSettings {
+            max_size: integer_in_range(value.get("maxSize"), MIN_MAX_SIZE, MAX_MAX_SIZE)?,
+            video_bit_rate: integer_in_range(
+                value.get("videoBitRate"),
+                MIN_BIT_RATE,
+                MAX_BIT_RATE,
+            )?,
+            video_codec: field(value, "videoCodec")?,
+            extra: Map::new(),
+        })
+    };
+    let mut mirror = known().unwrap_or_default();
+    mirror.extra = value
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "maxSize" | "videoBitRate" | "videoCodec"))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    mirror
 }
 
 fn non_empty_string(value: Option<&Value>) -> Option<String> {
@@ -613,6 +635,7 @@ mod tests {
                     max_size: 2560,
                     video_bit_rate: 32_000_000,
                     video_codec: VideoCodec::H265,
+                    extra: Map::new(),
                 },
                 navigation_bar: false,
                 always_on_top: true,
@@ -672,6 +695,21 @@ mod tests {
             Settings::from_json(&json!({ "mirror": { "maxSize": 1280 } })).mirror,
             defaults
         );
+    }
+
+    #[test]
+    fn video_settings_of_a_newer_version_are_written_back() {
+        let mirror = json!({
+            "maxSize": 1920, "videoBitRate": 16_000_000, "videoCodec": "h264", "maxFps": 60,
+        });
+        let settings = Settings::from_json(&json!({ "mirror": mirror }));
+        assert_eq!(settings.mirror.extra.get("maxFps"), Some(&json!(60)));
+        assert_eq!(settings.to_json()["mirror"], mirror);
+
+        let broken = json!({ "maxSize": 10, "maxFps": 60 });
+        let settings = Settings::from_json(&json!({ "mirror": broken }));
+        assert_eq!(settings.mirror.max_size, MirrorSettings::default().max_size);
+        assert_eq!(settings.mirror.extra.get("maxFps"), Some(&json!(60)));
     }
 
     #[test]

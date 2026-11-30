@@ -31,8 +31,8 @@ fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
         || before.clipboard_sync != after.clipboard_sync
 }
 
-/// "Reset to defaults": the window's options and the video. Audio, the clipboard and the
-/// language stay as the user left them.
+/// "Reset to defaults": the window's options and the video, including video keys of a newer
+/// version. Audio, the clipboard and the language stay as the user left them.
 fn reset(settings: &mut Settings) {
     let defaults = Settings::default();
     settings.navigation_bar = defaults.navigation_bar;
@@ -646,6 +646,10 @@ mod tests {
             ..Settings::default()
         };
         settings.mirror.max_size = 720;
+        settings
+            .mirror
+            .extra
+            .insert("maxFps".to_owned(), serde_json::json!(60));
         reset(&mut settings);
         let defaults = Settings::default();
         assert_eq!(settings.mirror, defaults.mirror);
