@@ -5,7 +5,7 @@
 //! folder last saved to (or the Desktop).
 
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,7 +16,9 @@ use crate::i18n::{Key, t};
 use crate::macos::frames::utc_offset;
 use crate::macos::gif::GifWriter;
 use crate::macos::mp4::Mp4Writer;
-use crate::macos::recorder::{self, Recorded, Recorder, Writer, save_in_background, temp_path};
+use crate::macos::recorder::{
+    self, Recorded, Recorder, TempFile, Writer, move_into, move_to, save_in_background, temp_path,
+};
 use crate::media::{End, Saved, stamp_now};
 use crate::mirror::sink::{self, RecordSink};
 use crate::screens::capture::ask_where;
@@ -82,7 +84,7 @@ impl Drop for Active {
         let saved = self.saved;
         save_in_background(move || {
             let file = match finished.blocking_recv() {
-                Ok(Ok(Recorded::Saved(file))) => file,
+                Ok(Ok(Recorded::Saved(file))) => TempFile::new(file),
                 Ok(Ok(Recorded::Empty)) => return,
                 Ok(Err(error)) => return log::warn!("recording: not saved on close: {error}"),
                 Err(_) => return log::warn!("recording: its thread ended without a file"),
@@ -90,9 +92,9 @@ impl Drop for Active {
             let Some(folder) = default_folder() else {
                 return log::warn!("recording: no folder to save it to on close");
             };
-            let target = folder.join(saved.file_name(&stamp_now(utc_offset())));
-            match move_file(&file, &target) {
-                Ok(()) => log::info!("recording: saved as its window closed"),
+            let name = saved.file_name(&stamp_now(utc_offset()));
+            match move_into(file.path(), &folder, &name) {
+                Ok(_) => log::info!("recording: saved as its window closed"),
                 Err(error) => log::warn!("recording: not saved on close: {error}"),
             }
         });
@@ -106,15 +108,6 @@ fn default_folder() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|folder| folder.is_dir());
     saved.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Desktop")))
-}
-
-/// Moves `from` to `to`, copying when they are on different volumes.
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    std::fs::copy(from, to)?;
-    std::fs::remove_file(from)
 }
 
 /// A window's recording (see the module docs).
@@ -241,7 +234,7 @@ impl Recordings {
         self.owner.run(|| {
             spawn(async move {
                 match finished.await {
-                    Ok(Ok(Recorded::Saved(file))) => this.save(file, saved).await,
+                    Ok(Ok(Recorded::Saved(file))) => this.save(TempFile::new(file), saved).await,
                     Ok(Ok(Recorded::Empty)) => (this.status.show)(t(Key::RecordingEmpty)),
                     Ok(Err(error)) => {
                         log::warn!("recording: could not be closed: {error}");
@@ -256,13 +249,14 @@ impl Recordings {
         });
     }
 
-    /// Asks where the recorded `file` goes and moves it there; cancelling drops it quietly.
-    async fn save(&self, file: PathBuf, saved: Saved) {
+    /// Asks where the recorded `file` goes and moves it there; cancelling (or the window
+    /// closing meanwhile) drops it quietly.
+    async fn save(&self, file: TempFile, saved: Saved) {
         let Some(target) = ask_where(saved, Key::SaveRecordingTitle).await else {
-            drop(blocking(move || std::fs::remove_file(file)));
+            drop(blocking(move || drop(file)));
             return (self.status.clear)();
         };
-        let message = match blocking(move || move_file(&file, &target)).await {
+        let message = match blocking(move || move_to(file.path(), &target)).await {
             Ok(Ok(())) if saved == Saved::Gif => Key::GifSaved,
             Ok(Ok(())) => Key::VideoSaved,
             Ok(Err(error)) => {
@@ -373,7 +367,7 @@ mod tests {
         panic!("never shown: {expected}; shown {:?}", SHOWN.lock().unwrap());
     }
 
-    fn is_mp4(path: &Path) -> bool {
+    fn is_mp4(path: &std::path::Path) -> bool {
         std::fs::read(path).is_ok_and(|bytes| bytes.len() > 8 && &bytes[4..8] == b"ftyp")
     }
 

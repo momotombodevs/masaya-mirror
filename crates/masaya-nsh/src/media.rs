@@ -250,6 +250,43 @@ impl GifTimeline {
     }
 }
 
+/// `name`, or `name_2`, `name_3`… before its extension: the first one `taken` says is free.
+pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(name) {
+        return name.to_owned();
+    }
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name, String::new()),
+    };
+    (2..)
+        .map(|number| format!("{stem}_{number}{extension}"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_default()
+}
+
+/// The temporary files of a screenshot preview or a recording start with these, then the
+/// process id.
+pub const TEMP_PREFIXES: [&str; 2] = ["masaya-capture-", "masaya-recording-"];
+/// Another process's temporary file this old was left behind (the app crashed or was killed):
+/// no preview or recording lasts that long.
+pub const STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// Whether the temporary file `name`, last written `age` ago, was left behind by another run.
+pub fn is_stale_temp(name: &str, our_pid: u32, age: Duration) -> bool {
+    let Some(rest) = TEMP_PREFIXES
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let pid = rest
+        .split(['-', '.'])
+        .next()
+        .and_then(|pid| pid.parse::<u32>().ok());
+    pid.is_some_and(|pid| pid != our_pid) && age >= STALE_AFTER
+}
+
 /// What a file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -470,6 +507,30 @@ mod tests {
             big.offer(100_000, GIF_MAX_BYTES / 2),
             Sample::Take { last: true }
         );
+    }
+
+    #[test]
+    fn a_name_taken_gets_a_number() {
+        let taken = ["clip.mp4", "clip_2.mp4", "notes"];
+        let is_taken = |name: &str| taken.contains(&name);
+        assert_eq!(free_name("new.mp4", is_taken), "new.mp4");
+        assert_eq!(free_name("clip.mp4", is_taken), "clip_3.mp4");
+        assert_eq!(free_name("notes", is_taken), "notes_2");
+    }
+
+    #[test]
+    fn only_old_temporary_files_of_other_runs_are_stale() {
+        let old = STALE_AFTER + Duration::from_secs(1);
+        assert!(is_stale_temp("masaya-recording-41-0.mp4", 7, old));
+        assert!(is_stale_temp("masaya-capture-41-3.png", 7, old));
+        assert!(!is_stale_temp("masaya-recording-7-0.mp4", 7, old), "ours");
+        assert!(!is_stale_temp(
+            "masaya-recording-41-0.mp4",
+            7,
+            Duration::from_secs(60)
+        ));
+        assert!(!is_stale_temp("other-41-0.mp4", 7, old));
+        assert!(!is_stale_temp("masaya-recording-x-0.mp4", 7, old));
     }
 
     #[test]

@@ -14,18 +14,10 @@ use nsh_core::prelude::*;
 
 use crate::i18n::{Key, t};
 use crate::macos::frames::{self, ScreenshotError};
+use crate::macos::recorder::TempFile;
 use crate::media::{Saved, stamp_now};
 use crate::mirror::sink;
 use crate::settings::{CaptureAction, SettingsHub};
-
-/// A file in the temporary folder, removed with the last of its clones.
-struct TempFile(PathBuf);
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 
 /// A screenshot taken: its PNG, and a copy on disk the preview shows.
 #[derive(Clone)]
@@ -99,7 +91,7 @@ impl Captures {
         };
         match written {
             Ok(Ok(())) => self.preview.set(Some(Shot {
-                file: Some(Arc::new(TempFile(path))),
+                file: Some(Arc::new(TempFile::new(path))),
                 ..shot
             })),
             Ok(Err(error)) => {
@@ -164,7 +156,7 @@ impl Captures {
             preview.with(|shot| {
                 shot.as_ref()
                     .and_then(|shot| shot.file.as_ref())
-                    .map(|file| file.0.to_string_lossy().into_owned())
+                    .map(|file| file.path().to_string_lossy().into_owned())
                     .unwrap_or_default()
             })
         };
