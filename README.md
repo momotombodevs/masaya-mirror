@@ -19,8 +19,11 @@ Chromium ni Node. Pensada para QA, sin instalar scrcpy.
 - **Control con mouse y teclado:** toques, arrastre, rueda y trackpad, teclado (incluye acentos y símbolos),
   clic derecho como «Atrás» y clic central como «Inicio».
 
-La app se está portando por fases desde la versión Electron: ventanas por dispositivo, captura, grabación,
-APK, portapapeles, audio y Ajustes llegan en las fases siguientes
+- **Captura, grabación (MP4 o GIF), portapapeles compartido, instalar APK y audio** del teléfono.
+- **Ajustes** (`⌘,`): calidad de imagen, H.264 o H.265, idioma en vivo, opciones del teléfono y
+  diagnóstico para reportar problemas.
+
+La `.app` firmada y las actualizaciones llegan en la fase siguiente
 ([plan de la etapa 2](docs/plans/etapa-2-nsh.md)).
 
 ## Requisitos

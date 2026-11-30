@@ -71,6 +71,21 @@ Desconectar (`adb disconnect`, que el core solo acepta para esos ids).
 Si falta adb, la lista ofrece descargar platform-tools, elegir un adb (se comprueba con `adb version`
 y se guarda en `adbPath` de `settings.json`) o reintentar. `AdbSource` usa ese adb al arrancar.
 
+### Ajustes, idioma y diagnóstico
+
+`⌘,` («Ajustes…» en el menú Masaya) o el engranaje de la barra abren el panel de `screens/settings.rs`
+sobre el video de esa ventana, que deja de recibir el teclado mientras se ve. Cada cambio se guarda al
+momento con `SettingsHub::change`, que devuelve el antes y el después leídos bajo el mismo candado: si
+cambió algo que scrcpy lee al arrancar (resolución, velocidad, códec, audio, portapapeles), el espejo se
+reconecta. «Mostrar toques» y «Mantener pantalla encendida» se leen y escriben en el teléfono por adb.
+
+Al cambiar el idioma, los observadores de `SettingsHub` corren antes que los suscriptores: el idioma de
+la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::live_locale`). El
+video no se reconstruye, y el menú se vuelve a armar.
+
+«Copiar diagnóstico» arma el informe de `diagnostics.rs` (en inglés, con `$HOME` oculto): versiones,
+adb, teléfonos y las últimas 200 líneas de `nsh.log`.
+
 ### Abrir un espejo
 
 1. `screens/mirror.rs` arranca la sesión: `masaya_core::scrcpy::session` sube `scrcpy-server.jar`

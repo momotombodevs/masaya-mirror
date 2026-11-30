@@ -13,6 +13,7 @@ use nsh_base::{SelectItem, button, select, switch, theme};
 use nsh_core::prelude::*;
 
 use crate::i18n::{Key, t};
+use crate::mirror::codec::hevc_supported;
 use crate::preferences::{self, QualityPreset};
 use crate::screens::secondary_button;
 use crate::settings::{CaptureAction, Language, RecordingFormat, Settings, SettingsHub};
@@ -59,7 +60,10 @@ fn saver(restart_mirror: Rc<dyn Fn()>) -> Save {
         owner.run(|| {
             spawn(async move {
                 match SettingsHub::global().change_async(change).await {
-                    Ok((before, after)) if restarts_the_mirror(&before, &after) => restart_mirror(),
+                    Ok((before, after)) if restarts_the_mirror(&before, &after) => {
+                        log::info!("settings: the mirror reconnects with the new settings");
+                        restart_mirror()
+                    }
                     Ok(_) => {}
                     Err(error) => log::error!("settings: the save task failed: {error}"),
                 }
@@ -476,13 +480,15 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
             },
         )
     };
+    let hevc = hevc_supported();
     let codec = choice(
         Key::SettingCodec,
-        || {
-            vec![
-                SelectItem::new("h264", t(Key::CodecH264)),
-                SelectItem::new("h265", t(Key::CodecH265)),
-            ]
+        move || {
+            let mut codecs = vec![SelectItem::new("h264", t(Key::CodecH264))];
+            if hevc {
+                codecs.push(SelectItem::new("h265", t(Key::CodecH265)));
+            }
+            codecs
         },
         move || {
             settings
@@ -512,7 +518,11 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
         .child(row(Key::Presets, None, presets))
         .child(row(Key::SettingMaxSize, None, size))
         .child(row(Key::SettingBitRate, None, bit_rate))
-        .child(row(Key::SettingCodec, None, codec))
+        .child(row(
+            Key::SettingCodec,
+            (!hevc).then_some(Key::HintH265Unsupported),
+            codec,
+        ))
 }
 
 fn device_section(

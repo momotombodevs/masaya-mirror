@@ -291,6 +291,7 @@ impl<S: Session> Mirror<S> {
 
     /// Starts from scratch: the first open, or Retry after an open that failed.
     pub(crate) fn start(self: &Rc<Self>) {
+        log::info!("mirror: starting {}", self.serial);
         self.reconnect.borrow_mut().cancel();
         self.state.set(MirrorView::Starting);
         log::debug!("mirror: connecting to {}", self.serial);

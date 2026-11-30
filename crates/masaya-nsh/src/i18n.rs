@@ -170,11 +170,12 @@ pub enum Key {
     Open,
     OpenLogsFailed,
     ResetDefaults,
+    HintH265Unsupported,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 156] = [
+    pub const ALL: [Key; 157] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -331,6 +332,7 @@ impl Key {
         Key::Open,
         Key::OpenLogsFailed,
         Key::ResetDefaults,
+        Key::HintH265Unsupported,
     ];
 }
 
@@ -687,6 +689,12 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::OpenLogsFailed, En) => "Could not open the logs folder.",
         (Key::ResetDefaults, Es) => "Restablecer valores",
         (Key::ResetDefaults, En) => "Reset to defaults",
+        (Key::HintH265Unsupported, Es) => {
+            "Este Mac no decodifica H.265 por hardware: se usa H.264."
+        }
+        (Key::HintH265Unsupported, En) => {
+            "This Mac cannot decode H.265 in hardware: H.264 is used."
+        }
     }
 }
 
@@ -1050,7 +1058,8 @@ mod tests {
             Key::OpenLogs => Key::Open,
             Key::Open => Key::OpenLogsFailed,
             Key::OpenLogsFailed => Key::ResetDefaults,
-            Key::ResetDefaults => return None,
+            Key::ResetDefaults => Key::HintH265Unsupported,
+            Key::HintH265Unsupported => return None,
         })
     }
 
