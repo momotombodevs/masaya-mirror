@@ -373,19 +373,14 @@ pub fn init() {
 mod tests {
 
     use super::*;
-    use crate::settings::test_dir::TempDir;
+    use crate::settings::test_dir::{TempDir, file_names};
 
     fn read(dir: &Path, name: &str) -> String {
         fs::read_to_string(dir.join("logs").join(name)).unwrap()
     }
 
     fn names(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir.join("logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
+        file_names(&dir.join("logs"))
     }
 
     fn create(dir: &TempDir, max_bytes: u64, max_old_files: usize) -> RotatingLog {

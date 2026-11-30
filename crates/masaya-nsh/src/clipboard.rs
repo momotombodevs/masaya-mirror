@@ -52,8 +52,8 @@ fn crosses(text: &str) -> bool {
 }
 
 impl ClipboardSync {
-    /// The phone copied `text`: what to put on the Mac's clipboard, unless it came from there.
-    pub(crate) fn phone_copied(&mut self, text: String) -> Option<String> {
+    /// `text`, unless it cannot cross or the other side has it already; it is the last text now.
+    fn fresh(&mut self, text: String) -> Option<String> {
         if !crosses(&text) || self.last.as_deref() == Some(text.as_str()) {
             return None;
         }
@@ -61,14 +61,15 @@ impl ClipboardSync {
         Some(text)
     }
 
+    /// The phone copied `text`: what to put on the Mac's clipboard, unless it came from there.
+    pub(crate) fn phone_copied(&mut self, text: String) -> Option<String> {
+        self.fresh(text)
+    }
+
     /// The Mac's clipboard holds `text`: the message that gives it to the phone, unless the phone
     /// already has it.
     pub(crate) fn mac_copied(&mut self, text: String) -> Option<ControlMessage> {
-        if !crosses(&text) || self.last.as_deref() == Some(text.as_str()) {
-            return None;
-        }
-        self.last = Some(text.clone());
-        Some(ControlMessage::SetClipboard {
+        self.fresh(text).map(|text| ControlMessage::SetClipboard {
             text,
             paste: false,
             sequence: 0,
