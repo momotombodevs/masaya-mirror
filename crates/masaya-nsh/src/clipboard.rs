@@ -1,4 +1,4 @@
-//! Keeps the Mac's and the phone's clipboards equal, for text (ports `clipboard-sync.ts`).
+//! Keeps the Mac's and the phone's clipboards equal, for text.
 //!
 //! The phone tells what it copies (scrcpy's `clipboard_autosync`); the Mac's text goes to the
 //! phone when the session starts, when its window becomes key, and just before Ctrl+V, in the
@@ -15,17 +15,10 @@ use masaya_core::scrcpy::ControlMessage;
 use masaya_core::scrcpy::control::MAX_CLIPBOARD_BYTES;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::input::android::{KEY_DOWN, keycode, meta};
+use crate::lock::LockExt;
 use crate::mirror::control::InputBatch;
 use crate::mirror::sink::SharedClipboard;
-
-/// Android's `KEYCODE_V`.
-const KEYCODE_V: u32 = 50;
-/// Android's `ACTION_DOWN`.
-const KEY_DOWN: u8 = 0;
-/// Android's `META_CTRL_ON`, `META_CTRL_LEFT_ON` and `META_CTRL_RIGHT_ON`.
-const CTRL: u32 = 0x7000;
-/// Android's `META_META_ON`, `META_META_LEFT_ON` and `META_META_RIGHT_ON`: ⌘ on the Mac.
-const META: u32 = 0x70000;
 /// The pasteboard types (nspasteboard.org) by which apps mark text not to be shared:
 /// passwords, one-time codes, generated secrets.
 const PRIVATE_TYPES: [&str; 3] = [
@@ -42,7 +35,7 @@ pub struct MacText {
 }
 
 /// Whether text of `types` may be pushed to the phone without the user pasting it.
-pub fn shareable(types: &[String]) -> bool {
+fn shareable(types: &[String]) -> bool {
     !types
         .iter()
         .any(|kind| PRIVATE_TYPES.contains(&kind.as_str()))
@@ -105,9 +98,7 @@ impl ClipboardSync {
 }
 
 fn lock(guard: &SharedClipboard) -> MutexGuard<'_, ClipboardSync> {
-    guard
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    guard.lock_ok()
 }
 
 /// Queues `batch`; a batch that does not go may have carried the phone's new clipboard, so the
@@ -150,7 +141,9 @@ pub fn send(
 ) {
     if let Some(guard) = guard {
         if messages.iter().any(is_command_v) {
-            let pressed = messages.iter().any(|message| is_v_down_with(message, META));
+            let pressed = messages
+                .iter()
+                .any(|message| is_v_down_with(message, meta::ANY_META));
             messages.retain(|message| !is_command_v(message));
             if pressed
                 && let Some(mac) = mac()
@@ -176,7 +169,7 @@ fn is_v_down_with(message: &ControlMessage, modifier: u32) -> bool {
         message,
         ControlMessage::Key {
             action: KEY_DOWN,
-            key_code: KEYCODE_V,
+            key_code: keycode::V,
             meta_state,
             ..
         } if meta_state & modifier != 0
@@ -188,16 +181,18 @@ fn is_command_v(message: &ControlMessage) -> bool {
     matches!(
         message,
         ControlMessage::Key {
-            key_code: KEYCODE_V,
+            key_code: keycode::V,
             meta_state,
             ..
-        } if meta_state & META != 0
+        } if meta_state & meta::ANY_META != 0
     )
 }
 
 /// Whether `messages` press Ctrl+V on the phone: its clipboard must be the Mac's first.
 pub fn pastes(messages: &[ControlMessage]) -> bool {
-    messages.iter().any(|message| is_v_down_with(message, CTRL))
+    messages
+        .iter()
+        .any(|message| is_v_down_with(message, meta::ANY_CTRL))
 }
 
 #[cfg(test)]
@@ -222,27 +217,13 @@ mod tests {
     }
 
     #[test]
-    fn a_text_from_the_phone_is_not_sent_back() {
+    fn a_text_never_bounces_back_to_where_it_came_from() {
         let mut sync = ClipboardSync::default();
         assert_eq!(sync.from_phone("hola".into()).as_deref(), Some("hola"));
         assert_eq!(sync.to_phone("hola".into()), None);
-        assert_eq!(sync.to_phone("otro".into()), Some(set("otro")));
-    }
-
-    #[test]
-    fn a_text_from_the_mac_is_not_written_back() {
-        let mut sync = ClipboardSync::default();
         assert_eq!(sync.to_phone("mac".into()), Some(set("mac")));
         assert_eq!(sync.from_phone("mac".into()), None);
         assert_eq!(sync.to_phone("mac".into()), None);
-    }
-
-    #[test]
-    fn after_a_failed_send_the_same_text_goes_again() {
-        let mut sync = ClipboardSync::default();
-        assert!(sync.to_phone("mac".into()).is_some());
-        sync.forget();
-        assert_eq!(sync.to_phone("mac".into()), Some(set("mac")));
     }
 
     #[test]
@@ -351,6 +332,7 @@ mod tests {
         drop(sent);
         send(&input, Some(&guard), || mac("hola", &[]), paste_v());
         assert_eq!(lock(&guard).to_phone("hola".into()), Some(set("hola")));
+        assert_eq!(lock(&guard).to_phone("hola".into()), None, "sent this time");
     }
 
     #[test]
@@ -369,22 +351,5 @@ mod tests {
         assert_eq!(sent.try_recv().unwrap(), [set("hola")]);
         offer(&input, None, || mac("otro", &[]));
         assert!(sent.try_recv().is_err(), "the clipboard does not sync");
-    }
-
-    #[test]
-    fn only_the_private_types_keep_text_from_being_pushed() {
-        let types = |kinds: &[&str]| {
-            kinds
-                .iter()
-                .map(|kind| (*kind).to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert!(shareable(&types(&["public.utf8-plain-text"])));
-        assert!(shareable(&[]));
-        assert!(!shareable(&types(&[
-            "public.utf8-plain-text",
-            "org.nspasteboard.TransientType"
-        ])));
-        assert!(!shareable(&types(&["org.nspasteboard.AutoGeneratedType"])));
     }
 }

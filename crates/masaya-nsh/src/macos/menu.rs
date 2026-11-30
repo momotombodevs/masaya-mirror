@@ -20,6 +20,7 @@ use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSString, NSUserDefault
 
 use super::windows;
 use crate::i18n::{Key, t};
+use crate::lock::LockExt;
 use crate::menu::{APP_NAME, Command, Entry, Shortcut, menu_bar};
 use crate::settings::SettingsHub;
 use crate::windows::{OpenMirrors, WindowEvent};
@@ -215,7 +216,7 @@ fn rebuild_in_each_language() {
     let last = std::sync::Mutex::new(crate::i18n::locale());
     SettingsHub::global().observe(move |settings| {
         let now = crate::i18n::locale_for(settings);
-        let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut last = last.lock_ok();
         if *last == now {
             return;
         }

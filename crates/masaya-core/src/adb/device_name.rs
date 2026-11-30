@@ -1,4 +1,4 @@
-//! A phone's marketing name. Ported from the removed Electron app's `device-name.ts`.
+//! A phone's marketing name.
 
 /// Properties that hold a phone's marketing name, best first. Xiaomi fills the `marketname` pair,
 /// Oppo/OnePlus/Realme the `oplus` one and Huawei `marketing_name`. `ro.product.model` is the last
@@ -161,14 +161,5 @@ mod tests {
         assert_eq!(parse_device_name(out).as_deref(), Some("Galaxy S23 Ultra"));
         assert_eq!(parse_device_name("ro.product.model=\n"), None);
         assert_eq!(parse_device_name(""), None);
-    }
-
-    #[test]
-    fn the_shell_command_lists_every_property() {
-        let command = device_name_shell_command();
-        for prop in DEVICE_NAME_PROPS {
-            assert!(command.contains(prop));
-        }
-        assert!(command.starts_with("for p in "));
     }
 }

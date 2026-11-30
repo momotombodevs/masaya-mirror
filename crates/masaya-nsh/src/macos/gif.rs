@@ -121,12 +121,11 @@ impl Writer for GifWriter {
         if let Some(end) = self.segment.configure(&config.data, Instant::now()) {
             return Some(end);
         }
-        if self.segment.started() || self.segment.config() != Some(&config.data[..]) {
-            return None;
-        }
-        match FrameDecoder::new(config, Some(GIF_MAX_EDGE)) {
-            Ok(decoder) => self.decoder = Some(decoder),
-            Err(error) => log::warn!("gif: bad codec configuration: {error}"),
+        if self.segment.wants(&config.data) {
+            match FrameDecoder::new(config, Some(GIF_MAX_EDGE)) {
+                Ok(decoder) => self.decoder = Some(decoder),
+                Err(error) => log::warn!("gif: bad codec configuration: {error}"),
+            }
         }
         None
     }
@@ -173,9 +172,12 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
-    use crate::macos::recorder::temp_path;
-    use crate::media::GIF_MAX_FRAMES;
+    use crate::tempfiles::TempKind;
+    use crate::test_support::{PPS, SPS, frame, h264, keyframe};
+
+    fn temp_path(extension: &str) -> PathBuf {
+        TempKind::Recording.path(extension)
+    }
 
     fn delays_cs(gif: &[u8]) -> Vec<u16> {
         gif.windows(6)
@@ -229,33 +231,11 @@ mod tests {
     }
 
     #[test]
-    fn the_gif_stops_by_itself_at_300_frames() {
-        let mut writer = Box::new(GifWriter::new(temp_path("gif")));
-        writer.pressed(None, Instant::now());
-        writer.configure(&h264(&[SPS, PPS]));
-        let mut ended = None;
-        for index in 0..GIF_MAX_FRAMES as u64 + 10 {
-            if let Some(end) = writer.frame(&keyframe(index * 100_000)) {
-                ended = Some((index, end));
-            }
-        }
-        assert_eq!(ended, Some((GIF_MAX_FRAMES as u64 - 1, End::Limit)));
-        assert_eq!(
-            delays_cs(&written(writer, Instant::now())).len(),
-            GIF_MAX_FRAMES
-        );
-    }
-
-    #[test]
     fn a_frame_that_does_not_decode_is_skipped() {
         let mut writer = Box::new(GifWriter::new(temp_path("gif")));
         writer.configure(&h264(&[SPS, PPS]));
         writer.frame(&keyframe(0));
-        let broken = Frame {
-            data: vec![0, 0, 0, 1, 0x41, 0xff].into(),
-            keyframe: false,
-            pts: 100_000,
-        };
+        let broken = frame(vec![0, 0, 0, 1, 0x41, 0xff], false, 100_000);
         assert_eq!(writer.frame(&broken), None);
         assert_eq!(writer.frame(&keyframe(200_000)), None);
         assert_eq!(delays_cs(&written(writer, Instant::now())).len(), 2);

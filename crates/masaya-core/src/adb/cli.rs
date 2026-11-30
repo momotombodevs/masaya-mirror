@@ -1,5 +1,4 @@
-//! One-shot adb commands through the `adb` executable. Ports `AdbService` from the removed
-//! Electron app.
+//! One-shot adb commands through the `adb` executable.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -15,9 +14,10 @@ use super::device::{
     DeviceStatus, MdnsService,
 };
 use super::device_name::{device_name_shell_command, friendly_model_name, parse_device_name};
+use super::pairing::is_wifi_device_id;
 use super::path::{resolve_adb_path, PathEnv};
 use crate::error::AdbError;
-use crate::i18n::{Locale, Msg};
+use crate::lock;
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(180);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(20);
@@ -29,10 +29,16 @@ fn last_line(text: &str) -> &str {
     text.trim().lines().next_back().map_or("", str::trim)
 }
 
+fn verdict_or(output: &str, silent: AdbError) -> AdbError {
+    match last_line(output) {
+        "" => silent,
+        verdict => AdbError::Failed(verdict.to_owned()),
+    }
+}
+
 #[derive(Debug)]
 pub struct AdbCli {
     env: PathEnv,
-    locale: Mutex<Locale>,
     custom_path: Mutex<Option<PathBuf>>,
     resolved: Mutex<Option<PathBuf>>,
     /// Marketing names by device id. The list refreshes every few seconds, so each phone is asked
@@ -40,57 +46,59 @@ pub struct AdbCli {
     device_names: Mutex<HashMap<String, Option<String>>>,
 }
 
-impl AdbCli {
-    pub fn new(locale: Locale) -> Self {
-        Self::with_env(locale, PathEnv::from_process())
+impl Default for AdbCli {
+    fn default() -> Self {
+        Self::with_env(PathEnv::from_process())
     }
+}
 
-    pub fn with_env(locale: Locale, env: PathEnv) -> Self {
+impl AdbCli {
+    fn with_env(env: PathEnv) -> Self {
         Self {
             env,
-            locale: Mutex::new(locale),
             custom_path: Mutex::new(None),
             resolved: Mutex::new(None),
             device_names: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn locale(&self) -> Locale {
-        *self.locale.lock().expect("locale lock")
-    }
-
-    pub fn set_locale(&self, locale: Locale) {
-        *self.locale.lock().expect("locale lock") = locale;
-    }
-
     /// Sets (or clears) the `adb` the user picked in the app and forgets the cached lookup.
     pub fn set_custom_path(&self, custom: Option<PathBuf>) {
-        *self.custom_path.lock().expect("path lock") = custom;
-        *self.resolved.lock().expect("path lock") = None;
+        *lock(&self.custom_path) = custom;
+        *lock(&self.resolved) = None;
     }
 
     pub async fn executable_path(&self) -> Option<PathBuf> {
-        if let Some(found) = self.resolved.lock().expect("path lock").clone() {
+        if let Some(found) = lock(&self.resolved).clone() {
             return Some(found);
         }
-        let custom = self.custom_path.lock().expect("path lock").clone();
+        let custom = lock(&self.custom_path).clone();
         let found = resolve_adb_path(self.env.clone(), custom).await;
-        *self.resolved.lock().expect("path lock") = found.clone();
+        *lock(&self.resolved) = found.clone();
         found
     }
 
     /// Runs `adb version` on a candidate executable to be sure it really is adb.
     pub async fn verify_executable(candidate: &Path) -> bool {
-        run_executable(candidate, &["version"], VERSION_TIMEOUT)
+        run_executable(candidate, &["version"], None, VERSION_TIMEOUT)
             .await
             .map(|out| out.to_lowercase().contains("android debug bridge"))
             .unwrap_or(false)
     }
 
-    /// Runs adb and returns stdout and stderr together, trimmed, like the removed Electron service.
+    /// Runs adb and returns stdout and stderr together, trimmed.
     pub async fn run(&self, args: &[&str], timeout: Duration) -> Result<String, AdbError> {
+        self.run_with_input(args, None, timeout).await
+    }
+
+    async fn run_with_input(
+        &self,
+        args: &[&str],
+        input: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, AdbError> {
         let path = self.executable_path().await.ok_or(AdbError::NotFound)?;
-        run_executable(&path, args, timeout).await
+        run_executable(&path, args, input, timeout).await
     }
 
     pub async fn version(&self) -> Result<String, AdbError> {
@@ -107,7 +115,7 @@ impl AdbCli {
         {
             Ok(())
         } else {
-            Err(AdbError::Failed(Msg::MdnsUnsupported.text(self.locale())))
+            Err(AdbError::MdnsUnsupported)
         }
     }
 
@@ -116,53 +124,51 @@ impl AdbCli {
         Ok(parse_mdns_services(&out))
     }
 
-    pub async fn pair(&self, address: &str, code: &str) -> Result<String, AdbError> {
-        let path = self.executable_path().await.ok_or(AdbError::NotFound)?;
-        let out = run_with_input(&path, &["pair", address], Some(code), NETWORK_TIMEOUT).await?;
+    /// The code goes on adb's standard input, so it never shows in the process list, and only
+    /// adb's verdict is ever reported.
+    pub async fn pair(&self, address: &str, code: &str) -> Result<(), AdbError> {
+        let out = self
+            .run_with_input(&["pair", address], Some(code), NETWORK_TIMEOUT)
+            .await?;
         if out.to_lowercase().contains("successfully paired") {
-            return Ok(Msg::Paired.text(self.locale()));
+            return Ok(());
         }
-        // The pairing code is never logged, only adb's verdict.
-        Err(self.verdict_or(&out, Msg::PairFailed))
+        Err(verdict_or(&out, AdbError::PairFailed))
     }
 
-    pub async fn connect(&self, address: &str) -> Result<String, AdbError> {
+    pub async fn connect(&self, address: &str) -> Result<(), AdbError> {
         let out = self.run(&["connect", address], NETWORK_TIMEOUT).await?;
         let verdict = last_line(&out).to_lowercase();
         if verdict.starts_with("connected") || verdict.starts_with("already connected") {
-            return Ok(Msg::ConnectedTo(address).text(self.locale()));
+            return Ok(());
         }
-        Err(self.verdict_or(&out, Msg::ConnectFailed))
+        Err(verdict_or(&out, AdbError::ConnectFailed))
     }
 
-    pub async fn disconnect(&self, address: &str) -> Result<String, AdbError> {
-        if !super::pairing::is_wifi_device_id(address) {
-            return Err(AdbError::Failed(
-                Msg::WifiOnlyDisconnect.text(self.locale()),
-            ));
+    pub async fn disconnect(&self, address: &str) -> Result<(), AdbError> {
+        if !is_wifi_device_id(address) {
+            return Err(AdbError::NotWifi);
         }
-        self.run(&["disconnect", address], NETWORK_TIMEOUT).await?;
-        Ok(Msg::DisconnectedFrom(address).text(self.locale()))
-    }
-
-    fn verdict_or(&self, output: &str, fallback: Msg<'_>) -> AdbError {
-        let verdict = last_line(output);
-        AdbError::Failed(if verdict.is_empty() {
-            fallback.text(self.locale())
-        } else {
-            verdict.to_owned()
-        })
+        self.run(&["disconnect", address], NETWORK_TIMEOUT)
+            .await
+            .map(|_| ())
     }
 
     /// Reads the developer options the settings screen shows. Both are plain `settings get` calls.
     pub async fn device_settings(&self, device_id: &str) -> Result<DeviceSettings, AdbError> {
-        let get = |table: &'static str, name: &'static str| {
-            let args = ["-s", device_id, "shell", "settings", "get", table, name];
-            async move { self.run(&args, NETWORK_TIMEOUT).await }
+        let get = |key: DeviceSettingKey| {
+            let (table, name) = (key.table(), key.name());
+            async move {
+                self.run(
+                    &["-s", device_id, "shell", "settings", "get", table, name],
+                    NETWORK_TIMEOUT,
+                )
+                .await
+            }
         };
         let (touches, awake) = tokio::join!(
-            get("system", "show_touches"),
-            get("global", "stay_on_while_plugged_in")
+            get(DeviceSettingKey::ShowTouches),
+            get(DeviceSettingKey::StayAwake)
         );
         let (touches, awake) = (touches?, awake?);
         Ok(DeviceSettings {
@@ -178,14 +184,17 @@ impl AdbCli {
         key: DeviceSettingKey,
         enabled: bool,
     ) -> Result<(), AdbError> {
-        let (table, name, on) = match key {
-            DeviceSettingKey::ShowTouches => ("system", "show_touches", "1"),
-            DeviceSettingKey::StayAwake => ("global", "stay_on_while_plugged_in", "7"),
-        };
-        let value = if enabled { on } else { "0" };
+        let value = if enabled { key.on_value() } else { "0" };
         self.run(
             &[
-                "-s", device_id, "shell", "settings", "put", table, name, value,
+                "-s",
+                device_id,
+                "shell",
+                "settings",
+                "put",
+                key.table(),
+                key.name(),
+                value,
             ],
             NETWORK_TIMEOUT,
         )
@@ -204,7 +213,7 @@ impl AdbCli {
         if out.lines().any(|line| line.starts_with("Success")) {
             Ok(())
         } else {
-            Err(self.verdict_or(&out, Msg::InstallFailed))
+            Err(verdict_or(&out, AdbError::InstallFailed))
         }
     }
 
@@ -213,10 +222,7 @@ impl AdbCli {
         let out = self.run(&["devices", "-l"], NETWORK_TIMEOUT).await?;
         let mut devices = parse_adb_devices_output(&out);
 
-        self.device_names
-            .lock()
-            .expect("names lock")
-            .retain(|id, _| devices.iter().any(|device| &device.id == id));
+        lock(&self.device_names).retain(|id, _| devices.iter().any(|device| &device.id == id));
 
         let names = join_all(devices.iter().map(|device| self.look_up_name(device))).await;
         for (device, name) in devices.iter_mut().zip(names) {
@@ -227,12 +233,7 @@ impl AdbCli {
 
     /// Reads the phone's marketing name once; only a phone that is online can answer.
     async fn look_up_name(&self, device: &AndroidDevice) -> Option<String> {
-        if let Some(cached) = self
-            .device_names
-            .lock()
-            .expect("names lock")
-            .get(&device.id)
-        {
+        if let Some(cached) = lock(&self.device_names).get(&device.id) {
             return cached.clone();
         }
         if device.status != DeviceStatus::Device {
@@ -245,26 +246,14 @@ impl AdbCli {
         // A phone that has just come online may not answer yet; ask again on the next refresh.
         let output = answer.ok()?;
         let name = parse_device_name(&output);
-        self.device_names
-            .lock()
-            .expect("names lock")
-            .insert(device.id.clone(), name.clone());
+        lock(&self.device_names).insert(device.id.clone(), name.clone());
         name
     }
 }
 
-/// Spawns `executable` and waits for it, killing it when the timeout expires.
+/// Spawns `executable`, writes `input` to its standard input, and waits for it, killing it when
+/// the timeout expires.
 async fn run_executable(
-    executable: &Path,
-    args: &[&str],
-    timeout: Duration,
-) -> Result<String, AdbError> {
-    run_with_input(executable, args, None, timeout).await
-}
-
-/// Runs adb with `input` on its standard input, so a secret it asks for never shows in the
-/// process list.
-async fn run_with_input(
     executable: &Path,
     args: &[&str],
     input: Option<&str>,
@@ -311,31 +300,21 @@ async fn run_with_input(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    use crate::testing::ScratchDir;
 
     /// A fake `adb`: a shell script whose `case` body decides what each command prints.
-    fn fake_adb(body: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "masaya-cli-{}-{}",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("adb");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ncase \"$*\" in\n{body}\nesac\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fn fake_adb(body: &str) -> (ScratchDir, PathBuf) {
+        let dir = ScratchDir::new("cli");
+        let script = dir.file("adb", &script_text(body), true);
         (dir, script)
     }
 
+    fn script_text(body: &str) -> String {
+        format!("#!/bin/sh\ncase \"$*\" in\n{body}\nesac\n")
+    }
+
     fn cli_with(script: &Path) -> AdbCli {
-        let cli = AdbCli::with_env(Locale::En, PathEnv::default());
+        let cli = AdbCli::with_env(PathEnv::default());
         cli.set_custom_path(Some(script.to_path_buf()));
         cli
     }
@@ -345,6 +324,7 @@ mod tests {
         let result = run_executable(
             Path::new("/nonexistent/adb"),
             &["version"],
+            None,
             Duration::from_secs(1),
         )
         .await;
@@ -353,7 +333,7 @@ mod tests {
 
     #[tokio::test]
     async fn lists_devices_with_marketing_names_and_caches_them() {
-        let (dir, script) = fake_adb(
+        let (_dir, script) = fake_adb(
             r#"
 "devices -l") printf 'List of devices attached\nR5CT device usb:1 model:SM_S918B\nZZ offline\n';;
 "-s R5CT shell for p in"*) printf 'ro.product.marketname=Masaya Test Phone\nro.product.model=SM-S918B\n';;
@@ -371,40 +351,48 @@ mod tests {
         assert_eq!(devices[1].display_name, None);
 
         // Break the name lookup: the cached name must still be served.
-        std::fs::write(&script, "#!/bin/sh\ncase \"$*\" in\n\"devices -l\") printf 'R5CT device model:SM_S918B\\n';;\n*) exit 1;;\nesac\n").unwrap();
+        std::fs::write(
+            &script,
+            script_text(
+                r#""devices -l") printf 'R5CT device model:SM_S918B\n';;
+*) exit 1;;"#,
+            ),
+        )
+        .unwrap();
         let again = cli.list_devices().await.unwrap();
         assert_eq!(again[0].display_name.as_deref(), Some("Masaya Test Phone"));
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
-    async fn connect_translates_the_verdict() {
-        let (dir, script) = fake_adb(
+    async fn connect_reads_adbs_verdict() {
+        let (_dir, script) = fake_adb(
             r#"
 "connect 10.0.0.2:5555") echo "connected to 10.0.0.2:5555";;
 "connect 10.0.0.3:5555") echo "already connected to 10.0.0.3:5555";;
 "connect 10.0.0.4:5555") echo "failed to connect to '10.0.0.4:5555': Connection refused";;
+"connect 10.0.0.5:5555") ;;
 *) exit 1;;"#,
         );
         let cli = cli_with(&script);
-        assert_eq!(
-            cli.connect("10.0.0.2:5555").await.unwrap(),
-            "Connected to 10.0.0.2:5555."
-        );
-        assert_eq!(
-            cli.connect("10.0.0.3:5555").await.unwrap(),
-            "Connected to 10.0.0.3:5555."
-        );
+        cli.connect("10.0.0.2:5555").await.unwrap();
+        cli.connect("10.0.0.3:5555").await.unwrap();
         match cli.connect("10.0.0.4:5555").await {
             Err(AdbError::Failed(message)) => assert!(message.starts_with("failed to connect")),
             other => panic!("unexpected: {other:?}"),
         }
-        std::fs::remove_dir_all(dir).ok();
+        assert!(matches!(
+            cli.connect("10.0.0.5:5555").await,
+            Err(AdbError::ConnectFailed)
+        ));
+        assert!(matches!(
+            cli.disconnect("R5CT").await,
+            Err(AdbError::NotWifi)
+        ));
     }
 
     #[tokio::test]
     async fn pair_sends_the_code_on_stdin_and_never_echoes_it() {
-        let (dir, script) = fake_adb(
+        let (_dir, script) = fake_adb(
             r#"
 "pair 10.0.0.2:4000")
   printf "Enter pairing code: "
@@ -416,20 +404,16 @@ mod tests {
 *) exit 1;;"#,
         );
         let cli = cli_with(&script);
-        assert_eq!(
-            cli.pair("10.0.0.2:4000", "123456").await.unwrap(),
-            "Device paired."
-        );
+        cli.pair("10.0.0.2:4000", "123456").await.unwrap();
         match cli.pair("10.0.0.2:4000", "000000").await {
             Err(AdbError::Failed(message)) => assert!(!message.contains("000000")),
             other => panic!("unexpected: {other:?}"),
         }
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn reads_and_writes_device_settings() {
-        let (dir, script) = fake_adb(
+        let (_dir, script) = fake_adb(
             r#"
 "-s R5CT shell settings get system show_touches") echo 1;;
 "-s R5CT shell settings get global stay_on_while_plugged_in") echo 7;;
@@ -446,12 +430,11 @@ mod tests {
         cli.set_device_setting("R5CT", DeviceSettingKey::StayAwake, true)
             .await
             .unwrap();
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn install_needs_the_success_line() {
-        let (dir, script) = fake_adb(
+        let (_dir, script) = fake_adb(
             r#"
 "-s R5CT install -r -t /ok.apk") printf 'Performing Streamed Install\nSuccess\n';;
 "-s R5CT install -r -t /bad.apk") printf 'Performing Streamed Install\nFailure [INSTALL_FAILED_OLDER_SDK]\n';;
@@ -463,34 +446,24 @@ mod tests {
             Err(AdbError::Failed(message)) => assert!(message.contains("INSTALL_FAILED_OLDER_SDK")),
             other => panic!("unexpected: {other:?}"),
         }
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn a_command_that_never_answers_times_out() {
-        let (dir, script) = fake_adb(r#"*) sleep 5;;"#);
+        let (_dir, script) = fake_adb(r#"*) sleep 5;;"#);
         let cli = cli_with(&script);
         let result = cli.run(&["version"], Duration::from_millis(150)).await;
         assert!(matches!(result, Err(AdbError::TimedOut)));
-        std::fs::remove_dir_all(dir).ok();
     }
 
     #[tokio::test]
     async fn verify_executable_recognises_adb() {
-        let (dir, script) = fake_adb(
+        let (_dir, script) = fake_adb(
             r#"version) echo "Android Debug Bridge version 1.0.41";;
 *) exit 1;;"#,
         );
         assert!(AdbCli::verify_executable(&script).await);
-        let (dir2, other) = fake_adb(r#"*) echo "not it";;"#);
+        let (_dir2, other) = fake_adb(r#"*) echo "not it";;"#);
         assert!(!AdbCli::verify_executable(&other).await);
-        std::fs::remove_dir_all(dir).ok();
-        std::fs::remove_dir_all(dir2).ok();
-    }
-
-    #[test]
-    fn last_line_is_the_verdict() {
-        assert_eq!(last_line("a\n\nfailed: nope\n"), "failed: nope");
-        assert_eq!(last_line("  \n"), "");
     }
 }

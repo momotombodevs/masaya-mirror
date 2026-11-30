@@ -15,14 +15,13 @@ use crate::i18n::{Key, t};
 use crate::macos::frames::utc_offset;
 use crate::macos::gif::GifWriter;
 use crate::macos::mp4::Mp4Writer;
-use crate::macos::recorder::{
-    self, Recorded, Recorder, TempFile, Writer, move_into, move_to, save_in_background, temp_path,
-};
+use crate::macos::recorder::{self, Recorded, Recorder, Writer, save_in_background};
 use crate::media::{End, Saved, stamp_now};
 use crate::mirror::sink::{self, RecordSink};
 use crate::screens::capture::ask_where;
 use crate::screens::overlays::StatusLine;
 use crate::settings::{RecordingFormat, SettingsHub};
+use crate::tempfiles::{TempFile, TempKind, move_into, move_to};
 
 type Finished = oneshot::Receiver<Result<Recorded, String>>;
 
@@ -149,8 +148,14 @@ impl Recordings {
 
     fn start(&self, key: String, format: RecordingFormat) {
         let (saved, writer): (Saved, Box<dyn Writer>) = match format {
-            RecordingFormat::Video => (Saved::Video, Box::new(Mp4Writer::new(temp_path("mp4")))),
-            RecordingFormat::Gif => (Saved::Gif, Box::new(GifWriter::new(temp_path("gif")))),
+            RecordingFormat::Video => (
+                Saved::Video,
+                Box::new(Mp4Writer::new(TempKind::Recording.path("mp4"))),
+            ),
+            RecordingFormat::Gif => (
+                Saved::Gif,
+                Box::new(GifWriter::new(TempKind::Recording.path("gif"))),
+            ),
         };
         let recording = match recorder::start(writer) {
             Ok(recording) => recording,
@@ -270,11 +275,11 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
     use crate::screens::test_support::{
         one_at_a_time, recorded_status, shown, wait_for_status, wait_until,
     };
     use crate::settings::test_dir::TempDir;
+    use crate::test_support::{PPS, SPS, h264, keyframe};
 
     static KEY: Mutex<String> = Mutex::new(String::new());
     static FORMAT: Mutex<RecordingFormat> = Mutex::new(RecordingFormat::Video);

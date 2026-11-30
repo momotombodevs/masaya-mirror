@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use masaya_core::ErrorCode;
 use masaya_core::adb::pairing::PairingCode;
 use masaya_core::adb::{AndroidDevice, DeviceSettingKey, DeviceSettings, DeviceStatus};
 use masaya_nsh::i18n::{Key, t};
@@ -308,7 +307,7 @@ fn a_missing_adb_says_how_to_install_it_and_retry_recovers() {
     let (mut app, _) = start(Script::new(|index, _| {
         if index == 0 {
             Err(LoadError {
-                code: Some(ErrorCode::AdbNotFound),
+                missing_adb: true,
                 detail: "ADB no encontrado.".to_owned(),
             })
         } else {

@@ -1,38 +1,11 @@
-//! macOS key presses into Android key events or text. Ports `android-keycodes.ts`: the renderer
-//! read DOM `KeyboardEvent.code`; here the input is `NSEvent::keyCode` (a `kVK_*` virtual key,
-//! the physical key whatever the layout) and `NSEvent::characters`.
+//! macOS key presses into Android key events or text. The input is `NSEvent::keyCode` (a `kVK_*`
+//! virtual key, the physical key whatever the layout) and `NSEvent::characters`.
 //!
-//! Escape is Android's Back here (the renderer kept Escape for the window itself), and forward
-//! delete is mapped too.
-//!
-//! Not covered yet (slice 4):
-//! - Composed text (dead keys, accents, IME) is not resolved here: `keyDown:` only sees the
-//!   final characters of a simple press. Text input will go through `NSTextInputClient`
-//!   (`insertText:`), and [`resolve`] only decides key codes and single-character text.
-//! - Releasing held keys when the window loses focus (`useMirrorInput.ts`, the `blur` cleanup)
-//!   still has to be ported where the events are handled.
+//! Escape is Android's Back here, and forward delete is mapped too. Composed text (dead keys,
+//! accents, input methods) goes through `NSTextInputClient` in the view: [`resolve`] only
+//! decides key codes and single-character text.
 
-/// Android `KeyEvent` key codes used here.
-pub mod akey {
-    pub const BACK: u32 = 4;
-    pub const DIGIT_0: u32 = 7;
-    pub const DPAD_UP: u32 = 19;
-    pub const DPAD_DOWN: u32 = 20;
-    pub const DPAD_LEFT: u32 = 21;
-    pub const DPAD_RIGHT: u32 = 22;
-    pub const A: u32 = 29;
-    pub const TAB: u32 = 61;
-    pub const SPACE: u32 = 62;
-    pub const ENTER: u32 = 66;
-    pub const DEL: u32 = 67;
-    pub const FORWARD_DEL: u32 = 112;
-}
-
-/// Android meta-state bits (`KeyEvent.META_*`), with the left-side variants, as the renderer.
-const META_SHIFT: u32 = 0x01 | 0x40;
-const META_ALT: u32 = 0x02 | 0x10;
-const META_CTRL: u32 = 0x1000 | 0x2000;
-const META_META: u32 = 0x10000 | 0x20000;
+use super::android::{keycode, meta};
 
 /// `NSEventModifierFlags` bits.
 const NS_SHIFT: u64 = 1 << 17;
@@ -63,16 +36,16 @@ impl Modifiers {
     pub fn meta_state(self) -> u32 {
         let mut state = 0;
         if self.shift {
-            state |= META_SHIFT;
+            state |= meta::SHIFT;
         }
         if self.option {
-            state |= META_ALT;
+            state |= meta::ALT;
         }
         if self.control {
-            state |= META_CTRL;
+            state |= meta::CTRL;
         }
         if self.command {
-            state |= META_META;
+            state |= meta::META;
         }
         state
     }
@@ -114,23 +87,23 @@ pub fn android_keycode(mac_key_code: u16) -> Option<u32> {
     const DIGITS: [u16; 10] = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
 
     if let Some((_, letter)) = LETTERS.iter().find(|(code, _)| *code == mac_key_code) {
-        return Some(akey::A + u32::from(letter - b'A'));
+        return Some(keycode::A + u32::from(letter - b'A'));
     }
     if let Some(digit) = DIGITS.iter().position(|code| *code == mac_key_code) {
         // At most 9, so the cast cannot truncate.
-        return Some(akey::DIGIT_0 + digit as u32);
+        return Some(keycode::DIGIT_0 + digit as u32);
     }
     match mac_key_code {
-        0x24 | 0x4C => Some(akey::ENTER), // Return, keypad Enter
-        0x33 => Some(akey::DEL),          // Delete (backspace)
-        0x75 => Some(akey::FORWARD_DEL),  // Forward delete
-        0x30 => Some(akey::TAB),
-        0x31 => Some(akey::SPACE),
-        0x35 => Some(akey::BACK), // Escape
-        0x7B => Some(akey::DPAD_LEFT),
-        0x7C => Some(akey::DPAD_RIGHT),
-        0x7D => Some(akey::DPAD_DOWN),
-        0x7E => Some(akey::DPAD_UP),
+        0x24 | 0x4C => Some(keycode::ENTER), // Return, keypad Enter
+        0x33 => Some(keycode::DEL),          // Delete (backspace)
+        0x75 => Some(keycode::FORWARD_DEL),  // Forward delete
+        0x30 => Some(keycode::TAB),
+        0x31 => Some(keycode::SPACE),
+        0x35 => Some(keycode::BACK), // Escape
+        0x7B => Some(keycode::DPAD_LEFT),
+        0x7C => Some(keycode::DPAD_RIGHT),
+        0x7D => Some(keycode::DPAD_DOWN),
+        0x7E => Some(keycode::DPAD_UP),
         _ => None,
     }
 }
@@ -155,10 +128,9 @@ fn printable(characters: &str) -> Option<char> {
     Some(only)
 }
 
-/// Ports `resolveKeyInput`: a printable character without a Control or Command shortcut is text;
-/// anything else is a key code with the modifiers, or `None` when the key has no Android code.
-/// `characters` is `NSEvent::characters`: empty while a dead key waits for the next one, which
-/// sends nothing yet (the renderer's `Dead`).
+/// A printable character without a Control or Command shortcut is text; anything else is a key
+/// code with the modifiers, or `None` when the key has no Android code. `characters` is
+/// `NSEvent::characters`: empty while a dead key waits for the next one, which sends nothing yet.
 pub fn resolve(mac_key_code: u16, characters: &str, modifiers: Modifiers) -> Option<KeyAction> {
     if characters.is_empty() {
         return None;
@@ -207,12 +179,9 @@ mod tests {
         assert_eq!(android_keycode(0x7D), Some(20)); // Down
         assert_eq!(android_keycode(0x7B), Some(21)); // Left
         assert_eq!(android_keycode(0x7C), Some(22)); // Right
-        assert_eq!(android_keycode(0x35), Some(akey::BACK)); // Escape
+        assert_eq!(android_keycode(0x35), Some(keycode::BACK)); // Escape
         assert_eq!(android_keycode(0x7A), None); // F1
-    }
 
-    #[test]
-    fn every_letter_has_its_own_code() {
         let mut codes: Vec<u32> = (0..=0x7F).filter_map(android_keycode).collect();
         codes.retain(|code| (29..=54).contains(code));
         codes.sort_unstable();
@@ -220,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn meta_state_matches_the_renderer() {
+    fn modifiers_become_androids_meta_state() {
         let all = Modifiers::from_flags(NS_SHIFT | NS_CONTROL | NS_OPTION | NS_COMMAND);
         assert_eq!(all.meta_state(), 0x41 | 0x12 | 0x3000 | 0x30000);
         assert_eq!(Modifiers::from_flags(NS_SHIFT).meta_state(), 0x41);
@@ -276,7 +245,6 @@ mod tests {
                 meta_state: 0
             })
         );
-        // Space is text, as in the renderer.
         assert_eq!(
             resolve(0x31, " ", NONE),
             Some(KeyAction::Text(" ".to_owned()))
@@ -284,7 +252,7 @@ mod tests {
         assert_eq!(
             resolve(0x35, "\u{1b}", NONE),
             Some(KeyAction::KeyCode {
-                key_code: akey::BACK,
+                key_code: keycode::BACK,
                 meta_state: 0
             })
         );
