@@ -86,3 +86,36 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod diagnose_ci {
+    use super::*;
+
+    #[test]
+    fn diagnose_qr_on_ci() {
+        let message = NSData::with_bytes(b"WIFI:T:ADB;S:masaya-abc123;P:Abcd23456789;;");
+        let level = NSString::from_str("M");
+        let keys = [
+            &*NSString::from_str("inputMessage"),
+            &*NSString::from_str("inputCorrectionLevel"),
+        ];
+        let values: [&AnyObject; 2] = [&message, &level];
+        let parameters = NSDictionary::from_slices(&keys, &values);
+        // SAFETY: the filter's documented parameters, as in `qr_modules`.
+        let filter = unsafe {
+            CIFilter::filterWithName_withInputParameters(
+                &NSString::from_str("CIQRCodeGenerator"),
+                Some(&parameters),
+            )
+        };
+        let Some(filter) = filter else {
+            panic!("DIAG: no filter")
+        };
+        // SAFETY: property reads on a live filter and image.
+        let Some(image) = (unsafe { filter.outputImage() }) else {
+            panic!("DIAG: no output image")
+        };
+        let extent = unsafe { image.extent() };
+        panic!("DIAG: extent {:?} {:?}", extent.origin, extent.size);
+    }
+}
