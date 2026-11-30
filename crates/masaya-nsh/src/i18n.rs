@@ -73,6 +73,7 @@ pub enum Key {
     MenuAlwaysOnTop,
     MenuShowClicks,
     MenuNavigationBar,
+    MenuAudio,
     MenuView,
     MenuFullScreen,
     MenuWindow,
@@ -84,7 +85,7 @@ pub enum Key {
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 66] = [
+    pub const ALL: [Key; 67] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -144,6 +145,7 @@ impl Key {
         Key::MenuAlwaysOnTop,
         Key::MenuShowClicks,
         Key::MenuNavigationBar,
+        Key::MenuAudio,
         Key::MenuView,
         Key::MenuFullScreen,
         Key::MenuWindow,
@@ -300,6 +302,8 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::MenuShowClicks, En) => "Show Clicks",
         (Key::MenuNavigationBar, Es) => "Barra de navegación",
         (Key::MenuNavigationBar, En) => "Navigation Bar",
+        (Key::MenuAudio, Es) => "Audio del dispositivo",
+        (Key::MenuAudio, En) => "Device Audio",
         (Key::MenuView, Es) => "Ver",
         (Key::MenuView, En) => "View",
         (Key::MenuFullScreen, Es) => "Entrar en pantalla completa",
@@ -574,7 +578,8 @@ mod tests {
             Key::MenuRecents => Key::MenuAlwaysOnTop,
             Key::MenuAlwaysOnTop => Key::MenuShowClicks,
             Key::MenuShowClicks => Key::MenuNavigationBar,
-            Key::MenuNavigationBar => Key::MenuView,
+            Key::MenuNavigationBar => Key::MenuAudio,
+            Key::MenuAudio => Key::MenuView,
             Key::MenuView => Key::MenuFullScreen,
             Key::MenuFullScreen => Key::MenuWindow,
             Key::MenuWindow => Key::MenuMinimize,

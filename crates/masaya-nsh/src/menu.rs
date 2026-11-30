@@ -16,6 +16,8 @@ pub enum Toggle {
     AlwaysOnTop,
     ShowClicks,
     NavigationBar,
+    /// The phone's audio, from the next mirror that starts.
+    Audio,
 }
 
 impl Toggle {
@@ -24,6 +26,7 @@ impl Toggle {
             Self::AlwaysOnTop => settings.always_on_top,
             Self::ShowClicks => settings.show_clicks,
             Self::NavigationBar => settings.navigation_bar,
+            Self::Audio => settings.audio,
         }
     }
 
@@ -34,6 +37,7 @@ impl Toggle {
             Self::AlwaysOnTop => settings.always_on_top = value,
             Self::ShowClicks => settings.show_clicks = value,
             Self::NavigationBar => settings.navigation_bar = value,
+            Self::Audio => settings.audio = value,
         }
     }
 }
@@ -265,6 +269,7 @@ pub fn menu_bar() -> Vec<Menu> {
                     Command::Toggle(Toggle::NavigationBar),
                     None,
                 ),
+                item(Key::MenuAudio, Command::Toggle(Toggle::Audio), None),
             ],
             windows: false,
         },
@@ -429,6 +434,7 @@ mod tests {
             Toggle::AlwaysOnTop,
             Toggle::ShowClicks,
             Toggle::NavigationBar,
+            Toggle::Audio,
         ] {
             let before = settings.clone();
             let was = toggle.is_on(&settings);
