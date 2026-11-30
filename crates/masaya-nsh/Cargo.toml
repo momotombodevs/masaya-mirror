@@ -31,7 +31,7 @@ tokio = { version = "1", features = ["macros", "rt", "sync"] }
 env_logger = "0.11"
 nsh-platform-macos = "=0.4.0"
 # The same objc2 generation NSH uses (objc2 0.6, objc2-* 0.3.2), for the mirror's native view.
-objc2 = "0.6.3"
+objc2 = { version = "0.6.3", features = ["exception"] }
 block2 = "0.6.2"
 # The main queue, where mirror windows are made (the version NSH uses).
 dispatch2 = "0.3.1"
