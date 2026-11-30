@@ -53,7 +53,7 @@ pub(crate) fn qr_modules(payload: &str) -> Option<QrModules> {
             None,
         );
     }
-    QrModules::from_luma(width, height, width, &pixels)
+    QrModules::from_luma(width, &pixels)
 }
 
 #[cfg(test)]

@@ -145,10 +145,6 @@ impl DeviceRow {
         }
     }
 
-    pub(crate) fn connection(&self) -> Connection {
-        Connection::of(&self.id)
-    }
-
     /// Only a phone adb connected to by `host:port` can be disconnected, in any state: `adb
     /// disconnect` takes an address.
     pub(crate) fn disconnectable(&self) -> bool {
@@ -184,16 +180,6 @@ impl DeviceRow {
             Some(hint) => format!("{label}, {status}. {hint}"),
             None => format!("{label}, {status}"),
         }
-    }
-
-    /// What a screen reader says for the row while its mirror window is open.
-    pub(crate) fn mirroring_label(&self) -> String {
-        i18n::mirroring_label(&self.label)
-    }
-
-    /// What a screen reader says for its Disconnect button.
-    pub(crate) fn disconnect_label(&self) -> String {
-        i18n::disconnect_label(&self.label)
     }
 }
 
@@ -234,8 +220,9 @@ fn device_rows(devices: &[AndroidDevice]) -> Vec<DeviceRow> {
 }
 
 /// The device list screen's state.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum DevicesView {
+    #[default]
     Loading,
     Empty,
     Error(LoadError),
@@ -293,21 +280,11 @@ pub(crate) enum DevicesKind {
 const FAILURES_BEFORE_ERROR: u32 = 3;
 
 /// The list's state across loads: what shows, and what is worth logging.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct DevicesModel {
     pub view: DevicesView,
     failures: u32,
     last_logged: Option<String>,
-}
-
-impl Default for DevicesModel {
-    fn default() -> Self {
-        Self {
-            view: DevicesView::Loading,
-            failures: 0,
-            last_logged: None,
-        }
-    }
 }
 
 impl DevicesModel {

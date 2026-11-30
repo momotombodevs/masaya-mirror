@@ -220,6 +220,15 @@ struct Started {
 }
 
 /// `first` is a key, not its text: reading a text before `isolate` would read the user's settings.
+/// The test mirror of a Pixel 8, once it shows that it is connecting.
+fn start_mirror() -> Started {
+    start_root(
+        Script::new(|_, _| Ok(vec![pixel()])),
+        Root::of::<TestMirror>(),
+        Key::MirrorStarting,
+    )
+}
+
 fn start_root(script: Script, root: Root, first: Key) -> Started {
     common::isolate();
     let script = Arc::new(script);
@@ -432,11 +441,7 @@ fn an_open_phone_that_went_offline_still_shows_its_window_until_it_closes() {
 
 #[test]
 fn a_mirror_that_cannot_start_says_why_retries_and_closes() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
+    let mut started = start_mirror();
     let app = &mut started.app;
     app.wait_for(t(Key::MirrorFailed)).unwrap();
     assert!(app.screen().shows("Sin teléfono de prueba"));
@@ -473,11 +478,7 @@ fn a_mirror_that_cannot_start_says_why_retries_and_closes() {
 
 #[test]
 fn full_screen_shows_only_the_phone() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
+    let mut started = start_mirror();
     let app = &mut started.app;
     let toolbar = format!("label:{}", t(Key::ToolbarLabel));
     let navigation = format!("label:{}", t(Key::NavigationLabel));
@@ -504,11 +505,7 @@ fn sent_level(app: &Headless, level: WindowLevel) -> bool {
 
 #[test]
 fn the_window_floats_while_always_on_top_is_on() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
+    let mut started = start_mirror();
     let app = &mut started.app;
     assert!(common::wait_until(app, |app| sent_level(
         app,
@@ -622,11 +619,7 @@ fn only_wifi_phones_offer_to_disconnect_and_a_failure_says_why() {
 
 #[test]
 fn the_toolbar_and_the_menu_open_the_settings_panel_with_every_section() {
-    let mut started = start_root(
-        Script::new(|_, _| Ok(vec![pixel()])),
-        Root::of::<TestMirror>(),
-        Key::MirrorStarting,
-    );
+    let mut started = start_mirror();
     let app = &mut started.app;
     assert!(!app.screen().shows(t(Key::SectionQuality)));
     app.press(&format!("label:{}", t(Key::SettingsTitle)))

@@ -166,8 +166,6 @@ mod tests {
 
     const WORK_AREA: Size = Size::new(3840.0, 2160.0);
 
-    // computeStageSize
-
     #[test]
     fn never_upscales_the_video() {
         assert_eq!(
@@ -210,8 +208,6 @@ mod tests {
         );
     }
 
-    // orientationOf
-
     #[test]
     fn tells_portrait_from_landscape_treating_a_square_as_portrait() {
         assert_eq!(
@@ -227,8 +223,6 @@ mod tests {
             Orientation::Portrait
         );
     }
-
-    // rotatedStageSize
 
     #[test]
     fn turns_the_stage_with_the_phone_keeping_its_longest_edge() {
@@ -269,8 +263,6 @@ mod tests {
             Size::new(900.0, 405.0)
         );
     }
-
-    // setVideoLayout's sizing
 
     /// A 1440×900 laptop screen, minus the menu bar and the Dock.
     fn window(content: Size) -> WindowNow {

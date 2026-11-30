@@ -59,7 +59,6 @@ pub(crate) struct Segment {
     started: bool,
     bytes: u64,
     max_bytes: u64,
-    ended: Option<End>,
     pressed: Option<u64>,
     clock: Option<Clock>,
     ended_at: Option<Instant>,
@@ -72,7 +71,6 @@ impl Segment {
             started: false,
             bytes: 0,
             max_bytes,
-            ended: None,
             pressed: None,
             clock: None,
             ended_at: None,
@@ -99,7 +97,7 @@ impl Segment {
     /// stream once frames were written). Before that, the newest configuration is the one
     /// recorded.
     pub(crate) fn configure(&mut self, config: &[u8], at: Instant) -> Option<End> {
-        if self.ended.is_some() || self.config.as_deref() == Some(config) {
+        if self.ended_at.is_some() || self.config.as_deref() == Some(config) {
             return None;
         }
         if self.started {
@@ -117,7 +115,7 @@ impl Segment {
 
     /// A frame of `len` bytes presented at `pts` arrived at `at`.
     pub(crate) fn frame(&mut self, len: usize, keyframe: bool, pts: u64, at: Instant) -> Step {
-        if self.ended.is_some() || self.config.is_none() {
+        if self.ended_at.is_some() || self.config.is_none() {
             return Step::Skip;
         }
         if self.bytes + len as u64 > self.max_bytes {
@@ -139,24 +137,11 @@ impl Segment {
     /// Ends it for `why` at `at`, unless it ended already: the first reason is the one that
     /// counts.
     pub(crate) fn end(&mut self, why: End, at: Instant) -> Option<End> {
-        if self.ended.is_some() {
+        if self.ended_at.is_some() {
             return None;
         }
-        self.ended = Some(why);
         self.ended_at = Some(at);
         Some(why)
-    }
-
-    /// Whether it ended for `why`.
-    #[cfg(test)]
-    pub(crate) fn ended(&self, why: End) -> bool {
-        self.ended == Some(why)
-    }
-
-    /// Whether anything was written.
-    #[cfg(test)]
-    pub(crate) fn started(&self) -> bool {
-        self.started
     }
 
     /// The presentation time it ends at: when it ended, or `now` if it runs still.
@@ -369,12 +354,10 @@ mod tests {
         assert_eq!(nothing_written_yet, None);
         assert!(segment.wants(b"b") && !segment.wants(b"a"));
         assert_eq!(segment.frame(10, false, 1, now), Step::Skip);
-        assert!(!segment.started());
         assert_eq!(segment.frame(10, true, 2, now), Step::Start);
         assert!(!segment.wants(b"b"), "set up already");
         assert_eq!(segment.frame(10, false, 3, now), Step::Write);
         assert_eq!(segment.frame(10, true, 4, now), Step::Write);
-        assert!(segment.started());
     }
 
     #[test]
@@ -387,7 +370,6 @@ mod tests {
         assert_eq!(segment.configure(b"b", now), Some(End::NewStream));
         assert_eq!(segment.frame(10, true, 1, now), Step::Skip);
         assert_eq!(segment.configure(b"c", now), None);
-        assert!(segment.ended(End::NewStream));
     }
 
     #[test]
