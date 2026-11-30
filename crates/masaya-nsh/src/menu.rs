@@ -70,6 +70,8 @@ pub enum Command {
     Toggle(Toggle),
     /// Shows the device list's window.
     ShowDevices,
+    /// Shows the device list with its Wi-Fi panel.
+    ConnectWifi,
 }
 
 impl Command {
@@ -232,6 +234,7 @@ pub fn menu_bar() -> Vec<Menu> {
             title: Some(Key::MenuDevice),
             entries: vec![
                 item(Key::MenuRefresh, Command::Refresh, cmd('r')),
+                item(Key::ConnectWifi, Command::ConnectWifi, cmd_shift('w')),
                 Separator,
                 phone(Key::MenuRotate, PhoneAction::Rotate, cmd(RIGHT_ARROW)),
                 // scrcpy has one rotate (it turns the screen 90°): ⌘← does the same as ⌘→.
@@ -416,6 +419,7 @@ mod tests {
         assert_eq!(shortcut_of(Command::FullScreen), cmd_control('f'));
         assert_eq!(shortcut_of(Command::Close), cmd('w'));
         assert_eq!(shortcut_of(Command::ShowDevices), cmd('0'));
+        assert_eq!(shortcut_of(Command::ConnectWifi), cmd_shift('w'));
         assert_eq!(shortcut_of(Command::Quit), cmd('q'));
         assert_eq!(shortcut_of(Command::Capture).unwrap().label(), "⇧⌘S");
         assert_eq!(shortcut_of(Command::Record).unwrap().label(), "⇧⌘R");

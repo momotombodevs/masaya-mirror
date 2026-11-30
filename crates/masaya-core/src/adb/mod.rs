@@ -4,6 +4,7 @@
 pub mod cli;
 pub mod device;
 pub mod device_name;
+pub mod pairing;
 pub mod path;
 pub mod protocol;
 

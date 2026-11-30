@@ -117,7 +117,8 @@ impl AdbCli {
     }
 
     pub async fn pair(&self, address: &str, code: &str) -> Result<String, AdbError> {
-        let out = self.run(&["pair", address, code], NETWORK_TIMEOUT).await?;
+        let path = self.executable_path().await.ok_or(AdbError::NotFound)?;
+        let out = run_with_input(&path, &["pair", address], Some(code), NETWORK_TIMEOUT).await?;
         if out.to_lowercase().contains("successfully paired") {
             return Ok(Msg::Paired.text(self.locale()));
         }
@@ -135,6 +136,11 @@ impl AdbCli {
     }
 
     pub async fn disconnect(&self, address: &str) -> Result<String, AdbError> {
+        if !super::pairing::is_wifi_device_id(address) {
+            return Err(AdbError::Failed(
+                Msg::WifiOnlyDisconnect.text(self.locale()),
+            ));
+        }
         self.run(&["disconnect", address], NETWORK_TIMEOUT).await?;
         Ok(Msg::DisconnectedFrom(address).text(self.locale()))
     }
@@ -253,9 +259,24 @@ async fn run_executable(
     args: &[&str],
     timeout: Duration,
 ) -> Result<String, AdbError> {
-    let child = Command::new(executable)
+    run_with_input(executable, args, None, timeout).await
+}
+
+/// Runs adb with `input` on its standard input, so a secret it asks for never shows in the
+/// process list.
+async fn run_with_input(
+    executable: &Path,
+    args: &[&str],
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<String, AdbError> {
+    let mut child = Command::new(executable)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
@@ -264,6 +285,10 @@ async fn run_executable(
             std::io::ErrorKind::NotFound => AdbError::NotFound,
             _ => AdbError::Io(error),
         })?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        use tokio::io::AsyncWriteExt;
+        stdin.write_all(format!("{input}\n").as_bytes()).await?;
+    }
 
     let output = tokio::time::timeout(timeout, child.wait_with_output())
         .await
@@ -378,11 +403,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pair_never_echoes_the_code() {
+    async fn pair_sends_the_code_on_stdin_and_never_echoes_it() {
         let (dir, script) = fake_adb(
             r#"
-"pair 10.0.0.2:4000 123456") echo "Successfully paired to 10.0.0.2:4000 [guid=adb-x]";;
-"pair 10.0.0.2:4000 000000") echo "Failed: Wrong password or connection was dropped";;
+"pair 10.0.0.2:4000")
+  printf "Enter pairing code: "
+  read code
+  case "$code" in
+    123456) echo "Successfully paired to 10.0.0.2:4000 [guid=adb-x]";;
+    *) echo "Failed: Wrong password or connection was dropped";;
+  esac;;
 *) exit 1;;"#,
         );
         let cli = cli_with(&script);

@@ -77,6 +77,8 @@ pub struct OpenMirrors {
     serials: Arc<watch::Sender<BTreeSet<String>>>,
     /// Bumped by each refresh the menu asks for: the list loads again.
     refreshes: Arc<watch::Sender<u64>>,
+    /// Bumped by each Device > Connect over Wi-Fi: the list shows its Wi-Fi panel.
+    wifi: Arc<watch::Sender<u64>>,
     host: Option<Arc<dyn WindowHost>>,
 }
 
@@ -87,6 +89,7 @@ impl OpenMirrors {
             state: Arc::default(),
             serials: Arc::new(watch::Sender::new(BTreeSet::new())),
             refreshes: Arc::new(watch::Sender::new(0)),
+            wifi: Arc::new(watch::Sender::new(0)),
             host,
         }
     }
@@ -230,6 +233,17 @@ impl OpenMirrors {
     /// Each refresh asked for from now on.
     pub fn refresh_requests(&self) -> watch::Receiver<u64> {
         self.refreshes.subscribe()
+    }
+
+    /// Device > Connect over Wi-Fi, from whichever window is key.
+    pub fn request_wifi(&self) {
+        self.wifi
+            .send_modify(|count| *count = count.wrapping_add(1));
+    }
+
+    /// Each Wi-Fi panel asked for from now on.
+    pub fn wifi_requests(&self) -> watch::Receiver<u64> {
+        self.wifi.subscribe()
     }
 
     fn publish(&self, state: &State) {

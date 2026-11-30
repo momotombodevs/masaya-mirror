@@ -8,12 +8,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use masaya_core::ErrorCode;
+use masaya_core::adb::pairing::PairingCode;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 use masaya_nsh::i18n::{Key, t};
 use masaya_nsh::mirror::actions::PhoneAction;
 use masaya_nsh::settings::SettingsHub;
 use masaya_nsh::source::{
-    DeviceSource, DevicesFuture, DevicesResult, InstallFuture, LoadError, MirrorFuture,
+    CheckFuture, DeviceSource, DevicesFuture, DevicesResult, InstallFuture, LoadError,
+    MessageFuture, MessageResult, MirrorFuture,
 };
 use masaya_nsh::windows::{MirrorRequest, OpenMirrors, WindowEvent, WindowHost};
 use nsh_core::Command;
@@ -33,6 +35,11 @@ struct Script {
     /// The serials a mirror was started for. Every start fails: there is no phone in a test.
     mirrors: Mutex<Vec<String>>,
     hold_first: Option<Arc<Notify>>,
+    /// How a pairing ends; `None`: it never does (until cancelled).
+    pairing: Option<MessageResult>,
+    /// The names of the pairing codes shown, and the phones disconnected.
+    paired: Mutex<Vec<String>>,
+    disconnected: Mutex<Vec<String>>,
 }
 
 impl Script {
@@ -42,6 +49,9 @@ impl Script {
             calls: Mutex::new(Vec::new()),
             hold_first: None,
             mirrors: Mutex::new(Vec::new()),
+            pairing: None,
+            paired: Mutex::new(Vec::new()),
+            disconnected: Mutex::new(Vec::new()),
         }
     }
 
@@ -76,6 +86,27 @@ impl DeviceSource for Script {
             }
             (self.respond)(index, start_server)
         })
+    }
+
+    fn pair_by_qr(self: Arc<Self>, code: PairingCode) -> MessageFuture {
+        Box::pin(async move {
+            self.paired.lock().expect("paired").push(code.name);
+            match self.pairing.clone() {
+                Some(result) => result,
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn disconnect(self: Arc<Self>, id: String) -> MessageFuture {
+        Box::pin(async move {
+            self.disconnected.lock().expect("disconnected").push(id);
+            Err("Sin red de prueba".to_owned())
+        })
+    }
+
+    fn use_adb(self: Arc<Self>, _path: std::path::PathBuf) -> CheckFuture {
+        Box::pin(async { Err("No es adb".to_owned()) })
     }
 }
 
@@ -247,6 +278,9 @@ fn a_missing_adb_says_how_to_install_it_and_retry_recovers() {
         }
     }));
     app.wait_for(t(Key::AdbNotFound)).unwrap();
+    for offer in [Key::AdbMissingTitle, Key::AdbDownload, Key::AdbChoose] {
+        assert!(app.screen().shows(t(offer)), "{offer:?}");
+    }
     app.press(t(Key::Retry)).unwrap();
     app.wait_for("Pixel 8").unwrap();
 }
@@ -592,4 +626,102 @@ fn a_menu_action_on_a_window_without_a_phone_says_it_did_not_arrive() {
     // The toolbar's message passes.
     app.wait_for_gone(t(Key::MirrorNotSent), Duration::from_secs(5))
         .unwrap();
+}
+
+#[test]
+fn pairing_over_wifi_shows_the_qr_then_adbs_verdict_and_refreshes_the_list() {
+    let mut script = Script::new(|index, start_server| {
+        if index > 0 && start_server {
+            Ok(vec![phone(
+                "10.0.0.3:37123",
+                DeviceStatus::Device,
+                "Pixel 8",
+            )])
+        } else {
+            Ok(Vec::new())
+        }
+    });
+    script.pairing = Some(Ok("Conectado a 10.0.0.3:37123.".to_owned()));
+    let (mut app, source) = start(script);
+    app.wait_for(t(Key::EmptyTitle)).unwrap();
+    assert!(app.screen().shows(t(Key::EmptyHint)));
+    app.press(t(Key::ConnectWifi)).unwrap();
+    app.wait_for(t(Key::WifiIntro)).unwrap();
+    app.press(t(Key::WifiShowQr)).unwrap();
+    app.wait_for("Conectado a 10.0.0.3:37123.").unwrap();
+    app.wait_for("Pixel 8").unwrap();
+    assert!(app.screen().shows("Wi-Fi"));
+    let paired = source.paired.lock().expect("paired").clone();
+    assert_eq!(paired.len(), 1);
+    assert!(paired[0].starts_with("masaya-"));
+}
+
+#[test]
+fn a_pairing_in_progress_shows_the_steps_and_can_be_cancelled() {
+    let (mut app, _) = start(Script::new(|_, _| Ok(Vec::new())));
+    app.wait_for(t(Key::EmptyTitle)).unwrap();
+    app.press(t(Key::ConnectWifi)).unwrap();
+    app.press(t(Key::WifiShowQr)).unwrap();
+    app.wait_for(t(Key::WifiWaiting)).unwrap();
+    assert!(app.screen().shows(t(Key::WifiStep1)));
+    assert!(app.screen().shows(t(Key::WifiStep2)));
+    app.press(t(Key::Cancel)).unwrap();
+    app.wait_for(t(Key::WifiCancelled)).unwrap();
+    assert!(app.screen().shows(t(Key::WifiShowQr)));
+    app.press(t(Key::Close)).unwrap();
+    assert!(wait_until(&mut app, |app| !app
+        .screen()
+        .shows(t(Key::WifiIntro))));
+}
+
+#[test]
+fn a_failed_pairing_says_why_and_offers_the_qr_again() {
+    let mut script = Script::new(|_, _| Ok(Vec::new()));
+    script.pairing = Some(Err("No se encontró el teléfono.".to_owned()));
+    let (mut app, _) = start(script);
+    app.wait_for(t(Key::EmptyTitle)).unwrap();
+    app.press(t(Key::ConnectWifi)).unwrap();
+    app.press(t(Key::WifiShowQr)).unwrap();
+    app.wait_for("No se encontró el teléfono.").unwrap();
+    assert!(app.screen().shows(t(Key::WifiShowQr)));
+}
+
+#[test]
+fn the_menu_opens_the_wifi_panel() {
+    let mut started = start_root(
+        Script::new(|_, _| Ok(vec![pixel()])),
+        Root::of::<TestApp>(),
+        Key::Loading,
+    );
+    let app = &mut started.app;
+    app.wait_for("Pixel 8").unwrap();
+    started.mirrors.request_wifi();
+    app.wait_for(t(Key::WifiIntro)).unwrap();
+}
+
+#[test]
+fn only_wifi_phones_offer_to_disconnect_and_a_failure_says_why() {
+    let (mut app, source) = start(Script::new(|_, _| {
+        Ok(vec![
+            phone("10.0.0.3:37123", DeviceStatus::Device, "Pixel 8"),
+            phone("emulator-5554", DeviceStatus::Device, "Emu"),
+        ])
+    }));
+    app.wait_for("Pixel 8").unwrap();
+    assert!(app.screen().shows("Wi-Fi"));
+    assert!(app.screen().shows(t(Key::ConnectionEmulator)));
+    assert_eq!(
+        app.screen()
+            .texts()
+            .iter()
+            .filter(|text| **text == t(Key::Disconnect))
+            .count(),
+        1
+    );
+    app.press(t(Key::Disconnect)).unwrap();
+    app.wait_for("Sin red de prueba").unwrap();
+    assert_eq!(
+        *source.disconnected.lock().expect("disconnected"),
+        ["10.0.0.3:37123"]
+    );
 }
