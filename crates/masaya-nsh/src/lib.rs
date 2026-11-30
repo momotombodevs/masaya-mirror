@@ -93,7 +93,8 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
             }
         });
     }
-    let language = screens::live_locale(screens::live_settings(settings::SettingsHub::global()));
+    let language =
+        screens::ui::live_locale(screens::ui::live_settings(settings::SettingsHub::global()));
     view()
         .flex_1()
         .bg(move || theme().background)
@@ -105,8 +106,8 @@ pub fn shell(source: Arc<dyn source::DeviceSource>, mirrors: OpenMirrors) -> imp
                 source.clone(),
                 mirroring,
                 wifi_open,
-                move |id, label| {
-                    mirrors.open_or_focus(&id, &label);
+                move |row: &state::DeviceRow| {
+                    mirrors.open_or_focus(&row.id, &row.window_title());
                 },
             )
             .into_element()

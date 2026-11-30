@@ -1,8 +1,9 @@
-//! The settings panel over a mirror window's video (⌘, or the toolbar's gear). Ports
-//! `SettingsPanel.tsx`: the window, image quality, the phone's own options and support. Every
-//! change is saved at once; a change to the video, the audio or the clipboard reconnects the
-//! mirror, as Electron's did, so it applies to the session on screen.
+//! The settings panel over a mirror window's video (⌘, or the toolbar's gear): the window, image
+//! quality, the phone's own options and support. Every change is saved at once; a change to the
+//! video, the audio or the clipboard reconnects the mirror, so it applies to the session on
+//! screen.
 
+use std::fmt::Debug;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,8 +16,10 @@ use nsh_core::prelude::*;
 use crate::choices::{self, QualityPreset};
 use crate::i18n::{Key, t};
 use crate::mirror::codec::hevc_supported;
-use crate::screens::secondary_button;
-use crate::settings::{CaptureAction, Language, RecordingFormat, Settings, SettingsHub};
+use crate::screens::ui;
+use crate::settings::{
+    BoolSetting, CaptureAction, Language, RecordingFormat, Settings, SettingsHub,
+};
 use crate::source::DeviceSource;
 
 const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -28,8 +31,8 @@ pub fn restarts_the_mirror(before: &Settings, after: &Settings) -> bool {
         || before.clipboard_sync != after.clipboard_sync
 }
 
-/// Puts back what Electron's "Reset to defaults" did: the window's options and the video.
-/// Audio, the clipboard and the language stay as the user left them.
+/// "Reset to defaults": the window's options and the video. Audio, the clipboard and the
+/// language stay as the user left them.
 pub fn reset(settings: &mut Settings) {
     let defaults = Settings::default();
     settings.navigation_bar = defaults.navigation_bar;
@@ -40,8 +43,8 @@ pub fn reset(settings: &mut Settings) {
     settings.mirror = defaults.mirror;
 }
 
-/// Saves a change to the settings.
-type Save = Rc<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
+/// Saves a change to the settings, off the engine thread.
+type SettingsWriter = Rc<dyn Fn(Box<dyn FnOnce(&mut Settings) + Send>)>;
 
 /// What the panel needs from its window.
 pub struct PanelContext {
@@ -53,7 +56,7 @@ pub struct PanelContext {
     pub on_close: Rc<dyn Fn()>,
 }
 
-fn saver(restart_mirror: Rc<dyn Fn()>) -> Save {
+fn settings_writer(restart_mirror: Rc<dyn Fn()>) -> SettingsWriter {
     let owner = Owner::current();
     Rc::new(move |change| {
         let restart_mirror = restart_mirror.clone();
@@ -80,7 +83,7 @@ pub fn settings_panel(context: PanelContext) -> impl IntoElement {
         restart_mirror,
         on_close,
     } = context;
-    let save = saver(restart_mirror);
+    let save = settings_writer(restart_mirror);
 
     view()
         .absolute()
@@ -88,24 +91,10 @@ pub fn settings_panel(context: PanelContext) -> impl IntoElement {
         .bg(move || theme().background)
         .role(AccessibilityRole::Group)
         .label(t(Key::SettingsTitle))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_4()
-                .py_3()
-                .border_b_1()
-                .border_b_color(move || theme().border)
-                .child(
-                    text(t(Key::SettingsTitle))
-                        .role(AccessibilityRole::Header)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(16.0))
-                        .text_color(move || theme().foreground),
-                )
-                .child(secondary_button(t(Key::Close), move || on_close())),
-        )
+        .child(ui::panel_header(
+            Key::SettingsTitle,
+            Some(ui::secondary_button(t(Key::Close), move || on_close()).into_element()),
+        ))
         .child(
             scroll().flex_1().child(
                 view()
@@ -121,20 +110,11 @@ pub fn settings_panel(context: PanelContext) -> impl IntoElement {
                     ))
                     .child(support_section(source))
                     .child(
-                        view().flex_row().child(
-                            button()
-                                .on_press(move || save(Box::new(reset)))
-                                .px_4()
-                                .py_2()
-                                .rounded(move || theme().radius)
-                                .border_1()
-                                .border_color(move || theme().destructive)
-                                .active(|s| s.opacity(0.6))
-                                .child(
-                                    text(t(Key::ResetDefaults))
-                                        .text_color(move || theme().destructive),
-                                ),
-                        ),
+                        view()
+                            .flex_row()
+                            .child(ui::destructive_button(t(Key::ResetDefaults), move || {
+                                save(Box::new(reset))
+                            })),
                     ),
             ),
         )
@@ -145,7 +125,7 @@ fn section(title: Key) -> View {
         text(t(title))
             .role(AccessibilityRole::Header)
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(px(13.0))
+            .text_size(px(ui::BODY))
             .text_color(move || theme().muted_foreground),
     )
 }
@@ -163,16 +143,17 @@ fn row(label: Key, hint: Option<Key>, control: AnyElement) -> impl IntoElement {
                 .min_w(px(0.0))
                 .gap(px(2.0))
                 .child(text(t(label)).text_color(move || theme().foreground))
-                .child(when(
-                    move || hint.is_some(),
-                    move || {
-                        text(hint.map(t).unwrap_or_default())
-                            .text_size(px(12.0))
-                            .text_color(move || theme().muted_foreground)
-                    },
-                )),
+                .children(hint.map(|hint| ui::muted(t(hint)).text_size(px(ui::SMALL)))),
         )
         .child(view().flex_shrink_0().child(control))
+}
+
+/// A failure under a section, in the language of the moment it shows.
+fn failure_line(failure: Signal<Option<Key>>) -> impl IntoElement {
+    when(
+        move || failure.with(Option::is_some),
+        move || ui::error_text(move || failure.get().map(t).unwrap_or_default()),
+    )
 }
 
 fn toggle(
@@ -181,6 +162,7 @@ fn toggle(
     disabled: impl Fn() -> bool + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> AnyElement {
+    // The `checked:` and `disabled:` states have no builder methods: classes say them.
     switch()
         .accessibility_label(t(label))
         .checked(checked)
@@ -193,41 +175,44 @@ fn toggle(
 
 fn setting_switch(
     settings: Signal<Settings>,
-    save: Save,
+    save: SettingsWriter,
     label: Key,
     hint: Option<Key>,
-    read: fn(&Settings) -> bool,
-    write: fn(&mut Settings, bool),
+    setting: BoolSetting,
 ) -> impl IntoElement {
     row(
         label,
         hint,
         toggle(
             label,
-            move || settings.with(read),
+            move || settings.with(|settings| setting.is_on(settings)),
             || false,
-            move |on| save(Box::new(move |settings| write(settings, on))),
+            move |on| save(Box::new(move |settings| setting.set(settings, on))),
         ),
     )
 }
 
-fn choice(
+/// A select of one setting: `options` (from the settings, so a value saved by hand can join
+/// them), each shown as `name` says, `read` from and `write` to the settings.
+fn choice<T: Copy + PartialEq + Debug + Send + 'static>(
+    settings: Signal<Settings>,
+    save: SettingsWriter,
     label: Key,
-    items: impl Fn() -> Vec<SelectItem> + 'static,
-    value: impl Fn() -> String + 'static,
-    on_change: impl Fn(&str) + 'static,
+    options: impl Fn(&Settings) -> Vec<T> + 'static,
+    name: fn(T) -> String,
+    read: fn(&Settings) -> T,
+    write: fn(&mut Settings, T),
 ) -> AnyElement {
-    let items = Rc::new(items);
-    let value = Rc::new(value);
-    let chosen = {
-        let (items, value) = (items.clone(), value.clone());
+    let options = Rc::new(options);
+    let id = |option: T| format!("{option:?}");
+    let items = {
+        let options = options.clone();
         move || {
-            let value = value();
-            items()
+            settings
+                .with(|settings| options(settings))
                 .into_iter()
-                .find(|item| *item.value == *value)
-                .map(|item| item.title.to_string())
-                .unwrap_or(value)
+                .map(|option| SelectItem::new(id(option), name(option)))
+                .collect::<Vec<_>>()
         }
     };
     let trigger = view()
@@ -243,23 +228,27 @@ fn choice(
         .border_color(move || theme().border)
         .bg(move || theme().background)
         .child(
-            text(chosen)
+            text(move || settings.with(|settings| name(read(settings))))
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(px(ui::BODY))
                 .text_color(move || theme().foreground),
         )
-        .child(
-            text("⌄")
-                .text_size(px(12.0))
-                .text_color(move || theme().muted_foreground),
-        );
+        .child(ui::icon(ui::CHEVRON_DOWN, 14.0, move || {
+            theme().muted_foreground
+        }));
+    // The popup's item states (`focus:`, `selected:`) have no builder methods: classes say them.
     select()
         .accessibility_label(t(label))
-        .items(move || items())
-        .value(move || SharedString::from(value()))
+        .items(items)
+        .value(move || SharedString::from(settings.with(|settings| id(read(settings)))))
         .on_change(move |value: &Option<SharedString>| {
-            if let Some(value) = value {
-                on_change(value);
+            let picked = settings.with_untracked(|settings| {
+                options(settings)
+                    .into_iter()
+                    .find(|option| Some(id(*option).as_str()) == value.as_deref())
+            });
+            if let Some(picked) = picked {
+                save(Box::new(move |settings| write(settings, picked)));
             }
         })
         .trigger(trigger)
@@ -268,126 +257,82 @@ fn choice(
         .into_element()
 }
 
-fn window_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
-    let capture = {
-        let save = save.clone();
-        choice(
-            Key::SettingCaptureAction,
-            || {
-                vec![
-                    SelectItem::new("preview", t(Key::CapturePreview)),
-                    SelectItem::new("copy", t(Key::CaptureToClipboard)),
-                    SelectItem::new("save", t(Key::CaptureToFile)),
-                ]
-            },
-            move || {
-                settings
-                    .with(|settings| match settings.capture_action {
-                        CaptureAction::Preview => "preview",
-                        CaptureAction::Copy => "copy",
-                        CaptureAction::Save => "save",
-                    })
-                    .to_owned()
-            },
-            move |value| {
-                let action = match value {
-                    "copy" => CaptureAction::Copy,
-                    "save" => CaptureAction::Save,
-                    _ => CaptureAction::Preview,
-                };
-                save(Box::new(move |settings| settings.capture_action = action));
-            },
-        )
-    };
-    let format = {
-        let save = save.clone();
-        choice(
-            Key::SettingRecordingFormat,
-            || {
-                vec![
-                    SelectItem::new("video", t(Key::FormatVideo)),
-                    SelectItem::new("gif", t(Key::FormatGif)),
-                ]
-            },
-            move || {
-                settings
-                    .with(|settings| match settings.recording_format {
-                        RecordingFormat::Video => "video",
-                        RecordingFormat::Gif => "gif",
-                    })
-                    .to_owned()
-            },
-            move |value| {
-                let format = if value == "gif" {
-                    RecordingFormat::Gif
-                } else {
-                    RecordingFormat::Video
-                };
-                save(Box::new(move |settings| settings.recording_format = format));
-            },
-        )
-    };
-    let language = {
-        let save = save.clone();
-        choice(
-            Key::SettingLanguage,
-            || {
-                vec![
-                    SelectItem::new("system", t(Key::LanguageSystem)),
-                    SelectItem::new("es", "Español"),
-                    SelectItem::new("en", "English"),
-                ]
-            },
-            move || {
-                settings
-                    .with(|settings| match settings.language {
-                        Language::System => "system",
-                        Language::Es => "es",
-                        Language::En => "en",
-                    })
-                    .to_owned()
-            },
-            move |value| {
-                let language = match value {
-                    "es" => Language::Es,
-                    "en" => Language::En,
-                    _ => Language::System,
-                };
-                save(Box::new(move |settings| settings.language = language));
-            },
-        )
-    };
+fn window_section(settings: Signal<Settings>, save: SettingsWriter) -> impl IntoElement {
+    let capture = choice(
+        settings,
+        save.clone(),
+        Key::SettingCaptureAction,
+        |_| CaptureAction::ALL.to_vec(),
+        |action| {
+            t(match action {
+                CaptureAction::Preview => Key::CapturePreview,
+                CaptureAction::Copy => Key::CaptureToClipboard,
+                CaptureAction::Save => Key::CaptureToFile,
+            })
+            .to_owned()
+        },
+        |settings| settings.capture_action,
+        |settings, action| settings.capture_action = action,
+    );
+    let format = choice(
+        settings,
+        save.clone(),
+        Key::SettingRecordingFormat,
+        |_| RecordingFormat::ALL.to_vec(),
+        |format| {
+            t(match format {
+                RecordingFormat::Video => Key::FormatVideo,
+                RecordingFormat::Gif => Key::FormatGif,
+            })
+            .to_owned()
+        },
+        |settings| settings.recording_format,
+        |settings, format| settings.recording_format = format,
+    );
+    let language = choice(
+        settings,
+        save.clone(),
+        Key::SettingLanguage,
+        |_| Language::ALL.to_vec(),
+        |language| {
+            match language {
+                Language::System => t(Key::LanguageSystem),
+                Language::Es => "Español",
+                Language::En => "English",
+            }
+            .to_owned()
+        },
+        |settings| settings.language,
+        |settings, language| settings.language = language,
+    );
+    let switch =
+        |label, hint, setting| setting_switch(settings, save.clone(), label, hint, setting);
     section(Key::Window)
-        .child(setting_switch(
-            settings,
-            save.clone(),
+        .child(switch(
             Key::SettingNavigationBar,
             None,
-            |s| s.navigation_bar,
-            |s, on| s.navigation_bar = on,
+            BoolSetting::NavigationBar,
         ))
-        .child(setting_switch(
-            settings,
-            save.clone(),
+        .child(switch(
             Key::SettingAlwaysOnTop,
             None,
-            |s| s.always_on_top,
-            |s, on| s.always_on_top = on,
+            BoolSetting::AlwaysOnTop,
         ))
-        .child(setting_switch(
-            settings,
-            save,
+        .child(switch(
             Key::SettingShowClicks,
             Some(Key::HintShowClicks),
-            |s| s.show_clicks,
-            |s, on| s.show_clicks = on,
+            BoolSetting::ShowClicks,
         ))
         .child(row(Key::SettingCaptureAction, None, capture))
         .child(row(Key::SettingRecordingFormat, None, format))
         .child(row(Key::SettingLanguage, None, language))
 }
 
-fn preset_button(settings: Signal<Settings>, save: Save, preset: QualityPreset) -> AnyElement {
+fn preset_button(
+    settings: Signal<Settings>,
+    save: SettingsWriter,
+    preset: QualityPreset,
+) -> AnyElement {
     let label = t(match preset {
         QualityPreset::Balanced => Key::PresetBalanced,
         QualityPreset::High => Key::PresetHigh,
@@ -428,7 +373,7 @@ fn preset_button(settings: Signal<Settings>, save: Save, preset: QualityPreset) 
         .into_element()
 }
 
-fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
+fn quality_section(settings: Signal<Settings>, save: SettingsWriter) -> impl IntoElement {
     let presets = view()
         .flex_row()
         .gap_2()
@@ -438,81 +383,48 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
                 .map(|preset| preset_button(settings, save.clone(), preset)),
         )
         .into_element();
-    let size = {
-        let save = save.clone();
-        choice(
-            Key::SettingMaxSize,
-            move || {
-                let current = settings.with(|settings| settings.mirror.max_size);
-                choices::with_current(&choices::MAX_SIZES, current)
-                    .into_iter()
-                    .map(|size| SelectItem::new(size.to_string(), choices::size_label(size)))
-                    .collect()
-            },
-            move || settings.with(|settings| settings.mirror.max_size.to_string()),
-            move |value| {
-                if let Ok(size) = value.parse::<u32>() {
-                    save(Box::new(move |settings| settings.mirror.max_size = size));
-                }
-            },
-        )
-    };
-    let bit_rate = {
-        let save = save.clone();
-        choice(
-            Key::SettingBitRate,
-            move || {
-                let current = settings.with(|settings| settings.mirror.video_bit_rate);
-                choices::bit_rates(current)
-                    .into_iter()
-                    .map(|rate| SelectItem::new(rate.to_string(), choices::bit_rate_label(rate)))
-                    .collect()
-            },
-            move || settings.with(|settings| settings.mirror.video_bit_rate.to_string()),
-            move |value| {
-                if let Ok(rate) = value.parse::<u32>() {
-                    save(Box::new(move |settings| {
-                        settings.mirror.video_bit_rate = rate
-                    }));
-                }
-            },
-        )
-    };
+    let size = choice(
+        settings,
+        save.clone(),
+        Key::SettingMaxSize,
+        |settings| choices::with_current(&choices::MAX_SIZES, settings.mirror.max_size),
+        choices::size_label,
+        |settings| settings.mirror.max_size,
+        |settings, size| settings.mirror.max_size = size,
+    );
+    let bit_rate = choice(
+        settings,
+        save.clone(),
+        Key::SettingBitRate,
+        |settings| choices::bit_rates(settings.mirror.video_bit_rate),
+        choices::bit_rate_label,
+        |settings| settings.mirror.video_bit_rate,
+        |settings, rate| settings.mirror.video_bit_rate = rate,
+    );
     let hevc = hevc_supported();
     let codec = choice(
+        settings,
+        save,
         Key::SettingCodec,
-        move || {
-            let mut codecs = vec![SelectItem::new("h264", t(Key::CodecH264))];
+        move |_| {
+            let mut codecs = vec![VideoCodec::H264];
             if hevc {
-                codecs.push(SelectItem::new("h265", t(Key::CodecH265)));
+                codecs.push(VideoCodec::H265);
             }
             codecs
         },
-        move || {
-            settings
-                .with(|settings| match settings.mirror.video_codec {
-                    VideoCodec::H265 => "h265",
-                    _ => "h264",
-                })
-                .to_owned()
+        |codec| {
+            t(match codec {
+                VideoCodec::H264 => Key::CodecH264,
+                VideoCodec::H265 => Key::CodecH265,
+            })
+            .to_owned()
         },
-        move |value| {
-            let codec = if value == "h265" {
-                VideoCodec::H265
-            } else {
-                VideoCodec::H264
-            };
-            save(Box::new(move |settings| {
-                settings.mirror.video_codec = codec
-            }));
-        },
+        |settings| settings.mirror.video_codec,
+        |settings, codec| settings.mirror.video_codec = codec,
     );
     section(Key::SectionQuality)
-        .child(
-            text(t(Key::HintVideoRestarts))
-                .text_size(px(12.0))
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(ui::muted(t(Key::HintVideoRestarts)).text_size(px(ui::SMALL)))
         .child(row(Key::Presets, None, presets))
         .child(row(Key::SettingMaxSize, None, size))
         .child(row(Key::SettingBitRate, None, bit_rate))
@@ -525,12 +437,12 @@ fn quality_section(settings: Signal<Settings>, save: Save) -> impl IntoElement {
 
 fn device_section(
     settings: Signal<Settings>,
-    save: Save,
+    save: SettingsWriter,
     serial: String,
     source: Arc<dyn DeviceSource>,
 ) -> impl IntoElement {
     let phone = signal(None::<DeviceSettings>);
-    let failure = signal(None::<&'static str>);
+    let failure = signal(None::<Key>);
     let owner = Owner::current();
     {
         let (source, serial) = (source.clone(), serial.clone());
@@ -539,7 +451,7 @@ fn device_section(
                 Ok(Ok(read)) => phone.set(Some(read)),
                 Ok(Err(error)) => {
                     log::warn!("settings: phone settings not read: {error}");
-                    failure.set(Some(t(Key::DeviceSettingsReadFailed)));
+                    failure.set(Some(Key::DeviceSettingsReadFailed));
                 }
                 Err(error) => log::error!("settings: the read task failed: {error}"),
             }
@@ -563,7 +475,7 @@ fn device_section(
                     }
                     Ok(Err(error)) => {
                         log::warn!("settings: phone setting not changed: {error}");
-                        failure.set(Some(t(Key::DeviceSettingsWriteFailed)));
+                        failure.set(Some(Key::DeviceSettingsWriteFailed));
                     }
                     Err(error) => log::error!("settings: the write task failed: {error}"),
                 }
@@ -590,22 +502,18 @@ fn device_section(
             ),
         )
     };
+    let switch =
+        |label, hint, setting| setting_switch(settings, save.clone(), label, hint, setting);
     section(Key::Device)
-        .child(setting_switch(
-            settings,
-            save.clone(),
+        .child(switch(
             Key::SettingAudio,
             Some(Key::HintAudio),
-            |s| s.audio,
-            |s, on| s.audio = on,
+            BoolSetting::Audio,
         ))
-        .child(setting_switch(
-            settings,
-            save,
+        .child(switch(
             Key::SettingClipboard,
             None,
-            |s| s.clipboard_sync,
-            |s, on| s.clipboard_sync = on,
+            BoolSetting::ClipboardSync,
         ))
         .child(phone_switch(
             Key::SettingShowTouches,
@@ -617,21 +525,13 @@ fn device_section(
             None,
             DeviceSettingKey::StayAwake,
         ))
-        .child(when(
-            move || failure.with(Option::is_some),
-            move || {
-                text(move || failure.get().unwrap_or_default())
-                    .role(AccessibilityRole::Alert)
-                    .text_size(px(12.0))
-                    .text_color(move || theme().destructive)
-            },
-        ))
+        .child(failure_line(failure))
 }
 
 fn support_section(source: Arc<dyn DeviceSource>) -> impl IntoElement {
     let copied = signal(false);
     let copying = signal(false);
-    let failure = signal(None::<&'static str>);
+    let failure = signal(None::<Key>);
     let owner = Owner::current();
     let copy_report = move || {
         if copying.get_untracked() {
@@ -652,11 +552,11 @@ fn support_section(source: Arc<dyn DeviceSource>) -> impl IntoElement {
                     }
                     Ok(Err(error)) => {
                         log::warn!("diagnostics: the report failed: {error}");
-                        failure.set(Some(t(Key::DiagnosticsCopyFailed)));
+                        failure.set(Some(Key::DiagnosticsCopyFailed));
                     }
                     Err(error) => {
                         log::error!("diagnostics: the report task failed: {error}");
-                        failure.set(Some(t(Key::DiagnosticsCopyFailed)));
+                        failure.set(Some(Key::DiagnosticsCopyFailed));
                     }
                 }
                 copying.set(false);
@@ -669,60 +569,32 @@ fn support_section(source: Arc<dyn DeviceSource>) -> impl IntoElement {
             spawn(async move {
                 let opened = background(async { open_log_folder() }).await;
                 if !matches!(opened, Ok(true)) {
-                    failure.set(Some(t(Key::OpenLogsFailed)));
+                    failure.set(Some(Key::OpenLogsFailed));
                 }
             })
         });
+    };
+    let copy_label = move || {
+        t(if copied.get() {
+            Key::CopiedShort
+        } else {
+            Key::Copy
+        })
     };
     section(Key::SectionSupport)
         .child(row(
             Key::DiagnosticsCopy,
             Some(Key::DiagnosticsHint),
-            action_button(
-                move || {
-                    if copied.get() {
-                        t(Key::CopiedShort)
-                    } else {
-                        t(Key::Copy)
-                    }
-                },
-                move || copying.get() || copied.get(),
-                copy_report,
-            ),
+            ui::secondary_button(copy_label, copy_report)
+                .disabled(move || copying.get() || copied.get())
+                .into_element(),
         ))
         .child(row(
             Key::OpenLogs,
             None,
-            action_button(|| t(Key::Open), || false, open_logs),
+            ui::secondary_button(t(Key::Open), open_logs).into_element(),
         ))
-        .child(when(
-            move || failure.with(Option::is_some),
-            move || {
-                text(move || failure.get().unwrap_or_default())
-                    .role(AccessibilityRole::Alert)
-                    .text_size(px(12.0))
-                    .text_color(move || theme().destructive)
-            },
-        ))
-}
-
-fn action_button(
-    label: impl Fn() -> &'static str + 'static,
-    disabled: impl Fn() -> bool + 'static,
-    on_press: impl Fn() + 'static,
-) -> AnyElement {
-    button()
-        .disabled(disabled)
-        .on_press(on_press)
-        .px_3()
-        .py_1()
-        .rounded(move || theme().radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .active(|s| s.opacity(0.6))
-        .disabled_style(|s| s.opacity(0.5))
-        .child(text(label).text_color(move || theme().foreground))
-        .into_element()
+        .child(failure_line(failure))
 }
 
 fn open_log_folder() -> bool {

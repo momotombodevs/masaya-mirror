@@ -7,29 +7,27 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use masaya_core::Msg;
 use masaya_core::scrcpy::ScrcpySession;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::desktop::WindowLevel;
 use nsh_core::element::desktop::{set_level, toggle_full_screen};
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 use serde_json::json;
 
-use crate::apk;
 use crate::i18n::{self, Key, t};
 use crate::mirror::{actions, sink};
 use crate::reconnect::Reconnect;
 use crate::screens::capture::Captures;
 use crate::screens::controller::{Mirror, Opener};
-use crate::screens::recording::{Recordings, Status};
+use crate::screens::install::Installer;
+use crate::screens::overlays::{StatusLine, reconnecting_overlay};
+use crate::screens::recording::Recordings;
 use crate::screens::settings::{PanelContext, settings_panel};
 use crate::screens::toolbar::{Busy, ToolbarAction, mirror_toolbar, navigation_bar};
-use crate::screens::{live_locale, live_settings};
+use crate::screens::ui::{self, Problem};
 use crate::settings::SettingsHub;
 use crate::source::{AdbSource, DeviceSource};
 use crate::state::{MirrorKind, MirrorView};
-use crate::status::{STATUS_TIMEOUT, StatusMessage};
 use crate::windows::{OpenMirrors, WindowEvent};
 
 /// The phone a mirror window shows.
@@ -77,15 +75,14 @@ pub fn mirror_screen(
     mirrors: OpenMirrors,
     generation: u64,
 ) -> impl IntoElement {
-    let installer = source.clone();
-    let panel_source = source.clone();
-    let opener: Opener<ScrcpySession> = Rc::new(move |serial| source.clone().start_mirror(serial));
+    let opener: Opener<ScrcpySession> = {
+        let source = source.clone();
+        Rc::new(move |serial| source.clone().start_mirror(serial))
+    };
     let mirror = Mirror::new(opener, serial.clone(), &label, Reconnect::default());
     let state = mirror.state();
     mirror.start();
-    let restart = mirror.clone();
 
-    let events = mirrors.listen(&serial, generation);
     let on_close: Rc<dyn Fn()> = {
         let (mirrors, serial) = (mirrors.clone(), serial.clone());
         Rc::new(move || mirrors.close_window(&serial, generation))
@@ -97,22 +94,12 @@ pub fn mirror_screen(
         let (mirrors, serial) = (mirrors.clone(), serial.clone());
         effect(move || mirrors.set_running(&serial, generation, kind.get() == MirrorKind::Running));
     }
-    // Running and reconnecting share one branch: the video's view stays, on its last frame.
-    let branch = computed(move || {
-        let kind = kind.get();
-        if kind.shows_video() {
-            MirrorKind::Running
-        } else {
-            kind
-        }
-    });
-    let video_label = i18n::mirror_label(&label);
+    let running_now = computed(move || kind.get() == MirrorKind::Running);
 
-    let settings = live_settings(SettingsHub::global());
-    let language = live_locale(settings);
-    // In full screen only the phone shows: no toolbar, no navigation bar (as Electron's).
+    let settings = ui::live_settings(SettingsHub::global());
+    let language = ui::live_locale(settings);
+    // In full screen only the phone shows: no toolbar, no navigation bar.
     let full_screen = signal(false);
-    // Always on top floats this window above the others; every window follows the setting.
     let always_on_top = computed(move || settings.with(|settings| settings.always_on_top));
     effect(move || {
         set_level(if always_on_top.get() {
@@ -121,42 +108,28 @@ pub fn mirror_screen(
             WindowLevel::Normal
         });
     });
-    let show_clicks = computed(move || settings.with(|settings| settings.show_clicks));
-    let running_now = computed(move || kind.get() == MirrorKind::Running);
-    let status = signal(StatusMessage::default());
-    // Tasks are started from buttons and events whose branch goes when the state changes: they
-    // run under the screen's owner, so they live as long as the screen.
-    let owner = Owner::current();
-    // A passing message in the toolbar (and for the screen reader), gone after a while unless
-    // another replaced it.
-    let show_status = move |message: &str| {
-        announce_for_accessibility(message.to_owned());
-        let mut token = 0;
-        status.update(|status| token = status.show(message));
-        owner.run(|| {
-            spawn(async move {
-                timer(STATUS_TIMEOUT).await;
-                status.update(|status| {
-                    status.expire(token);
-                });
-            })
-        });
+
+    let status = StatusLine::new();
+    let captures = Captures::new(status);
+    let recordings = Recordings::new(status);
+    {
+        let recordings = recordings.clone();
+        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
+    }
+    let installer = Installer::new(source.clone(), serial.clone(), status);
+    let busy = {
+        let (installing, recording) = (installer.installing(), recordings.is_recording());
+        computed(move || Busy {
+            installing: installing.get(),
+            recording: recording.get(),
+        })
     };
-    let hold_status = move |message: &str| {
-        announce_for_accessibility(message.to_owned());
-        status.update(|status| {
-            status.show(message);
-        });
-    };
-    let captures = Captures::new(Rc::new(show_status));
-    let previewing = captures.previewing();
     let settings_open = signal(false);
-    let video_takes_input = computed(move || !previewing.get() && !settings_open.get());
+    let previewing = captures.previewing();
     {
         // With the video showing (or frozen while reconnecting), its view has the keyboard and
         // Escape goes to the phone; the check keeps Escape from closing the window if NSH's
-        // root has it then. A screenshot's preview takes the keyboard from the video, and
-        // Escape closes it.
+        // root has it then. What is over the video takes Escape first.
         let (on_close, captures) = (on_close.clone(), captures.clone());
         on_key("escape", move |_| {
             if settings_open.get_untracked() {
@@ -168,104 +141,40 @@ pub fn mirror_screen(
             }
         });
     }
-    let recordings = Recordings::new(Status {
-        show: Rc::new(show_status),
-        hold: Rc::new(hold_status),
-        clear: Rc::new(move || status.update(StatusMessage::clear)),
-    });
-    {
-        let recordings = recordings.clone();
-        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
-    }
-    let recording = recordings.is_recording();
-    let installing = signal(false);
-    let busy = computed(move || Busy {
-        installing: installing.get(),
-        recording: recording.get(),
-    });
-    let install: Rc<dyn Fn(PathBuf)> = {
-        let serial = serial.clone();
-        Rc::new(move |path: PathBuf| {
-            if installing.get_untracked() {
-                return;
+
+    let on_action: Rc<dyn Fn(ToolbarAction)> = {
+        let (captures, installer) = (captures.clone(), installer.clone());
+        Rc::new(move |action| match action {
+            ToolbarAction::Phone(action) => {
+                // The same ordered channel as the video's input: a press never overtakes a touch.
+                let sent = state
+                    .with_untracked(MirrorView::key)
+                    .ok_or(actions::NotSent)
+                    .and_then(|key| actions::send(sink::registry(), &key, action));
+                if sent.is_err() {
+                    log::warn!("mirror: {action:?} not sent, no session");
+                    status.show(t(Key::MirrorNotSent));
+                }
             }
-            if let Err(refused) = apk::check(&path) {
-                show_status(t(refused.message()));
-                return;
+            ToolbarAction::FullScreen => toggle_full_screen(),
+            ToolbarAction::InstallApk => installer.pick(),
+            ToolbarAction::Capture => {
+                if let Some(key) = state.with_untracked(MirrorView::key) {
+                    let then = settings.with_untracked(|settings| settings.capture_action);
+                    captures.take(key, then);
+                }
             }
-            installing.set(true);
-            hold_status(t(Key::ApkInstalling));
-            let task = installer.clone().install_apk(serial.clone(), path);
-            owner.run(|| {
-                spawn(async move {
-                    let message = match background(task).await {
-                        Ok(Ok(())) => t(Key::ApkInstalled).to_owned(),
-                        Ok(Err(message)) => message,
-                        Err(error) => {
-                            log::error!("apk install task failed: {error}");
-                            Msg::InstallFailed.text(i18n::locale())
-                        }
-                    };
-                    installing.set(false);
-                    show_status(&message);
-                })
-            });
+            ToolbarAction::Record => {
+                let format = settings.with_untracked(|settings| settings.recording_format);
+                recordings.toggle(state.with_untracked(MirrorView::key), format);
+            }
+            ToolbarAction::Settings => settings_open.set(true),
         })
     };
-    let pick_apk = {
-        let install = install.clone();
-        move || {
-            let install = install.clone();
-            owner.run(|| {
-                spawn(async move {
-                    let dialog = OpenDialog::files()
-                        .filter(FileFilter::new("APK", ["apk"]))
-                        .title(t(Key::ToolbarInstallApk))
-                        .button_label(t(Key::ToolbarInstallApk));
-                    match pick_paths(dialog).await {
-                        Ok(Some(paths)) => {
-                            if let Some(path) = paths.into_iter().next() {
-                                install(path);
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(error) => log::warn!("apk: the open dialog did not show: {error}"),
-                    }
-                })
-            });
-        }
-    };
-    let overlay = captures.overlay();
-    let on_action: Rc<dyn Fn(ToolbarAction)> = Rc::new(move |action| match action {
-        ToolbarAction::Phone(action) => {
-            // The same ordered channel as the video's input: a press never overtakes a touch.
-            let sent = state
-                .with_untracked(MirrorView::key)
-                .ok_or(actions::NotSent)
-                .and_then(|key| actions::send(sink::registry(), &key, action));
-            if sent.is_err() {
-                log::warn!("mirror: {action:?} not sent, no session");
-                show_status(t(Key::MirrorNotSent));
-            }
-        }
-        ToolbarAction::FullScreen => toggle_full_screen(),
-        ToolbarAction::InstallApk => pick_apk(),
-        ToolbarAction::Capture => {
-            if let Some(key) = state.with_untracked(MirrorView::key) {
-                let then = settings.with_untracked(|settings| settings.capture_action);
-                captures.take(key, then);
-            }
-        }
-        ToolbarAction::Record => {
-            let format = settings.with_untracked(|settings| settings.recording_format);
-            recordings.toggle(state.with_untracked(MirrorView::key), format);
-        }
-        ToolbarAction::Settings => settings_open.set(true),
-    });
     {
         // The menu's actions on this window's phone go where the toolbar's do.
         let on_action = on_action.clone();
-        let mut events = events;
+        let mut events = mirrors.listen(&serial, generation);
         spawn(async move {
             while let Some(event) = events.recv().await {
                 match event {
@@ -279,12 +188,20 @@ pub fn mirror_screen(
         });
     }
 
+    let stage = Stage {
+        mirror: mirror.clone(),
+        state,
+        video_label: i18n::mirror_label(&label),
+        show_clicks: computed(move || settings.with(|settings| settings.show_clicks)),
+        video_takes_input: computed(move || !previewing.get() && !settings_open.get()),
+        installer,
+        on_close,
+    };
     view()
         .flex_1()
         .bg(move || theme().background)
         .child({
             let on_action = on_action.clone();
-            let label = label.clone();
             dynamic(move || {
                 language.get();
                 if full_screen.get() {
@@ -296,98 +213,8 @@ pub fn mirror_screen(
         .child(
             view()
                 .flex_1()
-                .child(status_pill(status))
-                .child(dynamic(move || {
-                    let branch = branch.get();
-                    // The video's own view is never rebuilt: only the screens around it follow the
-                    // language.
-                    if !branch.shows_video() {
-                        language.get();
-                    }
-                    match branch {
-                        MirrorKind::Starting => centered()
-                            .child(muted(t(Key::MirrorStarting)))
-                            .into_element(),
-                        MirrorKind::Failed => {
-                            let mirror = mirror.clone();
-                            problem(
-                                state,
-                                Problem {
-                                    title: t(Key::MirrorFailed),
-                                    hint: None,
-                                    action: t(Key::Retry),
-                                    // Nothing else says it: the alert does.
-                                    alert: true,
-                                },
-                                move || mirror.start(),
-                                on_close.clone(),
-                            )
-                            .into_element()
-                        }
-                        MirrorKind::GaveUp => {
-                            let mirror = mirror.clone();
-                            problem(
-                                state,
-                                Problem {
-                                    title: t(Key::MirrorReconnectFailed),
-                                    hint: Some(t(Key::MirrorGaveUpHint)),
-                                    action: t(Key::Retry),
-                                    // The controller announces it, with the phone's name.
-                                    alert: false,
-                                },
-                                move || mirror.reconnect_again(),
-                                on_close.clone(),
-                            )
-                            .into_element()
-                        }
-                        MirrorKind::Running | MirrorKind::Reconnecting => {
-                            let attach = mirror.clone();
-                            let on_close = on_close.clone();
-                            let install = install.clone();
-                            view()
-                                .flex_1()
-                                .child(
-                                    native(MIRROR_COMPONENT)
-                                        .prop("session", move || json!(state.with(MirrorView::key)))
-                                        .prop("showClicks", move || json!(show_clicks.get()))
-                                        .prop("inputEnabled", move || {
-                                            json!(video_takes_input.get())
-                                        })
-                                        // Reactive: NSH's environment updates it when the system's
-                                        // Reduce Motion changes.
-                                        .prop("reduceMotion", move || json!(reduce_motion()))
-                                        .on_native_event(move |event: &NativeEvent| {
-                                            match &*event.name {
-                                                "attached" => {
-                                                    if let Some(key) =
-                                                        event.data["session"].as_str()
-                                                    {
-                                                        attach.attached(key);
-                                                    }
-                                                }
-                                                "fileDropped" => {
-                                                    if let Some(path) = event.data["path"].as_str()
-                                                    {
-                                                        install(PathBuf::from(path));
-                                                    }
-                                                }
-                                                _ => {}
-                                            }
-                                        })
-                                        .role(AccessibilityRole::Group)
-                                        .label(video_label.clone())
-                                        .hint(t(Key::MirrorVideoHint))
-                                        .flex_1()
-                                        .bg(black()),
-                                )
-                                .child(when(
-                                    move || kind.get() == MirrorKind::Reconnecting,
-                                    move || reconnecting_overlay(state, on_close.clone()),
-                                ))
-                                .into_element()
-                        }
-                    }
-                })),
+                .child(status.pill())
+                .child(stage.view(language)),
         )
         .child(dynamic(move || {
             language.get();
@@ -396,16 +223,16 @@ pub fn mirror_screen(
             }
             navigation_bar(running_now, on_action.clone()).into_element()
         }))
-        .child(overlay)
+        .child(captures.overlay())
         .child(dynamic(move || {
             if !settings_open.get() {
                 return view().into_element();
             }
             language.get();
-            let restart = restart.clone();
+            let restart = mirror.clone();
             settings_panel(PanelContext {
                 serial: serial.clone(),
-                source: panel_source.clone(),
+                source: source.clone(),
                 settings,
                 restart_mirror: Rc::new(move || restart.start()),
                 on_close: Rc::new(move || settings_open.set(false)),
@@ -414,170 +241,128 @@ pub fn mirror_screen(
         }))
 }
 
-/// The passing message (saved, copied, installing…) in a pill at the top of the stage, over the
-/// video: it shows at any window width, where the toolbar's buttons leave no room.
-fn status_pill(status: Signal<StatusMessage>) -> impl IntoElement {
-    let message = move || status.with(StatusMessage::text);
-    view()
-        .absolute()
-        .top(px(8.0))
-        .left(px(0.0))
-        .right(px(0.0))
-        .items_center()
-        .z_index(10)
-        .child(when(
-            move || !message().is_empty(),
-            move || {
-                view()
-                    .max_w(relative(0.9))
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(move || theme().popover)
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .child(
-                        text(message)
-                            .role(AccessibilityRole::Text)
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(move || theme().popover_foreground),
-                    )
-            },
-        ))
-}
-
-/// Over the video's last frame while the stream comes back: what happened, which attempt runs,
-/// and a way to close the window instead of waiting.
-fn reconnecting_overlay(state: Signal<MirrorView>, on_close: Rc<dyn Fn()>) -> impl IntoElement {
-    view()
-        .absolute()
-        .inset_0()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .p_6()
-        .bg(rgba(0x0000_0099))
-        .role(AccessibilityRole::Group)
-        .label(t(Key::MirrorReconnecting))
-        .child(
-            text(t(Key::MirrorReconnecting))
-                .text_center()
-                .text_color(white()),
-        )
-        .child(
-            text(move || {
-                state.with(|view| match view {
-                    MirrorView::Reconnecting { attempt, max } => {
-                        i18n::reconnect_attempt(*attempt, *max)
-                    }
-                    _ => String::new(),
-                })
-            })
-            .text_center()
-            .text_size(px(12.0))
-            .text_color(white()),
-        )
-        .child(
-            button()
-                .on_press(move || on_close())
-                .px_4()
-                .py_2()
-                .rounded(move || theme().radius)
-                .border_1()
-                .border_color(white())
-                .active(|s| s.opacity(0.6))
-                .child(text(t(Key::Close)).text_color(white())),
-        )
-}
-
-fn centered() -> View {
-    view()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap_3()
-        .p_6()
-}
-
-fn muted(copy: &'static str) -> Text {
-    text(copy)
-        .text_center()
-        .text_color(move || theme().muted_foreground)
-}
-
-/// The words of a failure or an end.
-struct Problem {
-    title: &'static str,
-    /// What to do about it, under adb's or the stream's detail.
-    hint: Option<&'static str>,
-    /// The main action: try again.
-    action: &'static str,
-    /// Screen readers hear it as an alert (when nothing announces it already).
-    alert: bool,
-}
-
-/// A failure or an end: what happened, adb's or the stream's detail, what to do, how to try
-/// again, and a way to close the window.
-fn problem(
+/// What fills the window between the bars: the video, or what stands in for it.
+struct Stage {
+    mirror: Rc<Mirror>,
     state: Signal<MirrorView>,
-    words: Problem,
-    on_press: impl Fn() + 'static,
+    video_label: String,
+    show_clicks: Memo<bool>,
+    /// Nothing over the video takes the keyboard (a preview, the settings).
+    video_takes_input: Memo<bool>,
+    installer: Installer,
     on_close: Rc<dyn Fn()>,
-) -> impl IntoElement {
-    let Problem {
-        title,
-        hint,
-        action,
-        alert,
-    } = words;
-    let mut screen = centered();
-    if alert {
-        screen = screen.role(AccessibilityRole::Alert);
+}
+
+impl Stage {
+    fn view(self, language: Memo<i18n::Locale>) -> impl IntoElement {
+        let state = self.state;
+        let kind = computed(move || state.with(MirrorView::kind));
+        // Running and reconnecting share one branch: the video's view stays, on its last frame.
+        let branch = computed(move || {
+            let kind = kind.get();
+            if kind.shows_video() {
+                MirrorKind::Running
+            } else {
+                kind
+            }
+        });
+        dynamic(move || {
+            let branch = branch.get();
+            // The video's own view is never rebuilt: only the screens around it follow the
+            // language.
+            if !branch.shows_video() {
+                language.get();
+            }
+            match branch {
+                MirrorKind::Starting => ui::centered()
+                    .child(ui::muted(t(Key::MirrorStarting)))
+                    .into_element(),
+                MirrorKind::Failed => {
+                    let mirror = self.mirror.clone();
+                    // Nothing else says it: the alert does.
+                    self.problem(Key::MirrorFailed, None, true, move || mirror.start())
+                        .into_element()
+                }
+                MirrorKind::GaveUp => {
+                    let mirror = self.mirror.clone();
+                    // The controller announces it, with the phone's name.
+                    self.problem(
+                        Key::MirrorReconnectFailed,
+                        Some(Key::MirrorGaveUpHint),
+                        false,
+                        move || mirror.reconnect_again(),
+                    )
+                    .into_element()
+                }
+                MirrorKind::Running | MirrorKind::Reconnecting => self.video(kind).into_element(),
+            }
+        })
     }
-    screen
-        .child(
-            text(title)
-                .text_center()
-                .text_color(move || theme().destructive),
-        )
-        .child(when(
-            move || state.with(|view| !view.detail().is_empty()),
-            move || {
-                text(move || state.with(MirrorView::detail))
-                    .text_center()
-                    .text_size(px(12.0))
-                    .text_color(move || theme().muted_foreground)
-            },
-        ))
-        .child(when(
-            move || hint.is_some(),
-            move || muted(hint.unwrap_or_default()),
-        ))
-        .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .child(
-                    button()
-                        .on_press(on_press)
-                        .px_4()
-                        .py_2()
-                        .rounded(move || theme().radius)
-                        .bg(move || theme().primary)
-                        .active(|s| s.opacity(0.6))
-                        .child(text(action).text_color(move || theme().primary_foreground)),
-                )
-                .child(
-                    button()
-                        .on_press(move || on_close())
-                        .px_4()
-                        .py_2()
-                        .rounded(move || theme().radius)
-                        .border_1()
-                        .border_color(move || theme().border)
-                        .active(|s| s.opacity(0.6))
-                        .child(text(t(Key::Close)).text_color(move || theme().foreground)),
-                ),
-        )
+
+    /// A failure or an end: what happened, adb's or the stream's detail, what to do, how to try
+    /// again, and a way to close the window.
+    fn problem(
+        &self,
+        title: Key,
+        hint: Option<Key>,
+        alert: bool,
+        retry: impl Fn() + 'static,
+    ) -> View {
+        let state = self.state;
+        let on_close = self.on_close.clone();
+        ui::problem(Problem {
+            title,
+            detail: computed(move || state.with(MirrorView::detail)),
+            hint,
+            alert,
+            actions: vec![
+                ui::primary_button(t(Key::Retry), retry).into_element(),
+                ui::secondary_button(t(Key::Close), move || on_close()).into_element(),
+            ],
+        })
+    }
+
+    fn video(&self, kind: Memo<MirrorKind>) -> View {
+        let Self {
+            state,
+            show_clicks,
+            video_takes_input,
+            ..
+        } = *self;
+        let (attach, installer) = (self.mirror.clone(), self.installer.clone());
+        let on_close = self.on_close.clone();
+        view()
+            .flex_1()
+            .child(
+                native(MIRROR_COMPONENT)
+                    .prop("session", move || json!(state.with(MirrorView::key)))
+                    .prop("showClicks", move || json!(show_clicks.get()))
+                    .prop("inputEnabled", move || json!(video_takes_input.get()))
+                    // Reactive: NSH's environment updates it when the system's Reduce Motion
+                    // changes.
+                    .prop("reduceMotion", move || json!(reduce_motion()))
+                    .on_native_event(move |event: &NativeEvent| match &*event.name {
+                        "attached" => {
+                            if let Some(key) = event.data["session"].as_str() {
+                                attach.attached(key);
+                            }
+                        }
+                        "fileDropped" => {
+                            if let Some(path) = event.data["path"].as_str() {
+                                installer.install(PathBuf::from(path));
+                            }
+                        }
+                        _ => {}
+                    })
+                    .role(AccessibilityRole::Group)
+                    .label(self.video_label.clone())
+                    .hint(t(Key::MirrorVideoHint))
+                    .flex_1()
+                    .bg(black()),
+            )
+            .child(when(
+                move || kind.get() == MirrorKind::Reconnecting,
+                move || reconnecting_overlay(state, on_close.clone()),
+            ))
+    }
 }

@@ -251,12 +251,12 @@ impl DevicesView {
     }
 
     /// Which of the four states it is, so a change of rows alone keeps the screen in place.
-    pub fn kind(&self) -> ViewKind {
+    pub fn kind(&self) -> DevicesKind {
         match self {
-            Self::Loading => ViewKind::Loading,
-            Self::Empty => ViewKind::Empty,
-            Self::Error(_) => ViewKind::Error,
-            Self::Ready(_) => ViewKind::Ready,
+            Self::Loading => DevicesKind::Loading,
+            Self::Empty => DevicesKind::Empty,
+            Self::Error(_) => DevicesKind::Error,
+            Self::Ready(_) => DevicesKind::Ready,
         }
     }
 
@@ -281,7 +281,7 @@ impl DevicesView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ViewKind {
+pub enum DevicesKind {
     Loading,
     Empty,
     Error,
@@ -462,7 +462,7 @@ mod tests {
         model.apply(Ok(Vec::new()));
         assert_eq!(model.view, DevicesView::Empty);
         model.apply(Ok(vec![online("x")]));
-        assert_eq!(model.view.kind(), ViewKind::Ready);
+        assert_eq!(model.view.kind(), DevicesKind::Ready);
         assert_eq!(model.view.rows().len(), 1);
 
         let mut first = DevicesModel::default();
@@ -479,17 +479,17 @@ mod tests {
         model.apply(Ok(vec![online("x")]));
         model.apply(Err(LoadError::other("boom")));
         model.apply(Err(LoadError::other("boom")));
-        assert_eq!(model.view.kind(), ViewKind::Ready);
+        assert_eq!(model.view.kind(), DevicesKind::Ready);
         model.apply(Ok(vec![online("x")]));
         model.apply(Err(LoadError::other("boom")));
         model.apply(Err(LoadError::other("boom")));
         assert_eq!(
             model.view.kind(),
-            ViewKind::Ready,
+            DevicesKind::Ready,
             "a success resets the count"
         );
         model.apply(Err(LoadError::other("boom")));
-        assert_eq!(model.view.kind(), ViewKind::Error);
+        assert_eq!(model.view.kind(), DevicesKind::Error);
     }
 
     #[test]

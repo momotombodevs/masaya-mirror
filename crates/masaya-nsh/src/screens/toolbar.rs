@@ -1,20 +1,18 @@
-//! The mirror window's toolbar (the phone's name and the device
-//! buttons) and the navigation bar under the screen (Back, Home, Recents). Ports
-//! `MirrorToolbar.tsx` and `NavigationBar.tsx` without the buttons of features still to come:
-//! there are no buttons that do nothing.
+//! The mirror window's toolbar (the phone's name and the device buttons) and the navigation bar
+//! under the screen (Back, Home, Recents).
 //!
 //! The bars only say what was pressed ([`ToolbarAction`]); the screen sends it to the phone.
 
 use std::rc::Rc;
 
 use nsh_base::{button, theme};
-use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use crate::i18n::{Key, t};
 use crate::layout::{NAVIGATION_BAR_HEIGHT, TOOLBAR_HEIGHT};
 use crate::menu::{Command, shortcut_of};
 use crate::mirror::actions::{DeviceKey, PhoneAction};
+use crate::screens::ui;
 
 /// What a button of the bars asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +38,7 @@ pub struct Busy {
     pub recording: bool,
 }
 
-/// The icons, ported from the Electron app's `icons.tsx`: 24×24 strokes in the text's color.
+/// The icons: 24×24 strokes in the text's color.
 mod icons {
     pub const VOLUME_UP: &str = r#"<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>"#;
     pub const VOLUME_DOWN: &str =
@@ -54,23 +52,8 @@ mod icons {
     pub const RECENTS: &str = r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#;
     pub const CAPTURE: &str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#;
     pub const RECORD: &str = r#"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>"#;
-    pub const RECORDING: &str = r##"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="#ef4444" stroke="#ef4444"/>"##;
     pub const SETTINGS: &str = r#"<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>"#;
     pub const INSTALL_APK: &str = r#"<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>"#;
-}
-
-/// The SVG document of an icon made of `shapes`.
-fn icon_markup(shapes: &str) -> String {
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{shapes}</svg>"#
-    )
-}
-
-fn icon(shapes: &'static str) -> impl IntoElement {
-    svg(ImageSrc::svg_markup(&icon_markup(shapes)))
-        .w(px(18.0))
-        .h(px(18.0))
-        .text_color(move || theme().foreground)
 }
 
 /// Below this width the toolbar leaves the phone's name out: the window's title shows it.
@@ -107,7 +90,7 @@ fn bubble(words: String) -> AnyElement {
         .border_color(move || theme().border)
         .child(
             text(words)
-                .text_size(px(12.0))
+                .text_size(px(ui::SMALL))
                 .text_color(move || theme().popover_foreground),
         )
         .into_element()
@@ -125,7 +108,8 @@ fn icon_button(
     toggle_button(label, shapes, false, enabled, action, on_action)
 }
 
-/// [`icon_button`] that is on while `selected`, as screen readers say.
+/// [`icon_button`] that is on while `selected`, as screen readers say, and drawn in the
+/// destructive color then (a recording runs).
 fn toggle_button(
     label: Key,
     shapes: &'static str,
@@ -153,7 +137,13 @@ fn toggle_button(
                 .hover(|s| s.bg(theme().accent))
                 .active(|s| s.opacity(0.6))
                 .disabled_style(|s| s.opacity(0.35))
-                .child(icon(shapes)),
+                .child(ui::icon(shapes, 18.0, move || {
+                    if selected {
+                        theme().destructive
+                    } else {
+                        theme().foreground
+                    }
+                })),
         )
 }
 
@@ -259,14 +249,14 @@ pub fn mirror_toolbar(
                     let on_action = on_action.clone();
                     let recording = computed(move || busy.get().recording);
                     dynamic(move || {
-                        let (label, shapes) = if recording.get() {
-                            (Key::ToolbarStopRecording, icons::RECORDING)
+                        let label = if recording.get() {
+                            Key::ToolbarStopRecording
                         } else {
-                            (Key::Record, icons::RECORD)
+                            Key::Record
                         };
                         toggle_button(
                             label,
-                            shapes,
+                            icons::RECORD,
                             recording.get(),
                             enabled,
                             ToolbarAction::Record,
@@ -366,29 +356,5 @@ mod tests {
             "Capturar pantalla  ⇧⌘S"
         );
         assert_eq!(tooltip_text("Grabar", ToolbarAction::Record), "Grabar  ⇧⌘R");
-    }
-
-    #[test]
-    fn icons_are_whole_svg_documents_drawn_in_the_text_color() {
-        for shapes in [
-            icons::VOLUME_UP,
-            icons::VOLUME_DOWN,
-            icons::POWER,
-            icons::ROTATE,
-            icons::FULL_SCREEN,
-            icons::BACK,
-            icons::HOME,
-            icons::RECENTS,
-            icons::CAPTURE,
-            icons::RECORD,
-            icons::RECORDING,
-            icons::INSTALL_APK,
-            icons::SETTINGS,
-        ] {
-            let markup = icon_markup(shapes);
-            assert!(markup.starts_with("<svg ") && markup.ends_with("</svg>"));
-            assert!(markup.contains(r#"stroke="currentColor""#));
-            assert!(markup.contains(r#"viewBox="0 0 24 24""#));
-        }
     }
 }
