@@ -10,13 +10,13 @@ use std::time::Duration;
 use crate::diagnostics::Report;
 use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
 use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice, DeviceSettingKey, DeviceSettings};
-use masaya_core::scrcpy::options::SERVER_VERSION;
+use masaya_core::scrcpy::options::{SERVER_VERSION, Scid};
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
 use masaya_core::{AdbError, Locale, Msg};
 
 use crate::i18n;
 use crate::mirror::codec::hevc_supported;
-use crate::mirror::server;
+use crate::mirror::{leftovers, server};
 use crate::settings::{Settings, SettingsHub};
 
 /// `adb start-server` can take a while the first time; it also tells early when adb is missing.
@@ -203,15 +203,18 @@ impl DeviceSource for AdbSource {
                 .map_err(|path| Msg::ScrcpyMissing(&path.to_string_lossy()).text(locale))?;
             // Read at each start, so a changed setting applies to the next mirror.
             let options = self.settings.with_settings(mirror_options);
-            ScrcpySession::start(
-                &AdbServer::default(),
-                &serial,
-                &jar,
-                &options,
-                StartConfig::default(),
-            )
-            .await
-            .map_err(|error| error.user_message(locale))
+            let adb = AdbServer::default();
+            let scid = Scid::random();
+            let starting = leftovers::begin(&adb, &serial, scid).await;
+            let config = StartConfig {
+                scid: Some(scid),
+                ..StartConfig::default()
+            };
+            let session = ScrcpySession::start(&adb, &serial, &jar, &options, config)
+                .await
+                .map_err(|error| error.user_message(locale))?;
+            starting.keep();
+            Ok(session)
         })
     }
 

@@ -6,6 +6,7 @@ pub mod audio;
 pub mod codec;
 pub mod control;
 pub mod gop;
+pub mod leftovers;
 pub mod pump;
 pub mod server;
 pub mod sink;

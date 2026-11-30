@@ -106,7 +106,7 @@ impl Session for ScrcpySession {
     fn close(self) {
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(self.shutdown());
+                runtime.spawn(crate::mirror::leftovers::shutdown(self));
             }
             Err(_) => drop(self),
         }
