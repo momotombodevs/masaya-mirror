@@ -1,7 +1,7 @@
 name: Release
 
-# Manual only. Builds Masaya.app and its DMG with scripts/bundle-macos.sh. With the six signing
-# secrets of the `release` environment (docs/RELEASING.md) both are signed with the Developer ID and
+# Manual only. Builds Masaya.app and its DMG with scripts/bundle-macos.sh. With the five signing
+# secrets (docs/RELEASING.md) both are signed with the Developer ID and
 # notarized; with none, the app is signed ad hoc, for testing only.
 on:
   workflow_dispatch:
@@ -51,20 +51,19 @@ jobs:
         run: |
           sh scripts/setup-scrcpy.sh
           cargo build --release --locked -p masaya-nsh
-      # All six secrets sign and notarize; none signs ad hoc; only some is a mistake, and fails.
+      # All five secrets sign and notarize; none signs ad hoc; only some is a mistake, and fails.
       - id: signing
         name: Import the Developer ID certificate and the notary credentials
         env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           present=0
           missing=""
-          for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_SIGNING_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
             if [ -n "$(printenv "$name")" ]; then
               present=$((present + 1))
             else
@@ -86,18 +85,25 @@ jobs:
           security create-keychain -p "$keychain_password" "$keychain"
           security set-keychain-settings -lut 1800 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
-          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$certificate"
-          security import "$certificate" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          printf '%s' "$MAC_CSC_LINK" | base64 --decode > "$certificate" ||
+            { echo "::error::MAC_CSC_LINK must be the .p12 in base64."; exit 1; }
+          security import "$certificate" -k "$keychain" -P "$MAC_CSC_KEY_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
           security list-keychains -d user -s "$keychain" "${HOME}/Library/Keychains/login.keychain-db"
-          security find-identity -v -p codesigning "$keychain"
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            sed -n "s/.*\"\(Developer ID Application: .*(${APPLE_TEAM_ID})\)\"$/\1/p" | head -n 1)"
+          if [ -z "$identity" ]; then
+            echo "::error::MAC_CSC_LINK holds no Developer ID Application certificate of team APPLE_TEAM_ID."
+            exit 1
+          fi
+          echo "identity=${identity}" >> "$GITHUB_OUTPUT"
           xcrun notarytool store-credentials masaya-notary --keychain "$keychain" \
-            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Bundle, sign and package
         env:
           SIGNED: ${{ steps.signing.outputs.signed }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NOTARY_PROFILE: masaya-notary
           NOTARY_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
