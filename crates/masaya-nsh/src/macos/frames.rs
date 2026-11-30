@@ -20,6 +20,7 @@ use objc2_video_toolbox::{
 };
 
 use super::sample::{SampleError, check, format_description, pts_time, sample_buffer};
+use crate::media::fit_within;
 use crate::mirror::h264;
 use crate::mirror::sink::Snapshot;
 
@@ -27,6 +28,8 @@ use crate::mirror::sink::Snapshot;
 pub struct FrameDecoder {
     session: CFRetained<VTDecompressionSession>,
     format: CFRetained<CMFormatDescription>,
+    /// The pictures' size.
+    size: (u32, u32),
     /// One AVCC buffer, reused for every frame.
     avcc: Vec<u8>,
 }
@@ -42,24 +45,28 @@ pub struct Picture(pub CFRetained<CVPixelBuffer>);
 unsafe impl Send for Picture {}
 
 impl FrameDecoder {
-    /// A decoder of the stream `config` describes, giving pictures `size` big (VideoToolbox
-    /// scales them) or the stream's own size.
-    pub fn new(config: &[u8], size: Option<(u32, u32)>) -> Result<Self, SampleError> {
+    /// A decoder of the stream `config` describes, giving pictures that fit `max_edge`
+    /// (VideoToolbox scales them down) or at the stream's own size.
+    pub fn new(config: &[u8], max_edge: Option<u32>) -> Result<Self, SampleError> {
         let format = format_description(config)?;
-        let mut keys: Vec<&CFString> = Vec::new();
-        let mut values: Vec<CFRetained<CFNumber>> = Vec::new();
+        // SAFETY: a valid H.264 format description.
+        let stream = unsafe { CMVideoFormatDescriptionGetDimensions(&format) };
+        let stream = (stream.width.max(0) as u32, stream.height.max(0) as u32);
+        let size = max_edge.map_or(stream, |edge| fit_within(stream.0, stream.1, edge));
         // SAFETY: constants CoreVideo defines.
-        unsafe {
-            keys.push(kCVPixelBufferPixelFormatTypeKey);
-            values.push(CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32));
-            if let Some((width, height)) = size {
-                keys.push(kCVPixelBufferWidthKey);
-                values.push(CFNumber::new_i32(width as i32));
-                keys.push(kCVPixelBufferHeightKey);
-                values.push(CFNumber::new_i32(height as i32));
-            }
-        }
-        let values: Vec<&CFNumber> = values.iter().map(|value| &**value).collect();
+        let keys: [&CFString; 3] = unsafe {
+            [
+                kCVPixelBufferPixelFormatTypeKey,
+                kCVPixelBufferWidthKey,
+                kCVPixelBufferHeightKey,
+            ]
+        };
+        let values = [
+            CFNumber::new_i32(kCVPixelFormatType_32BGRA as i32),
+            CFNumber::new_i32(size.0 as i32),
+            CFNumber::new_i32(size.1 as i32),
+        ];
+        let values = values.each_ref().map(|value| &**value);
         let attributes = CFDictionary::from_slices(&keys, &values);
         let mut session: *mut VTDecompressionSession = ptr::null_mut();
         // SAFETY: a valid H.264 format description and attributes of CoreVideo's keys; no
@@ -84,15 +91,14 @@ impl FrameDecoder {
             // SAFETY: a "Create" function: we own the reference.
             session: unsafe { CFRetained::from_raw(session) },
             format,
+            size,
             avcc: Vec::new(),
         })
     }
 
-    /// The stream's size.
-    pub fn stream_size(&self) -> (u32, u32) {
-        // SAFETY: a valid H.264 format description.
-        let size = unsafe { CMVideoFormatDescriptionGetDimensions(&self.format) };
-        (size.width.max(0) as u32, size.height.max(0) as u32)
+    /// The size of the pictures it gives.
+    pub fn picture_size(&self) -> (u32, u32) {
+        self.size
     }
 
     /// Decodes one frame (Annex-B) presented at `pts` (microseconds): its picture, or `None`
@@ -278,8 +284,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_keyframe_decodes_to_a_picture_of_the_size_asked() {
-        let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some((32, 32))).unwrap();
-        assert_eq!(decoder.stream_size(), (64, 64));
+        let mut decoder = FrameDecoder::new(&annexb(&[SPS, PPS]), Some(32)).unwrap();
+        assert_eq!(decoder.picture_size(), (32, 32));
         let picture = decoder.decode(&annexb(&[IDR]), 0).unwrap().unwrap();
         let image = image(&picture).unwrap();
         assert_eq!(

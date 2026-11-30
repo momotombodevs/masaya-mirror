@@ -110,6 +110,79 @@ impl Segment {
     }
 }
 
+/// Longest edge of a GIF's frames: a phone screen becomes about 224×480. Never upscaled.
+pub const GIF_MAX_EDGE: u32 = 480;
+/// A GIF keeps a picture every 100 ms of the phone's time (10 fps).
+const GIF_INTERVAL_US: u64 = 100_000;
+/// 30 s at 10 fps: longer GIFs make files and encoding times unreasonable.
+pub const GIF_MAX_FRAMES: usize = 300;
+/// The GIF stops once its frames take this much raw (RGBA), whatever the screen's shape.
+pub const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
+const GIF_MIN_DELAY_MS: u64 = 20;
+const GIF_LAST_DELAY_MS: u64 = 100;
+
+/// `width`×`height` scaled to fit `max_edge` (never up), keeping its shape.
+pub fn fit_within(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= max_edge || longest == 0 {
+        return (width, height);
+    }
+    let scale = f64::from(max_edge) / f64::from(longest);
+    let fit = |side: u32| ((f64::from(side) * scale).round() as u32).max(1);
+    (fit(width), fit(height))
+}
+
+/// Whether a GIF keeps a picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sample {
+    Skip,
+    /// It becomes a frame; `last` when the GIF is full with it.
+    Take {
+        last: bool,
+    },
+}
+
+/// Which pictures of the stream a GIF keeps and how long each shows (ports `gif-recorder.ts`).
+#[derive(Debug, Default)]
+pub struct GifTimeline {
+    /// The presentation time of each frame kept, in microseconds.
+    taken: Vec<u64>,
+    bytes: u64,
+}
+
+impl GifTimeline {
+    /// A picture presented at `pts`, `raw_bytes` big as RGBA.
+    pub fn offer(&mut self, pts: u64, raw_bytes: u64) -> Sample {
+        let full = self.taken.len() >= GIF_MAX_FRAMES || self.bytes >= GIF_MAX_BYTES;
+        let soon = self
+            .taken
+            .last()
+            .is_some_and(|last| pts.saturating_sub(*last) < GIF_INTERVAL_US);
+        if full || soon {
+            return Sample::Skip;
+        }
+        self.taken.push(pts);
+        self.bytes += raw_bytes;
+        Sample::Take {
+            last: self.taken.len() >= GIF_MAX_FRAMES || self.bytes >= GIF_MAX_BYTES,
+        }
+    }
+
+    /// How long each frame kept shows, in milliseconds: until the next one (at least 20 ms),
+    /// and the last one 100 ms.
+    pub fn delays_ms(&self) -> Vec<u64> {
+        let mut delays: Vec<u64> = self
+            .taken
+            .windows(2)
+            .map(|pair| ((pair[1] - pair[0]) / 1000).max(GIF_MIN_DELAY_MS))
+            .collect();
+        if !self.taken.is_empty() {
+            delays.push(GIF_LAST_DELAY_MS);
+        }
+        delays
+    }
+}
+
 /// What a file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -232,6 +305,51 @@ mod tests {
         assert_eq!(segment.frame(1, false), Step::End(End::Limit));
         assert_eq!(segment.frame(1, false), Step::Skip);
         assert_eq!(segment.end(End::Stopped), None, "the first reason counts");
+    }
+
+    #[test]
+    fn gif_frames_fit_480_pixels_and_are_never_upscaled() {
+        assert_eq!(fit_within(896, 1920, GIF_MAX_EDGE), (224, 480));
+        assert_eq!(fit_within(1920, 1080, GIF_MAX_EDGE), (480, 270));
+        assert_eq!(fit_within(320, 240, GIF_MAX_EDGE), (320, 240));
+        assert_eq!(fit_within(10_000, 1, GIF_MAX_EDGE), (480, 1));
+        assert_eq!(fit_within(0, 0, GIF_MAX_EDGE), (0, 0));
+    }
+
+    #[test]
+    fn a_gif_keeps_a_picture_every_100_ms_and_shows_each_for_as_long_as_it_lasted() {
+        let mut timeline = GifTimeline::default();
+        let take = Sample::Take { last: false };
+        assert_eq!(timeline.offer(1_000_000, 1), take);
+        assert_eq!(timeline.offer(1_050_000, 1), Sample::Skip);
+        assert_eq!(timeline.offer(1_100_000, 1), take);
+        assert_eq!(timeline.offer(1_350_000, 1), take);
+        assert_eq!(timeline.delays_ms(), [100, 250, 100]);
+        assert_eq!(GifTimeline::default().delays_ms(), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn a_gif_is_full_at_300_frames_or_96_mib() {
+        let mut timeline = GifTimeline::default();
+        for index in 0..GIF_MAX_FRAMES as u64 - 1 {
+            assert_eq!(
+                timeline.offer(index * 100_000, 1),
+                Sample::Take { last: false }
+            );
+        }
+        let last = GIF_MAX_FRAMES as u64 * 100_000;
+        assert_eq!(timeline.offer(last, 1), Sample::Take { last: true });
+        assert_eq!(timeline.offer(last + 100_000, 1), Sample::Skip);
+
+        let mut big = GifTimeline::default();
+        assert_eq!(
+            big.offer(0, GIF_MAX_BYTES / 2),
+            Sample::Take { last: false }
+        );
+        assert_eq!(
+            big.offer(100_000, GIF_MAX_BYTES / 2),
+            Sample::Take { last: true }
+        );
     }
 
     #[test]

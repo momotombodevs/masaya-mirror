@@ -1,5 +1,5 @@
-//! Recording a mirror (ports `useRecording.ts`): the record button starts and stops it, and the
-//! user picks where the file goes. It also ends, and is saved the same way, when the phone
+//! Recording a mirror (ports `useRecording.ts`): the record button starts and stops it, as an
+//! MP4 or a GIF as the `recordingFormat` setting says, and the user picks where the file goes. It also ends, and is saved the same way, when the phone
 //! rotates, at its size limit and when the stream drops. A window that closes while recording
 //! saves it without asking, in the folder last saved to (or the Desktop).
 
@@ -13,6 +13,7 @@ use tokio::sync::oneshot;
 
 use crate::i18n::{Key, t};
 use crate::macos::frames::utc_offset;
+use crate::macos::gif::GifWriter;
 use crate::macos::mp4::Mp4Writer;
 use crate::macos::recorder::{self, Recorder, Writer, save_in_background, temp_path};
 use crate::media::{End, Saved, stamp_now};
@@ -149,9 +150,8 @@ impl Recordings {
 
     fn start(&self, key: String, format: RecordingFormat) {
         let (saved, writer): (Saved, Box<dyn Writer>) = match format {
-            RecordingFormat::Video | RecordingFormat::Gif => {
-                (Saved::Video, Box::new(Mp4Writer::new(temp_path("mp4"))))
-            }
+            RecordingFormat::Video => (Saved::Video, Box::new(Mp4Writer::new(temp_path("mp4")))),
+            RecordingFormat::Gif => (Saved::Gif, Box::new(GifWriter::new(temp_path("gif")))),
         };
         let recording = match recorder::start(writer) {
             Ok(recording) => recording,
@@ -209,10 +209,14 @@ impl Recordings {
         let finished = active.close();
         let saved = active.saved;
         self.on.set(false);
-        match why {
-            End::Limit => (self.status.show)(t(Key::RecordingLimit)),
-            End::Failed => log::warn!("recording: ended by a failure"),
-            End::Stopped | End::NewStream | End::Gone => {}
+        if why == End::Failed {
+            log::warn!("recording: ended by a failure");
+        }
+        // A full GIF just ends, as it did in Electron; a video says it hit the limit.
+        match saved {
+            Saved::Gif => (self.status.hold)(t(Key::MakingGif)),
+            Saved::Video if why == End::Limit => (self.status.show)(t(Key::RecordingLimit)),
+            Saved::Video | Saved::Screenshot => {}
         }
         let Some(finished) = finished else { return };
         let this = self.clone();
@@ -241,6 +245,7 @@ impl Recordings {
             return (self.status.clear)();
         };
         let message = match blocking(move || move_file(&file, &target)).await {
+            Ok(Ok(())) if saved == Saved::Gif => Key::GifSaved,
             Ok(Ok(())) => Key::VideoSaved,
             Ok(Err(error)) => {
                 log::warn!("recording: could not be saved: {error}");
@@ -270,6 +275,7 @@ mod tests {
 
     static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static KEY: Mutex<String> = Mutex::new(String::new());
+    static FORMAT: Mutex<RecordingFormat> = Mutex::new(RecordingFormat::Video);
     static START: Mutex<()> = Mutex::new(());
     const RECORD: &str = "Grabar (prueba)";
     const DROP_STREAM: &str = "Cortar (prueba)";
@@ -295,7 +301,7 @@ mod tests {
                             button()
                                 .on_press(move || {
                                     let key = KEY.lock().unwrap().clone();
-                                    recordings.toggle(Some(key), RecordingFormat::Video)
+                                    recordings.toggle(Some(key), *FORMAT.lock().unwrap())
                                 })
                                 .child(text(RECORD)),
                         )
@@ -319,6 +325,7 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         SHOWN.lock().unwrap().clear();
         *KEY.lock().unwrap() = key.to_owned();
+        *FORMAT.lock().unwrap() = RecordingFormat::Video;
         sink::registry().open(key);
         sink::registry().configure(key, &annexb(&[SPS, PPS]));
         sink::registry().frame(key, keyframe(0));
@@ -366,6 +373,41 @@ mod tests {
         wait_for_status(&mut app, t(Key::VideoSaved));
         assert!(is_mp4(&target));
         app.wait_for("grabando false").unwrap();
+    }
+
+    #[test]
+    fn a_gif_is_made_then_saved() {
+        let (mut app, _guard) = start("recording-test#gif");
+        *FORMAT.lock().unwrap() = RecordingFormat::Gif;
+        let dir = TempDir::new("recording");
+        let target = dir.path().join("mine.gif");
+        app.on_pick_save_path(Some(target.clone())).unwrap();
+        app.press(RECORD).unwrap();
+        app.wait_for("grabando true").unwrap();
+        pump_frames_after_the_start("recording-test#gif");
+        app.press(RECORD).unwrap();
+        wait_for_status(&mut app, t(Key::GifSaved));
+        let shown = SHOWN.lock().unwrap().clone();
+        let making = shown.iter().position(|shown| shown == t(Key::MakingGif));
+        let saved = shown.iter().position(|shown| shown == t(Key::GifSaved));
+        assert!(making.is_some() && making < saved, "{shown:?}");
+        assert!(std::fs::read(&target).unwrap().starts_with(b"GIF8"));
+    }
+
+    #[test]
+    fn a_gif_without_frames_saves_nothing_and_says_nothing_more() {
+        let (mut app, _guard) = start("recording-test#empty-gif");
+        *FORMAT.lock().unwrap() = RecordingFormat::Gif;
+        let dir = TempDir::new("recording");
+        app.on_pick_save_path(Some(dir.path().join("never.gif")))
+            .unwrap();
+        app.press(RECORD).unwrap();
+        app.wait_for("grabando true").unwrap();
+        app.press(RECORD).unwrap();
+        app.wait_for("grabando false").unwrap();
+        app.idle(Duration::from_millis(200)).unwrap();
+        assert!(!SHOWN.lock().unwrap().contains(&t(Key::GifSaved).to_owned()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

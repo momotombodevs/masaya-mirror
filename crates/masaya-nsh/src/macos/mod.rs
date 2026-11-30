@@ -1,6 +1,7 @@
 //! macOS-only pieces: the native views the app registers and the mirror windows.
 
 pub mod frames;
+pub mod gif;
 pub mod input_view;
 pub mod menu;
 pub mod mirror_view;
