@@ -32,6 +32,7 @@ open target/bundle/Masaya.app
 | ------------------- | ------------------------------------------------------------------------------------ |
 | `--release`         | Perfil `release` de cargo (por defecto)                                              |
 | `--debug`           | Perfil `debug`, para compilar más rápido                                             |
+| `--no-build`        | No compila: usa el binario y el jar que ya están (CI compila antes de cargar secretos) |
 | `--sign "<ID>"`     | Firma con esa identidad (`security find-identity -v -p codesigning`)                 |
 | `--dmg`             | Además crea `target/bundle/Masaya-<versión>-arm64.dmg` (la app y un enlace a `/Applications`) |
 | `--notarize`        | Requiere `--sign`: notariza y grapa la app y, con `--dmg`, el DMG                     |
@@ -95,9 +96,16 @@ Hace falta una cuenta del [Apple Developer Program](https://developer.apple.com/
    sesión y seguridad → Contraseñas específicas para apps → `+`, nombre «Masaya notarytool». Es la
    contraseña que usa `notarytool`, no la de tu Apple ID.
 
-### Secretos del repositorio
+### Entorno `release` y sus secretos
 
-En GitHub → Settings → Secrets and variables → Actions → New repository secret:
+Los secretos viven en un *environment* de GitHub, no en el repositorio, para que solo el workflow
+**Release** desde `main` y con tu aprobación pueda usarlos:
+
+1. GitHub → Settings → Environments → New environment → `release`.
+2. **Deployment branches and tags:** «Selected branches and tags» → añade `main`.
+3. **Required reviewers:** tú (y quien más pueda publicar). Cada ejecución espera tu aprobación antes de
+   compilar y firmar.
+4. **Environment secrets** → Add secret, uno por fila:
 
 | Secreto                      | Valor                                                     |
 | ---------------------------- | --------------------------------------------------------- |
@@ -109,7 +117,8 @@ En GitHub → Settings → Secrets and variables → Actions → New repository 
 | `APPLE_APP_PASSWORD`         | La contraseña específica para apps                        |
 
 Borra el `.p12` del disco cuando esté en GitHub. El workflow pide los seis o ninguno: si falta alguno,
-falla en vez de publicar sin firmar.
+falla en vez de publicar sin firmar. Con el entorno restringido a `main`, el workflow ya no corre desde
+otras ramas; para un DMG de prueba desde una rama, usa el script en local.
 
 ### Firmar y notarizar en local
 
@@ -119,9 +128,11 @@ NOTARY_PROFILE=masaya ./scripts/bundle-macos.sh --dmg \
   --sign "Developer ID Application: <nombre> (<TEAMID>)" --notarize
 ```
 
-Sin `NOTARY_PROFILE`, el script usa `APPLE_ID`, `APPLE_TEAM_ID` y `APPLE_APP_PASSWORD`. Notariza la app
-(como zip), la grapa, arma el DMG con la app ya grapada, firma el DMG, lo notariza y lo grapa. Si Apple
-rechaza un envío, el script imprime el log de `notarytool` y falla.
+Sin `NOTARY_PROFILE`, el script usa `APPLE_ID`, `APPLE_TEAM_ID` y `APPLE_APP_PASSWORD`
+(`NOTARY_KEYCHAIN` indica el llavero del perfil si no es el de por defecto). Notariza la app (como zip),
+la grapa, arma el DMG con la app ya grapada, firma el DMG, lo notariza y lo grapa. Falla si Apple rechaza
+un envío (e imprime el log de `notarytool`), si la firma no es del equipo `APPLE_TEAM_ID` (cuando está
+definido) o si Gatekeeper (`spctl`) no acepta la app o el DMG.
 
 Para comprobar el resultado:
 
@@ -132,20 +143,27 @@ xcrun stapler validate target/bundle/Masaya-<versión>-arm64.dmg
 
 ## Workflow Release
 
-`.github/workflows/release.yml` solo se lanza a mano (Actions → Release → Run workflow), en macOS 15:
+`.github/workflows/release.yml` solo se lanza a mano (Actions → Release → Run workflow), en macOS 15, en
+el entorno `release` (espera la aprobación de un revisor). Las acciones van fijadas por SHA y Dependabot
+(`.github/dependabot.yml`) propone sus actualizaciones; no hay caché de compilación: cada release se
+compila desde cero.
 
-1. Comprueba la versión con `scripts/check-version.sh` (desde una rama que no sea `main`, que sea mayor
-   que la de `main`; siempre, que el tag no exista).
-2. Con los seis secretos, importa el `.p12` en un llavero temporal y ejecuta
-   `scripts/bundle-macos.sh --release --dmg --sign "$MACOS_SIGNING_IDENTITY" --notarize`; sin ninguno,
-   `--release --dmg` con firma ad hoc. El resumen del job dice cuál fue, con el tamaño y el SHA-256 del
-   DMG.
-3. Sube el DMG como artefacto del workflow: `Masaya-<versión>-arm64`, o `Masaya-<versión>-arm64-unsigned`
+1. Comprueba la versión con `scripts/check-version.sh` (en `main`, que el tag no exista; desde otra rama,
+   además, que sea mayor que la de `main`).
+2. Compila `masaya-nsh` con `--locked` **antes** de cargar ningún secreto.
+3. Con los seis secretos, importa el `.p12` en un llavero temporal (se bloquea a los 30 minutos y se borra
+   al final) y guarda ahí las credenciales de `notarytool` como el perfil `masaya-notary`, así la
+   contraseña específica para apps no vuelve a pasar por la línea de comandos. Luego
+   `scripts/bundle-macos.sh --release --no-build --dmg --sign "$MACOS_SIGNING_IDENTITY" --notarize`
+   arma, firma, comprueba el equipo, notariza, grapa y pasa `spctl`. Sin ningún secreto,
+   `--release --no-build --dmg` con firma ad hoc. El resumen del job dice cuál fue, con el tamaño y el
+   SHA-256 del DMG.
+4. Sube el DMG como artefacto del workflow: `Masaya-<versión>-arm64`, o `Masaya-<versión>-arm64-unsigned`
    si es ad hoc.
-4. Con la casilla **draft_release**, otro job (el único con `contents: write`) crea un **borrador** de
-   GitHub Release `v<versión>` con el DMG y la sección de esa versión del CHANGELOG. Solo con un DMG
-   firmado y notarizado; si no, falla. El tag se crea al publicar el borrador, a mano, después de probar
-   el DMG.
+5. Con la casilla **draft_release**, y solo desde `main`, otro job (el único con `contents: write`) crea
+   un **borrador** de GitHub Release `v<versión>` con el DMG y la sección de esa versión del CHANGELOG.
+   Solo con un DMG firmado y notarizado; si no, falla. El tag se crea al publicar el borrador, a mano,
+   después de probar el DMG.
 
 ## Qué ve quien lo instala
 

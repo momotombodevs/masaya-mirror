@@ -49,7 +49,7 @@ de v0.3.3. `security-reviewer` revisa la firma y el actualizador.
   firma ad hoc y lo dice en el resumen; opcionalmente crea un borrador de GitHub Release. Ver
   [RELEASING.md](../RELEASING.md).
 - **Falta el certificado:** la primera firma y notarización reales necesitan la cuenta de Apple Developer
-  y los secretos del repositorio; hasta entonces el camino firmado no se ha probado de punta a punta.
+  y el entorno `release` con sus secretos; hasta entonces el camino firmado no se ha probado de punta a punta.
 - **Pendiente:** beta con el DMG firmado; aviso a usuarios de v0.3.3. Las actualizaciones siguen siendo
   manuales desde GitHub Releases: un actualizador queda fuera de esta fase.
 
