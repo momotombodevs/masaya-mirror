@@ -60,6 +60,17 @@ las rutas habituales y el `PATH`.
 3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::h264` convierte
    Annex-B en AVCC y la capa lo decodifica y lo dibuja en cuanto llega, manteniendo la proporción.
 
+### Audio
+
+Con el ajuste `audio` activo, scrcpy envía PCM sin comprimir (`audio_codec=raw`: 48 kHz, 16 bits,
+estéreo): no hay retardo de codificador ni nada que decodificar, a cambio de ~1,5 Mbit/s junto a los 16 del
+video. Si el teléfono no puede dar audio (Android 10 o anterior, o falla la captura), el espejo sigue sin él.
+`mirror::audio::pump` lee los paquetes en un worker de tokio y `macos::audio_player` los reproduce en un hilo
+propio con `AVSampleBufferAudioRenderer` y `AVSampleBufferRenderSynchronizer`. `mirror::audio::Timeline` pone
+cada paquete justo detrás del anterior, unos 40 ms por delante del reloj (más si la red se atasca), y descarta
+lo encolado si pasa de 250 ms. Los errores de audio se registran y nunca detienen el video; el audio se
+detiene con la sesión.
+
 Un paquete malformado del teléfono es un error, nunca un panic. Aun así, `release` usa `panic = "unwind"` para
 que un panic en una tarea no cierre la app.
 

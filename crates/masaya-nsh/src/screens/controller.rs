@@ -31,6 +31,9 @@ pub const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5
 /// How a stream ends: `None` when the phone closed it cleanly, else why it broke.
 pub type StreamFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
+/// The audio's player, until the stream ends. Its errors are logged; they never end the mirror.
+pub type AudioFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// A mirror session: scrcpy's, or a scripted one in tests.
 pub trait Session: Send + 'static {
     /// The video's size when the session opened.
@@ -43,6 +46,10 @@ pub trait Session: Send + 'static {
     }
     /// The video's pump: hands each packet to the view of `key` until the stream ends. Once.
     fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
+    /// The audio's player, when the phone sends audio. Once.
+    fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        None
+    }
     /// Closes the sockets, which stops the server on the phone.
     fn close(self);
 }
@@ -81,6 +88,15 @@ impl Session for ScrcpySession {
         }))
     }
 
+    #[cfg(target_os = "macos")]
+    fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        let reader = self.take_audio()?;
+        Some(Box::pin(crate::mirror::audio::pump(
+            reader,
+            crate::macos::audio_player::AudioPlayer::start(),
+        )))
+    }
+
     fn close(self) {
         ScrcpySession::close(self);
     }
@@ -96,6 +112,7 @@ pub(crate) struct Running<S: Session = ScrcpySession> {
     starting: Option<AbortHandle>,
     session: Option<S>,
     pump: Option<AbortHandle>,
+    audio: Option<AbortHandle>,
     /// The task that sends the view's input to the phone, in order.
     input: Option<AbortHandle>,
     key: Option<String>,
@@ -115,6 +132,7 @@ impl<S: Session> Running<S> {
             starting: None,
             session: None,
             pump: None,
+            audio: None,
             input: None,
             key: None,
             attached: false,
@@ -127,9 +145,14 @@ impl<S: Session> Running<S> {
     pub(crate) fn stop(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.attached = false;
-        for task in [self.starting.take(), self.pump.take(), self.input.take()]
-            .into_iter()
-            .flatten()
+        for task in [
+            self.starting.take(),
+            self.pump.take(),
+            self.audio.take(),
+            self.input.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }
@@ -142,8 +165,9 @@ impl<S: Session> Running<S> {
         }
     }
 
-    /// Keeps an opened session: its input channel and task, and its key in the registry.
-    fn begin(&mut self, key: &str, session: S) {
+    /// Keeps an opened session: its input channel and task, its audio, and its key in the
+    /// registry.
+    fn begin(&mut self, key: &str, mut session: S) {
         // One channel and one task for the input: the phone gets every message in the order
         // it was sent.
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
@@ -154,6 +178,9 @@ impl<S: Session> Running<S> {
         }
         self.starting = None;
         self.input = Some(session.forward_input(batches));
+        self.audio = session
+            .take_audio_stream()
+            .map(|audio| background(audio).abort_handle());
         self.session = Some(session);
         self.key = Some(key.to_owned());
     }
@@ -462,6 +489,9 @@ mod tests {
         ends: Mutex<Vec<oneshot::Sender<Option<String>>>>,
         /// The keys the screen ran under.
         keys: Mutex<Vec<String>>,
+        /// Audio players started, and stopped.
+        audio_starts: AtomicUsize,
+        audio_stops: Arc<AtomicUsize>,
     }
 
     impl Script {
@@ -478,6 +508,13 @@ mod tests {
             end.expect("a session is open")
                 .send(Some("cable pulled".into()))
                 .unwrap();
+        }
+
+        fn audio(&self) -> (usize, usize) {
+            (
+                self.audio_starts.load(Ordering::SeqCst),
+                self.audio_stops.load(Ordering::SeqCst),
+            )
         }
 
         fn opens(&self) -> usize {
@@ -501,6 +538,21 @@ mod tests {
 
         fn forward_input(&self, mut batches: UnboundedReceiver<InputBatch>) -> AbortHandle {
             background(async move { while batches.recv().await.is_some() {} }).abort_handle()
+        }
+
+        fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+            struct Player(Arc<AtomicUsize>);
+            impl Drop for Player {
+                fn drop(&mut self) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            self.script.audio_starts.fetch_add(1, Ordering::SeqCst);
+            let player = Player(self.script.audio_stops.clone());
+            Some(Box::pin(async move {
+                let _player = player;
+                std::future::pending::<()>().await;
+            }))
         }
 
         fn take_stream(&mut self, _key: String) -> Option<StreamFuture> {
@@ -657,6 +709,29 @@ mod tests {
         assert_eq!(keys.len(), 2);
         assert!(!sink::registry().is_open(&keys[0]));
         assert!(sink::registry().is_open(&keys[1]));
+    }
+
+    #[test]
+    fn the_audio_stops_with_its_session_and_never_outlives_the_window() {
+        let script = Script::new(&[true, true]);
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        assert_eq!(script.audio(), (1, 0));
+        script.drop_stream();
+        app.wait_for("reconectando 1/3").unwrap();
+        app.wait_for_within(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(script.audio(), (2, 1));
+        app.press(CLOSE).unwrap();
+        app.wait_for_gone(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        for _ in 0..50 {
+            if script.audio() == (2, 2) {
+                break;
+            }
+            app.idle(Duration::from_millis(20)).unwrap();
+        }
+        assert_eq!(script.audio(), (2, 2));
     }
 
     #[test]
