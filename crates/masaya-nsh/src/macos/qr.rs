@@ -6,8 +6,8 @@ use std::ptr::NonNull;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CGRect, CGSize};
-use objc2_core_image::{CIContext, CIFilter, kCIFormatL8};
-use objc2_foundation::{NSData, NSDictionary, NSString};
+use objc2_core_image::{CIContext, CIFilter, kCIContextUseSoftwareRenderer, kCIFormatL8};
+use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString};
 
 use crate::qr::QrModules;
 
@@ -43,7 +43,14 @@ pub(crate) fn qr_modules(payload: &str) -> Option<QrModules> {
     let mut pixels = vec![255u8; width * height];
     // SAFETY: `pixels` holds `height` rows of `width` one-byte L8 pixels, the bounds rendered.
     unsafe {
-        let context = CIContext::context();
+        // On the CPU: a GPU-less Mac (a CI virtual machine) renders nothing and leaves the bitmap
+        // blank, and a code this small costs nothing to draw in software.
+        let software = NSNumber::new_bool(true);
+        let options = NSDictionary::from_slices(
+            &[kCIContextUseSoftwareRenderer],
+            &[&*software as &AnyObject],
+        );
+        let context = CIContext::contextWithOptions(Some(&options));
         context.render_toBitmap_rowBytes_bounds_format_colorSpace(
             &image,
             NonNull::new_unchecked(pixels.as_mut_ptr().cast::<c_void>()),
@@ -84,38 +91,5 @@ mod tests {
             !finder_at(&modules, far, far),
             "a flipped code has a bottom-right finder"
         );
-    }
-}
-
-#[cfg(test)]
-mod diagnose_ci {
-    use super::*;
-
-    #[test]
-    fn diagnose_qr_on_ci() {
-        let message = NSData::with_bytes(b"WIFI:T:ADB;S:masaya-abc123;P:Abcd23456789;;");
-        let level = NSString::from_str("M");
-        let keys = [
-            &*NSString::from_str("inputMessage"),
-            &*NSString::from_str("inputCorrectionLevel"),
-        ];
-        let values: [&AnyObject; 2] = [&message, &level];
-        let parameters = NSDictionary::from_slices(&keys, &values);
-        // SAFETY: the filter's documented parameters, as in `qr_modules`.
-        let filter = unsafe {
-            CIFilter::filterWithName_withInputParameters(
-                &NSString::from_str("CIQRCodeGenerator"),
-                Some(&parameters),
-            )
-        };
-        let Some(filter) = filter else {
-            panic!("DIAG: no filter")
-        };
-        // SAFETY: property reads on a live filter and image.
-        let Some(image) = (unsafe { filter.outputImage() }) else {
-            panic!("DIAG: no output image")
-        };
-        let extent = unsafe { image.extent() };
-        panic!("DIAG: extent {:?} {:?}", extent.origin, extent.size);
     }
 }
