@@ -96,27 +96,31 @@ Hace falta una cuenta del [Apple Developer Program](https://developer.apple.com/
    sesión y seguridad → Contraseñas específicas para apps → `+`, nombre «Masaya notarytool». Es la
    contraseña que usa `notarytool`, no la de tu Apple ID.
 
-### Entorno `release` y sus secretos
+### Secretos y entorno `release`
 
-Los secretos viven en un *environment* de GitHub, no en el repositorio, para que solo el workflow
-**Release** desde `main` y con tu aprobación pueda usarlos:
+El workflow lee cinco secretos. Pueden estar en el repositorio (Settings → Secrets and variables →
+Actions), donde ya están desde la app Electron, o en el *environment* `release`, que GitHub crea en la
+primera ejecución. Para que solo el workflow **Release** desde `main` y con tu aprobación pueda
+usarlos, muévelos al environment:
 
-1. GitHub → Settings → Environments → New environment → `release`.
+1. GitHub → Settings → Environments → `release`.
 2. **Deployment branches and tags:** «Selected branches and tags» → añade `main`.
 3. **Required reviewers:** tú (y quien más pueda publicar). Cada ejecución espera tu aprobación antes de
    compilar y firmar.
-4. **Environment secrets** → Add secret, uno por fila:
+4. **Environment secrets:** los cinco de la tabla; después bórralos del repositorio.
 
-| Secreto                      | Valor                                                     |
-| ---------------------------- | --------------------------------------------------------- |
-| `MACOS_CERTIFICATE_P12`      | El `.p12` en base64: `base64 -i Masaya.p12 \| pbcopy`      |
-| `MACOS_CERTIFICATE_PASSWORD` | La contraseña con la que exportaste el `.p12`             |
-| `MACOS_SIGNING_IDENTITY`     | `Developer ID Application: <nombre> (<TEAMID>)`           |
-| `APPLE_ID`                   | El correo de la cuenta de desarrollador                   |
-| `APPLE_TEAM_ID`              | El Team ID                                                |
-| `APPLE_APP_PASSWORD`         | La contraseña específica para apps                        |
+| Secreto                       | Valor                                                      |
+| ----------------------------- | ---------------------------------------------------------- |
+| `MAC_CSC_LINK`                | El `.p12` del Developer ID en base64: `base64 -i Masaya.p12 \| pbcopy` |
+| `MAC_CSC_KEY_PASSWORD`        | La contraseña con la que exportaste el `.p12`              |
+| `APPLE_ID`                    | El correo de la cuenta de desarrollador                    |
+| `APPLE_TEAM_ID`               | El Team ID                                                 |
+| `APPLE_APP_SPECIFIC_PASSWORD` | La contraseña específica para apps                         |
 
-Borra el `.p12` del disco cuando esté en GitHub. El workflow pide los seis o ninguno: si falta alguno,
+La identidad de firma no es un secreto: el workflow toma del `.p12` el certificado «Developer ID
+Application» del equipo `APPLE_TEAM_ID` y falla si no lo encuentra.
+
+Borra el `.p12` del disco cuando esté en GitHub. El workflow pide los cinco o ninguno: si falta alguno,
 falla en vez de publicar sin firmar. Con el entorno restringido a `main`, el workflow ya no corre desde
 otras ramas; para un DMG de prueba desde una rama, usa el script en local.
 
@@ -151,7 +155,7 @@ compila desde cero.
 1. Comprueba la versión con `scripts/check-version.sh` (en `main`, que el tag no exista; desde otra rama,
    además, que sea mayor que la de `main`).
 2. Compila `masaya-nsh` con `--locked` **antes** de cargar ningún secreto.
-3. Con los seis secretos, importa el `.p12` en un llavero temporal (se bloquea a los 30 minutos y se borra
+3. Con los cinco secretos, importa el `.p12` en un llavero temporal (se bloquea a los 30 minutos y se borra
    al final) y guarda ahí las credenciales de `notarytool` como el perfil `masaya-notary`, así la
    contraseña específica para apps no vuelve a pasar por la línea de comandos. Luego
    `scripts/bundle-macos.sh --release --no-build --dmg --sign "$MACOS_SIGNING_IDENTITY" --notarize`
