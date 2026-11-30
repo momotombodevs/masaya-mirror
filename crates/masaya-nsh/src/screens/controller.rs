@@ -26,7 +26,7 @@ use crate::settings::SettingsHub;
 use crate::state::MirrorView;
 
 /// How long the native view may take to attach before the screen gives up on it.
-pub const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How a stream ends: `None` when the phone closed it cleanly, else why it broke.
 pub type StreamFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;

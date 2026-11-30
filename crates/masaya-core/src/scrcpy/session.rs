@@ -3,7 +3,6 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -138,17 +137,9 @@ pub enum ControlError {
 #[derive(Debug, Clone)]
 pub struct ControlHandle {
     tx: mpsc::Sender<Vec<u8>>,
-    dropped_moves: Arc<AtomicU64>,
 }
 
 impl ControlHandle {
-    fn from_sender(tx: mpsc::Sender<Vec<u8>>) -> Self {
-        Self {
-            tx,
-            dropped_moves: Arc::new(AtomicU64::new(0)),
-        }
-    }
-
     /// Pointer moves are dropped when [`MAX_PENDING_CONTROLS`] messages already wait, so a slow
     /// device cannot build an unbounded backlog. Presses, releases and typing always wait their turn.
     pub async fn send(&self, message: &ControlMessage) -> Result<SendOutcome, ControlError> {
@@ -156,10 +147,7 @@ impl ControlHandle {
         if message.is_touch_move() {
             return match self.tx.try_send(bytes) {
                 Ok(()) => Ok(SendOutcome::Sent),
-                Err(mpsc::error::TrySendError::Full(_)) => {
-                    self.dropped_moves.fetch_add(1, Ordering::Relaxed);
-                    Ok(SendOutcome::Dropped)
-                }
+                Err(mpsc::error::TrySendError::Full(_)) => Ok(SendOutcome::Dropped),
                 Err(mpsc::error::TrySendError::Closed(_)) => Err(ControlError::Closed),
             };
         }
@@ -168,11 +156,6 @@ impl ControlHandle {
             .await
             .map_err(|_| ControlError::Closed)?;
         Ok(SendOutcome::Sent)
-    }
-
-    /// How many pointer moves were dropped because the device was behind.
-    pub fn dropped_moves(&self) -> u64 {
-        self.dropped_moves.load(Ordering::Relaxed)
     }
 }
 
@@ -366,7 +349,7 @@ impl ScrcpySession {
             audio: audio_info,
             video_reader: reader_of(video),
             audio_reader,
-            control: ControlHandle::from_sender(tx),
+            control: ControlHandle { tx },
             clipboard,
             tasks: vec![
                 tokio::spawn(write_controls(control_write, rx)),
@@ -1011,7 +994,7 @@ mod tests {
     async fn pointer_moves_are_dropped_when_the_device_is_behind_but_presses_wait() {
         // Nobody drains the queue, like a device that stopped reading.
         let (tx, mut rx) = mpsc::channel(2);
-        let handle = ControlHandle::from_sender(tx);
+        let handle = ControlHandle { tx };
 
         assert_eq!(
             handle.send(&touch(motion::MOVE)).await,
@@ -1025,7 +1008,6 @@ mod tests {
             handle.send(&touch(motion::MOVE)).await,
             Ok(SendOutcome::Dropped)
         );
-        assert_eq!(handle.dropped_moves(), 1);
 
         // A press is never dropped: it waits for room.
         let waiting = tokio::spawn({
@@ -1045,7 +1027,7 @@ mod tests {
     async fn sending_after_the_connection_closed_is_an_error() {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
-        let handle = ControlHandle::from_sender(tx);
+        let handle = ControlHandle { tx };
         assert_eq!(
             handle.send(&ControlMessage::Rotate).await,
             Err(ControlError::Closed)
@@ -1059,7 +1041,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_text_is_rejected_before_it_is_queued() {
         let (tx, mut rx) = mpsc::channel(1);
-        let handle = ControlHandle::from_sender(tx);
+        let handle = ControlHandle { tx };
         let result = handle
             .send(&ControlMessage::Text {
                 text: "x".repeat(301),

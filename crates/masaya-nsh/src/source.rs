@@ -32,7 +32,7 @@ pub struct LoadError {
 }
 
 impl LoadError {
-    pub fn from_adb(error: &AdbError, locale: Locale) -> Self {
+    fn from_adb(error: &AdbError, locale: Locale) -> Self {
         Self {
             missing_adb: matches!(error, AdbError::NotFound),
             detail: error.user_message(locale),
