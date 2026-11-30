@@ -1,5 +1,6 @@
-//! The video path against a real phone: scrcpy session, packets, H.264 → CoreMedia → the display
-//! layer's renderer. Needs a phone with USB debugging and `adb`:
+//! The video path against a real phone: scrcpy session, packets, H.264 or H.265 → CoreMedia →
+//! the display layer's renderer, a screenshot and an MP4. Needs a phone with USB debugging and
+//! `adb`:
 //!
 //! ```sh
 //! MASAYA_TEST_SERIAL=$(adb get-serialno) cargo test -p masaya-nsh --test real_phone -- --ignored
@@ -16,6 +17,7 @@ use masaya_core::Locale;
 use masaya_nsh::input::events::{Geometry, InputEvent, InputTranslator};
 use masaya_nsh::input::mapping::{VideoSize, ViewSize};
 use masaya_nsh::macos::mirror_view::LayerSink;
+use masaya_nsh::mirror::codec::CodecConfig;
 use masaya_nsh::mirror::control::forward_in_order;
 use masaya_nsh::mirror::pump::pump;
 use masaya_nsh::mirror::sink::{FrameSink, Registry};
@@ -33,7 +35,7 @@ struct Counting {
 }
 
 impl FrameSink for Counting {
-    fn configure(&self, config: &[u8]) {
+    fn configure(&self, config: &CodecConfig) {
         self.packets.fetch_add(1, Ordering::Relaxed);
         self.inner.configure(config);
     }
@@ -71,13 +73,15 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
             width: session.video.width,
             height: session.video.height,
         };
+        let codec = session.video.codec;
         let reader = session.take_video().expect("a video stream");
 
         let registry = Arc::new(Registry::default());
         registry.open("phone");
         registry.attach("phone", counting.clone() as Arc<dyn FrameSink>);
         let pump_registry = registry.clone();
-        let pumping = tokio::spawn(async move { pump(reader, &pump_registry, "phone").await });
+        let pumping =
+            tokio::spawn(async move { pump(reader, codec, &pump_registry, "phone").await });
 
         tokio::time::sleep(SETTLE).await;
         let before = counting.packets.load(Ordering::Relaxed);

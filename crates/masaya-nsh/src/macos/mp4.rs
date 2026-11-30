@@ -1,5 +1,7 @@
-//! MP4 recordings without re-encoding: AVAssetWriter takes the phone's H.264 as it comes
-//! (`outputSettings` nil, passthrough), stamped with the phone's presentation times. No audio.
+//! MP4 recordings without re-encoding: AVAssetWriter takes the phone's H.264 or H.265 as it
+//! comes (`outputSettings` nil, passthrough), stamped with the phone's presentation times. No
+//! audio. H.265 goes in as `hvc1`, the parameter sets in the sample description, which is what
+//! QuickTime plays.
 //!
 //! The file starts at the keyframe before the press, so it decodes, but its session starts at
 //! the press: AVAssetWriter's edit list hides what came before. It ends at the stop, even on a
@@ -13,15 +15,13 @@ use objc2::rc::Retained;
 use objc2_av_foundation::{
     AVAssetWriter, AVAssetWriterInput, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaTypeVideo,
 };
-use objc2_core_foundation::CFRetained;
-use objc2_core_media::CMFormatDescription;
 use objc2_foundation::{NSString, NSURL};
 
 use super::recorder::{Recorded, Writer};
-use super::sample::{Timing, format_description, pts_time, sample_buffer};
+use super::sample::{Timing, VideoFormat, pts_time};
 use crate::media::{End, MAX_VIDEO_BYTES, Segment, Step};
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::gop::Frame;
-use crate::mirror::h264;
 
 const FINISH_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a frame waits for the writer to take more before deltas wait for a keyframe: the
@@ -39,11 +39,11 @@ struct Writing {
 pub struct Mp4Writer {
     path: PathBuf,
     segment: Segment,
-    format: Option<CFRetained<CMFormatDescription>>,
+    format: Option<VideoFormat>,
     writing: Option<Writing>,
     waiting_for_keyframe: bool,
     failed: Option<String>,
-    avcc: Vec<u8>,
+    scratch: Vec<u8>,
 }
 
 /// SAFETY: the writer is made, used and finished only on its recording's thread
@@ -60,7 +60,7 @@ impl Mp4Writer {
             writing: None,
             waiting_for_keyframe: false,
             failed: None,
-            avcc: Vec::new(),
+            scratch: Vec::new(),
         }
     }
 
@@ -79,14 +79,14 @@ impl Mp4Writer {
             AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings_sourceFormatHint(
                 media_type,
                 None,
-                Some(format),
+                Some(format.description()),
             )
         };
         // SAFETY: plain configuration before writing starts.
         unsafe {
             input.setExpectsMediaDataInRealTime(true);
             if !writer.canAddInput(&input) {
-                return Err("the writer takes no H.264 input".to_owned());
+                return Err("the writer takes no input of this video's codec".to_owned());
             }
             writer.addInput(&input);
             if !writer.startWriting() {
@@ -115,8 +115,12 @@ impl Mp4Writer {
             self.waiting_for_keyframe = true;
             return Ok(());
         }
-        h264::to_avcc(&frame.data, &mut self.avcc).map_err(|error| error.to_string())?;
-        let sample = sample_buffer(&self.avcc, format, Timing::Presented(pts_time(frame.pts)))
+        let sample = format
+            .sample(
+                &frame.data,
+                &mut self.scratch,
+                Timing::Presented(pts_time(frame.pts)),
+            )
             .map_err(|error| error.to_string())?;
         // SAFETY: a sample of the input's format, after the session started, later than the
         // last one.
@@ -159,14 +163,14 @@ impl Writer for Mp4Writer {
         self.segment.pressed(pts, at);
     }
 
-    fn configure(&mut self, config: &[u8]) -> Option<End> {
-        if let Some(end) = self.segment.configure(config, Instant::now()) {
+    fn configure(&mut self, config: &CodecConfig) -> Option<End> {
+        if let Some(end) = self.segment.configure(&config.data, Instant::now()) {
             return Some(end);
         }
-        if self.segment.started() || self.segment.config() != Some(config) {
+        if self.segment.started() || self.segment.config() != Some(&config.data[..]) {
             return None;
         }
-        match format_description(config) {
+        match VideoFormat::new(config) {
             Ok(format) => self.format = Some(format),
             Err(error) => log::warn!("recording: bad codec configuration: {error}"),
         }
@@ -243,9 +247,10 @@ mod tests {
 
     use super::*;
     use crate::macos::frames::tests::{
-        MOVING_IDR, MOVING_P1, MOVING_P2, MOVING_PPS, MOVING_SPS, PPS, SPS, annexb, keyframe,
+        MOVING_IDR, MOVING_P1, MOVING_P2, MOVING_PPS, MOVING_SPS, PPS, SPS, annexb, h264, keyframe,
     };
     use crate::macos::recorder::temp_path;
+    use crate::mirror::codec::fixtures::{hevc_config, hevc_frames};
 
     fn delta(pts: u64) -> Frame {
         Frame {
@@ -267,7 +272,7 @@ mod tests {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
         writer.pressed(None, Instant::now());
-        assert_eq!(writer.configure(&annexb(&[SPS, PPS])), None);
+        assert_eq!(writer.configure(&h264(&[SPS, PPS])), None);
         assert_eq!(writer.frame(&delta(0)), None);
         for index in 0..5 {
             assert_eq!(writer.frame(&keyframe(100_000 + index * 33_333)), None);
@@ -285,7 +290,7 @@ mod tests {
     fn real_delta_frames_are_written_after_their_keyframe() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[MOVING_SPS, MOVING_PPS]));
+        writer.configure(&h264(&[MOVING_SPS, MOVING_PPS]));
         for (index, unit) in [MOVING_IDR, MOVING_P1, MOVING_P2].into_iter().enumerate() {
             let frame = Frame {
                 data: annexb(&[unit]).into(),
@@ -299,13 +304,34 @@ mod tests {
     }
 
     #[test]
+    fn an_h265_stream_is_written_as_hvc1() {
+        let path = temp_path("mp4");
+        let mut writer = Box::new(Mp4Writer::new(path.clone()));
+        writer.configure(&hevc_config());
+        for (index, data) in hevc_frames().into_iter().enumerate() {
+            let frame = Frame {
+                data: data.into(),
+                keyframe: index == 0,
+                pts: index as u64 * 100_000,
+            };
+            assert_eq!(writer.frame(&frame), None);
+        }
+        saved(writer.finish(Instant::now()));
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let has = |tag: &[u8]| bytes.windows(4).any(|window| window == tag);
+        assert!(has(b"hvc1") && has(b"hvcC"));
+        assert!(!has(b"hev1") && !has(b"avc1"));
+    }
+
+    #[test]
     fn a_new_stream_ends_the_recording_and_what_was_written_is_kept() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         writer.frame(&keyframe(0));
         writer.frame(&keyframe(33_333));
-        let other = annexb(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
+        let other = h264(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
         assert_eq!(writer.configure(&other), Some(End::NewStream));
         assert_eq!(writer.frame(&keyframe(66_666)), None);
         saved(writer.finish(Instant::now()));
@@ -317,7 +343,7 @@ mod tests {
         use crate::mirror::sink::{RecordSink, Registry};
         let registry = Registry::default();
         registry.open("phone");
-        registry.configure("phone", &annexb(&[SPS, PPS]));
+        registry.configure("phone", &h264(&[SPS, PPS]));
         registry.frame("phone", keyframe(0));
         let path = temp_path("mp4");
         let recording =
@@ -325,7 +351,7 @@ mod tests {
         let recorder: Arc<dyn RecordSink> = recording.recorder.clone();
         registry.record("phone", recorder).unwrap();
         registry.frame("phone", keyframe(33_333));
-        let rotated = annexb(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
+        let rotated = h264(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
         registry.configure("phone", &rotated);
         assert_eq!(recording.ended.blocking_recv(), Ok(End::NewStream));
         recording.recorder.close();
@@ -339,7 +365,7 @@ mod tests {
     fn nothing_recorded_leaves_no_file() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         writer.frame(&delta(0));
         assert_eq!(writer.finish(Instant::now()), Ok(Recorded::Empty));
         assert!(!path.exists());
@@ -349,7 +375,7 @@ mod tests {
     fn frames_going_back_in_time_are_skipped_not_handed_to_the_writer() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         assert_eq!(writer.frame(&keyframe(200_000)), None);
         assert_eq!(writer.frame(&keyframe(100_000)), None);
         assert_eq!(writer.frame(&keyframe(300_000)), None);
@@ -361,7 +387,7 @@ mod tests {
     fn a_writer_that_failed_leaves_no_file_and_says_why() {
         let path = temp_path("mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         writer.frame(&keyframe(0));
         // SAFETY: cancels the writer this test owns, as a failure inside AVFoundation would
         // stop it.
@@ -374,7 +400,7 @@ mod tests {
     fn a_writer_that_cannot_start_fails_the_recording() {
         let path = std::env::temp_dir().join("masaya-no-such-folder/recording.mp4");
         let mut writer = Box::new(Mp4Writer::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         assert_eq!(writer.frame(&keyframe(0)), Some(End::Failed));
         assert!(writer.finish(Instant::now()).is_err());
         assert!(!path.exists());

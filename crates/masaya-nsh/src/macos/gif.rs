@@ -14,6 +14,7 @@ use objc2_image_io::{
 use super::frames::{Bitmap, FrameDecoder, Properties, encode};
 use super::recorder::{Recorded, Writer};
 use crate::media::{End, GIF_MAX_EDGE, GifTimeline, Sample, Segment, Step};
+use crate::mirror::codec::CodecConfig;
 use crate::mirror::gop::Frame;
 
 /// Records the stream as a GIF at `path`.
@@ -116,11 +117,11 @@ impl Writer for GifWriter {
         self.timeline = GifTimeline::from(pts);
     }
 
-    fn configure(&mut self, config: &[u8]) -> Option<End> {
-        if let Some(end) = self.segment.configure(config, Instant::now()) {
+    fn configure(&mut self, config: &CodecConfig) -> Option<End> {
+        if let Some(end) = self.segment.configure(&config.data, Instant::now()) {
             return Some(end);
         }
-        if self.segment.started() || self.segment.config() != Some(config) {
+        if self.segment.started() || self.segment.config() != Some(&config.data[..]) {
             return None;
         }
         match FrameDecoder::new(config, Some(GIF_MAX_EDGE)) {
@@ -172,7 +173,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, annexb, keyframe};
+    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
     use crate::macos::recorder::temp_path;
     use crate::media::GIF_MAX_FRAMES;
 
@@ -196,7 +197,7 @@ mod tests {
     fn a_frame_every_100_ms_is_written_as_a_looping_gif() {
         let mut writer = Box::new(GifWriter::new(temp_path("gif")));
         writer.pressed(None, Instant::now());
-        assert_eq!(writer.configure(&annexb(&[SPS, PPS])), None);
+        assert_eq!(writer.configure(&h264(&[SPS, PPS])), None);
         for index in 0..10 {
             assert_eq!(writer.frame(&keyframe(index * 50_000)), None);
         }
@@ -215,7 +216,7 @@ mod tests {
         let pressed_at = Instant::now();
         let mut writer = Box::new(GifWriter::new(temp_path("gif")));
         writer.pressed(Some(300_000), pressed_at);
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         for backlog in [0, 100_000, 200_000, 300_000] {
             writer.frame(&keyframe(backlog));
         }
@@ -231,7 +232,7 @@ mod tests {
     fn the_gif_stops_by_itself_at_300_frames() {
         let mut writer = Box::new(GifWriter::new(temp_path("gif")));
         writer.pressed(None, Instant::now());
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         let mut ended = None;
         for index in 0..GIF_MAX_FRAMES as u64 + 10 {
             if let Some(end) = writer.frame(&keyframe(index * 100_000)) {
@@ -248,7 +249,7 @@ mod tests {
     #[test]
     fn a_frame_that_does_not_decode_is_skipped() {
         let mut writer = Box::new(GifWriter::new(temp_path("gif")));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         writer.frame(&keyframe(0));
         let broken = Frame {
             data: vec![0, 0, 0, 1, 0x41, 0xff].into(),
@@ -264,7 +265,7 @@ mod tests {
     fn no_frames_leave_no_gif() {
         let path = temp_path("gif");
         let mut writer = Box::new(GifWriter::new(path.clone()));
-        writer.configure(&annexb(&[SPS, PPS]));
+        writer.configure(&h264(&[SPS, PPS]));
         assert_eq!(writer.finish(Instant::now()), Ok(Recorded::Empty));
         assert!(!path.exists());
     }
