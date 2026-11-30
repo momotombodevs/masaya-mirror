@@ -102,3 +102,22 @@ fn push_line(lines: &Mutex<VecDeque<String>>, raw: &[u8]) {
     }
     lines.push_back(line);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_output_keeps_exactly_the_newest_lines_for_every_count() {
+        for count in 0..=SERVER_OUTPUT_LINES * 2 + 1 {
+            let lines = Mutex::new(VecDeque::new());
+            for n in 0..count {
+                push_line(&lines, format!("{n}\n").as_bytes());
+            }
+            let kept: Vec<String> = lock(&lines).iter().cloned().collect();
+            let first = count.saturating_sub(SERVER_OUTPUT_LINES);
+            let expected: Vec<String> = (first..count).map(|n| n.to_string()).collect();
+            assert_eq!(kept, expected, "{count}");
+        }
+    }
+}
