@@ -26,6 +26,8 @@ pub enum ToolbarAction {
     InstallApk,
     /// Takes a screenshot.
     Capture,
+    /// Starts or stops recording.
+    Record,
 }
 
 /// What the window is busy with, which some buttons show.
@@ -33,6 +35,8 @@ pub enum ToolbarAction {
 pub struct Busy {
     /// An APK is being installed: one at a time.
     pub installing: bool,
+    /// The video is being recorded: the record button stops it.
+    pub recording: bool,
 }
 
 /// The icons, ported from the Electron app's `icons.tsx`: 24×24 strokes in the text's color.
@@ -48,6 +52,8 @@ mod icons {
     pub const HOME: &str = r#"<circle cx="12" cy="12" r="7"/>"#;
     pub const RECENTS: &str = r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#;
     pub const CAPTURE: &str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#;
+    pub const RECORD: &str = r#"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>"#;
+    pub const RECORDING: &str = r##"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="#ef4444" stroke="#ef4444"/>"##;
     pub const INSTALL_APK: &str = r#"<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>"#;
 }
 
@@ -75,6 +81,7 @@ fn command_of(action: ToolbarAction) -> Option<Command> {
         ToolbarAction::FullScreen => Some(Command::FullScreen),
         ToolbarAction::InstallApk => None,
         ToolbarAction::Capture => Some(Command::Capture),
+        ToolbarAction::Record => Some(Command::Record),
     }
 }
 
@@ -112,6 +119,18 @@ fn icon_button(
     action: ToolbarAction,
     on_action: Rc<dyn Fn(ToolbarAction)>,
 ) -> impl IntoElement {
+    toggle_button(label, shapes, false, enabled, action, on_action)
+}
+
+/// [`icon_button`] that is on while `selected`, as screen readers say.
+fn toggle_button(
+    label: Key,
+    shapes: &'static str,
+    selected: bool,
+    enabled: Memo<bool>,
+    action: ToolbarAction,
+    on_action: Rc<dyn Fn(ToolbarAction)>,
+) -> impl IntoElement {
     let label = t(label);
     let on_press = move || on_action(action);
     view()
@@ -120,6 +139,7 @@ fn icon_button(
         .child(
             button()
                 .accessibility_label(label)
+                .selected(selected)
                 .disabled(move || !enabled.get())
                 .on_press(on_press)
                 .w(px(32.0))
@@ -242,6 +262,26 @@ pub fn mirror_toolbar(
                     ToolbarAction::Capture,
                     on_action.clone(),
                 ))
+                .child({
+                    let on_action = on_action.clone();
+                    let recording = computed(move || busy.get().recording);
+                    dynamic(move || {
+                        let (label, shapes) = if recording.get() {
+                            (Key::ToolbarStopRecording, icons::RECORDING)
+                        } else {
+                            (Key::ToolbarRecord, icons::RECORD)
+                        };
+                        toggle_button(
+                            label,
+                            shapes,
+                            recording.get(),
+                            enabled,
+                            ToolbarAction::Record,
+                            on_action.clone(),
+                        )
+                        .into_element()
+                    })
+                })
                 .child(icon_button(
                     Key::ToolbarFullScreen,
                     icons::FULL_SCREEN,
@@ -325,6 +365,7 @@ mod tests {
             tooltip_text("Capturar pantalla", ToolbarAction::Capture),
             "Capturar pantalla  ⇧⌘S"
         );
+        assert_eq!(tooltip_text("Grabar", ToolbarAction::Record), "Grabar  ⇧⌘R");
     }
 
     #[test]
@@ -339,6 +380,8 @@ mod tests {
             icons::HOME,
             icons::RECENTS,
             icons::CAPTURE,
+            icons::RECORD,
+            icons::RECORDING,
             icons::INSTALL_APK,
         ] {
             let markup = icon_markup(shapes);

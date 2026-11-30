@@ -24,8 +24,10 @@ fn main() -> impl std::process::Termination {
             ..Default::default()
         },
     );
-    // ⌘Q: every mirror window closes and its session with it, before the process ends.
+    // ⌘Q: every mirror window closes and its session with it, before the process ends. A
+    // window that was recording saves it on its way out.
     masaya_nsh::macos::windows::close_all();
+    masaya_nsh::macos::recorder::wait_for_saves(std::time::Duration::from_secs(15));
     exit
 }
 

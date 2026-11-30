@@ -1,8 +1,114 @@
-//! The names of what the mirror saves (ports `capture.handlers.ts`): a screenshot is
-//! `captura_<stamp>.png`, a recording `grabacion_<stamp>.mp4` or `.gif`, stamped with the local
-//! date and time.
+//! What the mirror saves, apart from how it writes it: the names (ports `capture.handlers.ts`:
+//! a screenshot is `captura_<stamp>.png`, a recording `grabacion_<stamp>.mp4` or `.gif`, stamped
+//! with the local date and time) and when a recording starts and ends ([`Segment`]).
 
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A video recording stops at this size and is saved as usual (`MAX_RECORDING_BYTES`).
+pub const MAX_VIDEO_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Why a recording ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// The user stopped it.
+    Stopped,
+    /// The stream changed (the phone rotated): what was recorded is saved.
+    NewStream,
+    /// It reached its size limit.
+    Limit,
+    /// The stream ended or the window closed.
+    Gone,
+    /// Writing failed.
+    Failed,
+}
+
+/// What a recording does with the next frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing written yet and this is not a keyframe: it would not decode.
+    Skip,
+    /// The first frame, a keyframe: the file starts at it.
+    Start,
+    Write,
+    /// The recording is over.
+    End(End),
+}
+
+/// One stream's worth of a recording: it starts at a keyframe, ends when the stream changes or
+/// it would pass `max_bytes`, and takes nothing after it ended.
+#[derive(Debug)]
+pub struct Segment {
+    config: Option<Vec<u8>>,
+    started: bool,
+    bytes: u64,
+    max_bytes: u64,
+    ended: Option<End>,
+}
+
+impl Segment {
+    pub fn new(max_bytes: u64) -> Self {
+        Self {
+            config: None,
+            started: false,
+            bytes: 0,
+            max_bytes,
+            ended: None,
+        }
+    }
+
+    /// A codec configuration arrived: `Some` when it ends the recording (a different stream
+    /// once frames were written). Before that, the newest configuration is the one recorded.
+    pub fn configure(&mut self, config: &[u8]) -> Option<End> {
+        if self.ended.is_some() {
+            return None;
+        }
+        if self.config.as_deref() == Some(config) {
+            return None;
+        }
+        if self.started {
+            return self.end(End::NewStream);
+        }
+        self.config = Some(config.to_vec());
+        None
+    }
+
+    /// The configuration recorded.
+    pub fn config(&self) -> Option<&[u8]> {
+        self.config.as_deref()
+    }
+
+    /// A frame of `len` bytes arrived.
+    pub fn frame(&mut self, len: usize, keyframe: bool) -> Step {
+        if self.ended.is_some() || self.config.is_none() {
+            return Step::Skip;
+        }
+        if self.bytes + len as u64 > self.max_bytes {
+            return self.end(End::Limit).map_or(Step::Skip, Step::End);
+        }
+        let step = match (self.started, keyframe) {
+            (false, false) => return Step::Skip,
+            (false, true) => Step::Start,
+            (true, _) => Step::Write,
+        };
+        self.started = true;
+        self.bytes += len as u64;
+        step
+    }
+
+    /// Ends it for `why`, unless it ended already: the first reason is the one that counts.
+    pub fn end(&mut self, why: End) -> Option<End> {
+        if self.ended.is_some() {
+            return None;
+        }
+        self.ended = Some(why);
+        Some(why)
+    }
+
+    /// Whether anything was written.
+    pub fn started(&self) -> bool {
+        self.started
+    }
+}
 
 /// What a file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +195,43 @@ mod tests {
         assert_eq!(stamp(instant, MANAGUA), "2026-11-30_09-04-05");
         assert_eq!(stamp(instant, TOKYO), "2026-12-01_00-04-05");
         assert_eq!(stamp(LEAP_DAY_2024_UTC, 0), "2024-02-29_00-00-00");
+    }
+
+    #[test]
+    fn a_segment_starts_at_a_keyframe_of_the_newest_configuration() {
+        let mut segment = Segment::new(100);
+        assert_eq!(segment.frame(10, true), Step::Skip, "no configuration yet");
+        assert_eq!(segment.configure(b"a"), None);
+        assert_eq!(segment.configure(b"b"), None, "nothing written yet");
+        assert_eq!(segment.config(), Some(&b"b"[..]));
+        assert_eq!(segment.frame(10, false), Step::Skip);
+        assert!(!segment.started());
+        assert_eq!(segment.frame(10, true), Step::Start);
+        assert_eq!(segment.frame(10, false), Step::Write);
+        assert_eq!(segment.frame(10, true), Step::Write);
+        assert!(segment.started());
+    }
+
+    #[test]
+    fn a_new_stream_ends_it_but_the_same_one_again_does_not() {
+        let mut segment = Segment::new(100);
+        segment.configure(b"a");
+        segment.frame(10, true);
+        assert_eq!(segment.configure(b"a"), None);
+        assert_eq!(segment.configure(b"b"), Some(End::NewStream));
+        assert_eq!(segment.frame(10, true), Step::Skip);
+        assert_eq!(segment.configure(b"c"), None);
+    }
+
+    #[test]
+    fn the_limit_ends_it_before_the_frame_that_would_pass_it() {
+        let mut segment = Segment::new(25);
+        segment.configure(b"a");
+        assert_eq!(segment.frame(10, true), Step::Start);
+        assert_eq!(segment.frame(15, false), Step::Write);
+        assert_eq!(segment.frame(1, false), Step::End(End::Limit));
+        assert_eq!(segment.frame(1, false), Step::Skip);
+        assert_eq!(segment.end(End::Stopped), None, "the first reason counts");
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::reconnect::Reconnect;
 use crate::screens::capture::Captures;
 use crate::screens::controller::{Mirror, Opener};
 use crate::screens::live_settings;
+use crate::screens::recording::{Recordings, Status};
 use crate::screens::toolbar::{Busy, ToolbarAction, mirror_toolbar, navigation_bar};
 use crate::settings::SettingsHub;
 use crate::source::{AdbSource, DeviceSource};
@@ -157,9 +158,21 @@ pub fn mirror_screen(
         });
     };
     let captures = Captures::new(Rc::new(show_status));
+    let recordings = Recordings::new(Status {
+        show: Rc::new(show_status),
+        hold: Rc::new(hold_status),
+        clear: Rc::new(move || status.update(StatusMessage::clear)),
+    });
+    {
+        // A recording belongs to the session it started in: a drop or a new start ends it.
+        let recordings = recordings.clone();
+        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
+    }
+    let recording = recordings.recording();
     let installing = signal(false);
     let busy = computed(move || Busy {
         installing: installing.get(),
+        recording: recording.get(),
     });
     // One install at a time, from the open dialog or a file dropped on the video.
     let install: Rc<dyn Fn(PathBuf)> = {
@@ -235,6 +248,10 @@ pub fn mirror_screen(
                 captures.take(key, then);
             }
         }
+        ToolbarAction::Record => {
+            let format = settings.with_untracked(|settings| settings.recording_format);
+            recordings.toggle(state.with_untracked(MirrorView::key), format);
+        }
     });
     {
         // The menu's actions on this window's phone go where the toolbar's do.
@@ -246,6 +263,7 @@ pub fn mirror_screen(
                     WindowEvent::FullScreen(on) => full_screen.set(on),
                     WindowEvent::Phone(action) => on_action(ToolbarAction::Phone(action)),
                     WindowEvent::Capture => on_action(ToolbarAction::Capture),
+                    WindowEvent::Record => on_action(ToolbarAction::Record),
                 }
             }
         });

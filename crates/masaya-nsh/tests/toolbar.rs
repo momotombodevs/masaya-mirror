@@ -22,14 +22,18 @@ static START: Mutex<()> = Mutex::new(());
 const CONNECT: &str = "Conectar (prueba)";
 /// A button the test presses to start or end an install, as the screen does.
 const INSTALLING: &str = "Instalando (prueba)";
+/// A button the test presses to start or end a recording, as the screen does.
+const RECORDING: &str = "Grabando (prueba)";
 
 #[component]
 fn TestBars() -> impl IntoElement {
     let enabled = signal(false);
     let running = computed(move || enabled.get());
     let installing = signal(false);
+    let recording = signal(false);
     let busy = computed(move || Busy {
         installing: installing.get(),
+        recording: recording.get(),
     });
     let on_action: Rc<dyn Fn(ToolbarAction)> =
         Rc::new(|action| PRESSED.lock().unwrap().push(action));
@@ -58,6 +62,11 @@ fn TestBars() -> impl IntoElement {
                 .on_press(move || installing.update(|on| *on = !*on))
                 .child(text(INSTALLING)),
         )
+        .child(
+            button()
+                .on_press(move || recording.update(|on| *on = !*on))
+                .child(text(RECORDING)),
+        )
         .child(navigation_bar(running, on_action))
 }
 
@@ -77,12 +86,13 @@ fn label(key: Key) -> String {
     format!("label:{}", t(key))
 }
 
-const BUTTONS: [Key; 10] = [
+const BUTTONS: [Key; 11] = [
     Key::ToolbarVolumeUp,
     Key::ToolbarVolumeDown,
     Key::ToolbarPower,
     Key::ToolbarRotate,
     Key::ToolbarCapture,
+    Key::ToolbarRecord,
     Key::ToolbarFullScreen,
     Key::ToolbarInstallApk,
     Key::NavigationBack,
@@ -124,6 +134,7 @@ fn each_button_asks_for_its_own_action() {
             phone_key(DeviceKey::Power),
             ToolbarAction::Phone(PhoneAction::Rotate),
             ToolbarAction::Capture,
+            ToolbarAction::Record,
             ToolbarAction::FullScreen,
             ToolbarAction::InstallApk,
             phone_key(DeviceKey::Back),
@@ -146,6 +157,20 @@ fn install_apk_waits_for_the_install_running_to_end() {
     app.press(INSTALLING).unwrap();
     app.idle(std::time::Duration::from_millis(50)).unwrap();
     assert!(app.screen().enabled(&install).unwrap());
+}
+
+#[test]
+fn the_record_button_stops_the_recording_while_one_runs() {
+    let (mut app, _guard) = start();
+    app.press(CONNECT).unwrap();
+    app.wait_for("Listo").unwrap();
+    app.press(RECORDING).unwrap();
+    app.wait_for(&label(Key::ToolbarStopRecording)).unwrap();
+    assert!(!app.screen().matches(&label(Key::ToolbarRecord)).unwrap());
+    app.press(&label(Key::ToolbarStopRecording)).unwrap();
+    assert_eq!(*PRESSED.lock().unwrap(), [ToolbarAction::Record]);
+    app.press(RECORDING).unwrap();
+    app.wait_for(&label(Key::ToolbarRecord)).unwrap();
 }
 
 #[test]

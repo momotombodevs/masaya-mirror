@@ -104,9 +104,14 @@ fn run(mtm: MainThreadMarker, command: Command) {
             }
             None => log::debug!("menu: {action:?} with no mirror window key"),
         },
-        Command::Capture => {
+        Command::Capture | Command::Record => {
+            let event = if command == Command::Capture {
+                WindowEvent::Capture
+            } else {
+                WindowEvent::Record
+            };
             if let Some((serial, generation, mirrors)) = windows::key_mirror(mtm) {
-                mirrors.send(&serial, generation, WindowEvent::Capture);
+                mirrors.send(&serial, generation, event);
             }
         }
         Command::Toggle(toggle) => {
@@ -153,6 +158,7 @@ fn standard_action(command: Command) -> Option<Sel> {
         | Command::Refresh
         | Command::Phone(_)
         | Command::Capture
+        | Command::Record
         | Command::Toggle(_)
         | Command::ShowDevices => {
             return None;

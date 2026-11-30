@@ -55,6 +55,8 @@ pub enum WindowEvent {
     Phone(PhoneAction),
     /// The menu asked for a screenshot (the window is key).
     Capture,
+    /// The menu asked to start or stop recording (the window is key).
+    Record,
 }
 
 #[derive(Default)]

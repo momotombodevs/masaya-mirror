@@ -109,12 +109,13 @@ pub fn sample_buffer(
     };
     check("CMBlockBufferReplaceDataBytes", status)?;
 
+    // Decoded in the order presented, as scrcpy's own recorder writes them (`dts = pts`): the
+    // phone's encoder sends no B-frames.
     let timing = pts.map(|pts| CMSampleTimingInfo {
         // SAFETY: a constant CoreMedia defines.
         duration: unsafe { kCMTimeInvalid },
         presentationTimeStamp: pts,
-        // SAFETY: as above.
-        decodeTimeStamp: unsafe { kCMTimeInvalid },
+        decodeTimeStamp: pts,
     });
     let size = avcc.len();
     let mut sample: *mut CMSampleBuffer = ptr::null_mut();

@@ -97,11 +97,19 @@ pub enum Key {
     SaveScreenshotTitle,
     SaveCancelled,
     ScreenshotSaved,
+    ToolbarRecord,
+    ToolbarStopRecording,
+    MenuRecord,
+    Recording,
+    RecordingLimit,
+    SaveRecordingTitle,
+    VideoSaved,
+    RecordingSaveFailed,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 83] = [
+    pub const ALL: [Key; 91] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -185,6 +193,14 @@ impl Key {
         Key::SaveScreenshotTitle,
         Key::SaveCancelled,
         Key::ScreenshotSaved,
+        Key::ToolbarRecord,
+        Key::ToolbarStopRecording,
+        Key::MenuRecord,
+        Key::Recording,
+        Key::RecordingLimit,
+        Key::SaveRecordingTitle,
+        Key::VideoSaved,
+        Key::RecordingSaveFailed,
     ];
 }
 
@@ -383,6 +399,22 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::SaveCancelled, En) => "Save cancelled",
         (Key::ScreenshotSaved, Es) => "Captura guardada",
         (Key::ScreenshotSaved, En) => "Screenshot saved",
+        (Key::ToolbarRecord, Es) => "Grabar",
+        (Key::ToolbarRecord, En) => "Record",
+        (Key::ToolbarStopRecording, Es) => "Detener grabación",
+        (Key::ToolbarStopRecording, En) => "Stop recording",
+        (Key::MenuRecord, Es) => "Grabar",
+        (Key::MenuRecord, En) => "Record",
+        (Key::Recording, Es) => "Grabando",
+        (Key::Recording, En) => "Recording",
+        (Key::RecordingLimit, Es) => "Límite de grabación alcanzado",
+        (Key::RecordingLimit, En) => "Recording limit reached",
+        (Key::SaveRecordingTitle, Es) => "Guardar grabación",
+        (Key::SaveRecordingTitle, En) => "Save recording",
+        (Key::VideoSaved, Es) => "Video guardado",
+        (Key::VideoSaved, En) => "Video saved",
+        (Key::RecordingSaveFailed, Es) => "No se pudo guardar la grabación",
+        (Key::RecordingSaveFailed, En) => "Could not save the recording",
     }
 }
 
@@ -666,7 +698,15 @@ mod tests {
             Key::Copied => Key::SaveScreenshotTitle,
             Key::SaveScreenshotTitle => Key::SaveCancelled,
             Key::SaveCancelled => Key::ScreenshotSaved,
-            Key::ScreenshotSaved => return None,
+            Key::ScreenshotSaved => Key::ToolbarRecord,
+            Key::ToolbarRecord => Key::ToolbarStopRecording,
+            Key::ToolbarStopRecording => Key::MenuRecord,
+            Key::MenuRecord => Key::Recording,
+            Key::Recording => Key::RecordingLimit,
+            Key::RecordingLimit => Key::SaveRecordingTitle,
+            Key::SaveRecordingTitle => Key::VideoSaved,
+            Key::VideoSaved => Key::RecordingSaveFailed,
+            Key::RecordingSaveFailed => return None,
         })
     }
 

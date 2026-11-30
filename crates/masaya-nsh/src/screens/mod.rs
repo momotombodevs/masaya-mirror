@@ -2,6 +2,7 @@ pub mod capture;
 pub mod controller;
 pub mod devices;
 pub mod mirror;
+pub mod recording;
 pub mod toolbar;
 
 use nsh_core::prelude::*;
