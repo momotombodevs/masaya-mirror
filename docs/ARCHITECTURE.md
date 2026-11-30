@@ -67,7 +67,7 @@ estéreo): no hay retardo de codificador ni nada que decodificar, a cambio de ~1
 video. Si el teléfono no puede dar audio (Android 10 o anterior, o falla la captura), el espejo sigue sin él.
 `mirror::audio::pump` lee los paquetes en un worker de tokio y `macos::audio_player` los reproduce en un hilo
 propio con `AVSampleBufferAudioRenderer` y `AVSampleBufferRenderSynchronizer`. `mirror::audio::Timeline` pone
-cada paquete justo detrás del anterior, unos 40 ms por delante del reloj (más si la red se atasca), y descarta
+cada paquete justo detrás del anterior, unos 40 ms por delante del reloj (más si la red se atasca, y vuelve a bajar cuando se estabiliza), y descarta
 lo encolado si pasa de 250 ms. Los errores de audio se registran y nunca detienen el video; el audio se
 detiene con la sesión.
 

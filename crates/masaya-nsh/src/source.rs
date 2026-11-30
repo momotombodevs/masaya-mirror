@@ -64,9 +64,8 @@ pub trait DeviceSource: Send + Sync + 'static {
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture;
 }
 
-/// What the app asks scrcpy for: the saved size, bit rate and audio, as H.264 video only. The
-/// decoder only takes H.264 until H.265 lands (F4), so a saved `h265` is ignored here but kept
-/// on disk; clipboard sync is not there yet either.
+/// What the app asks scrcpy for: the saved settings, with H.264 video, the only codec the decoder
+/// takes (a saved `h265` stays on disk).
 fn mirror_options(settings: &Settings) -> MirrorOptions {
     MirrorOptions {
         video_codec: VideoCodec::H264,
@@ -151,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_uses_the_saved_size_bit_rate_and_audio_as_h264_only() {
+    fn the_mirror_requests_h264_only() {
         let mut settings = Settings::default();
         settings.mirror.max_size = 1280;
         settings.mirror.video_bit_rate = 8_000_000;

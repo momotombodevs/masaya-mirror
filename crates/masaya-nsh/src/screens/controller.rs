@@ -90,6 +90,11 @@ impl Session for ScrcpySession {
 
     #[cfg(target_os = "macos")]
     fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        let codec = self.audio?.codec;
+        if codec != masaya_core::scrcpy::stream::AudioCodec::Raw {
+            log::warn!("mirror: the phone sends {codec:?} audio, only raw PCM plays");
+            return None;
+        }
         let reader = self.take_audio()?;
         Some(Box::pin(crate::mirror::audio::pump(
             reader,
@@ -492,6 +497,8 @@ mod tests {
         /// Audio players started, and stopped.
         audio_starts: AtomicUsize,
         audio_stops: Arc<AtomicUsize>,
+        /// The phone sends no audio (Android 10, or the setting is off).
+        silent: bool,
     }
 
     impl Script {
@@ -541,6 +548,9 @@ mod tests {
         }
 
         fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+            if self.script.silent {
+                return None;
+            }
             struct Player(Arc<AtomicUsize>);
             impl Drop for Player {
                 fn drop(&mut self) {
@@ -732,6 +742,22 @@ mod tests {
             app.idle(Duration::from_millis(20)).unwrap();
         }
         assert_eq!(script.audio(), (2, 2));
+    }
+
+    #[test]
+    fn a_phone_without_audio_mirrors_and_closes_as_usual() {
+        let script = Arc::new(Script {
+            answers: Mutex::new([true].into_iter().collect()),
+            silent: true,
+            ..Script::default()
+        });
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        app.press(CLOSE).unwrap();
+        app.wait_for_gone(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(script.audio(), (0, 0));
+        assert_eq!(script.closes(), 1);
     }
 
     #[test]
