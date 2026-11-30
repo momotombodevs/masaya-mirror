@@ -1,6 +1,6 @@
 [package]
 name = "masaya-core"
-description = "Android mirroring core for Masaya: adb, the scrcpy protocol and the IPC result contract. No UI dependencies."
+description = "Android mirroring core for Masaya: adb and the scrcpy protocol. No UI dependencies."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
