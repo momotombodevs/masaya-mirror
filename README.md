@@ -4,6 +4,8 @@ Espeja y controla dispositivos Android desde el Mac. App nativa en Rust para **m
 Apple Silicon**, construida con [NSH](https://crates.io/crates/nsh-core) sobre `crates/masaya-core`, sin
 Chromium ni Node. Pensada para QA, sin instalar scrcpy.
 
+Sitio y descargas: **[masaya.momotombo.dev](https://masaya.momotombo.dev)**.
+
 > **Windows, Linux y Mac Intel ya no tienen soporte.** La última versión para ellos es la app Electron
 > [v0.3.3](https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3), que no recibe más
 > correcciones. La decisión está en [ADR-0004](docs/adr/0004-app-nativa-con-nsh.md).
