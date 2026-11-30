@@ -3,17 +3,34 @@
 use std::io;
 
 use crate::i18n::{Locale, Msg};
-use crate::ipc::IpcResult;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdbError {
-    /// No usable `adb` executable. The renderer offers the setup assistant for this one.
+    /// No usable `adb` executable. The app offers to install or pick one.
     #[error("adb not found")]
     NotFound,
     /// A command did not answer in time.
     #[error("adb timed out")]
     TimedOut,
-    /// adb (or the device) answered with an error; the text is meant for the user.
+    /// This adb or this network cannot discover phones over mDNS.
+    #[error("mDNS is not available")]
+    MdnsUnsupported,
+    /// No phone scanned the pairing QR in time.
+    #[error("no phone scanned the pairing code")]
+    PairingTimeout,
+    /// `adb pair` failed without saying why.
+    #[error("pairing failed")]
+    PairFailed,
+    /// `adb connect` failed without saying why.
+    #[error("connecting failed")]
+    ConnectFailed,
+    /// `adb install` failed without saying why.
+    #[error("installing failed")]
+    InstallFailed,
+    /// Only phones connected over the network (`host:port`) can be disconnected.
+    #[error("not a Wi-Fi device")]
+    NotWifi,
+    /// adb (or the device) answered with an error: its own words, shown as they are.
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]
@@ -23,54 +40,33 @@ pub enum AdbError {
 impl AdbError {
     /// The text shown to the user, in their language.
     pub fn user_message(&self, locale: Locale) -> String {
-        match self {
-            Self::NotFound => crate::ipc::ADB_NOT_FOUND_MESSAGE.to_owned(),
-            Self::TimedOut => Msg::AdbTimeout.text(locale),
-            Self::Failed(message) if !message.is_empty() => message.clone(),
-            Self::Failed(_) => Msg::AdbUnknown.text(locale),
-            Self::Io(error) => error.to_string(),
-        }
-    }
-
-    /// Same mapping as `commandFailure` in the removed Electron app.
-    pub fn into_ipc<T>(self, locale: Locale) -> IpcResult<T> {
-        match self {
-            Self::NotFound => IpcResult::adb_not_found(),
-            other => IpcResult::err(other.user_message(locale)),
-        }
+        let msg = match self {
+            Self::NotFound => Msg::AdbNotFound,
+            Self::TimedOut => Msg::AdbTimeout,
+            Self::MdnsUnsupported => Msg::MdnsUnsupported,
+            Self::PairingTimeout => Msg::PairingTimeout,
+            Self::PairFailed => Msg::PairFailed,
+            Self::ConnectFailed => Msg::ConnectFailed,
+            Self::InstallFailed => Msg::InstallFailed,
+            Self::NotWifi => Msg::WifiOnlyDisconnect,
+            Self::Failed(message) if !message.is_empty() => return message.clone(),
+            Self::Failed(_) => Msg::AdbUnknown,
+            Self::Io(error) => return error.to_string(),
+        };
+        msg.text(locale)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::ErrorCode;
 
     #[test]
-    fn missing_adb_becomes_the_coded_failure() {
-        let result: IpcResult<()> = AdbError::NotFound.into_ipc(Locale::Es);
+    fn adbs_own_words_are_shown_as_they_are_and_silence_is_the_unknown_message() {
         assert_eq!(
-            result,
-            IpcResult::Err {
-                error: crate::ipc::ADB_NOT_FOUND_MESSAGE.to_owned(),
-                code: Some(ErrorCode::AdbNotFound)
-            }
+            AdbError::Failed("failed to connect".into()).user_message(Locale::En),
+            "failed to connect"
         );
-    }
-
-    #[test]
-    fn timeout_uses_the_translated_message() {
-        let result: IpcResult<()> = AdbError::TimedOut.into_ipc(Locale::En);
-        assert_eq!(
-            result,
-            IpcResult::err(
-                "adb is not responding. Reconnect the phone, or run `adb kill-server` and try again."
-            )
-        );
-    }
-
-    #[test]
-    fn empty_failure_text_falls_back_to_the_unknown_message() {
         assert_eq!(
             AdbError::Failed(String::new()).user_message(Locale::En),
             "Could not run adb."

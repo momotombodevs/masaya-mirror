@@ -1,24 +1,23 @@
 //! Wheel and trackpad deltas into Android scroll notches, the unit scrcpy sends (1 = one notch
-//! of a mouse wheel on the phone). Ports `wheelDeltaToNotches` from `useMirrorInput.ts`.
+//! of a mouse wheel on the phone).
 //!
-//! The renderer read Chromium's DOM deltas. On macOS Chromium hands a trackpad's precise deltas
-//! through as pixels (points) and turns each line of a classic wheel into 40 pixels; the renderer
-//! then counted 100 pixels as a notch. Reading `NSEvent` directly, the same rules give the same
-//! scroll as the Electron app. DOM deltas are the negation of `scrollingDeltaX/Y`, and the
-//! renderer negated them again, so `NSEvent`'s deltas keep their sign.
+//! A trackpad's precise deltas are points, and 100 of them make a notch; a classic wheel's line
+//! counts as 40 points, as web browsers on macOS scroll it. `NSEvent`'s deltas keep their sign:
+//! positive is away from the user, which Android reads as scrolling up.
 
 /// The most a single message may scroll, as `masaya_core` validates it.
-pub const MAX_SCROLL_NOTCHES: f32 = 10.0;
+const MAX_SCROLL_NOTCHES: f32 = 10.0;
 
-/// Chromium's pixels per notch (the renderer's `PIXELS_PER_NOTCH`).
+/// Points per notch.
 const POINTS_PER_NOTCH: f64 = 100.0;
 
-/// Chromium's pixels per line of a non-precise wheel on macOS (`kScrollbarPixelsPerCocoaTick`).
+/// Points per line of a non-precise wheel, as Chromium counts them on macOS
+/// (`kScrollbarPixelsPerCocoaTick`).
 const POINTS_PER_LINE: f64 = 40.0;
 
 /// One axis of `NSEvent::scrollingDeltaX/Y` in notches. `precise` is
 /// `NSEvent::hasPreciseScrollingDeltas` (a trackpad or Magic Mouse: points; otherwise lines).
-pub fn delta_to_notches(delta: f64, precise: bool) -> f32 {
+fn delta_to_notches(delta: f64, precise: bool) -> f32 {
     if !delta.is_finite() {
         return 0.0;
     }
@@ -48,13 +47,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hundred_trackpad_points_are_one_notch() {
+    fn a_hundred_trackpad_points_or_two_and_a_half_wheel_lines_are_one_notch() {
         assert!(close(delta_to_notches(100.0, true), 1.0));
         assert!(close(delta_to_notches(-25.0, true), -0.25));
-    }
-
-    #[test]
-    fn a_wheel_line_scrolls_as_far_as_in_the_electron_app() {
         assert!(close(delta_to_notches(1.0, false), 0.4));
         assert!(close(delta_to_notches(-5.0, false), -2.0));
     }

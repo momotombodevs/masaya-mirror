@@ -314,12 +314,7 @@ mod tests {
             }]
         );
         assert_eq!(*host.focused.lock().unwrap(), ["A1"]);
-    }
 
-    #[test]
-    fn several_phones_open_at_once() {
-        let (mirrors, host) = with_recorder();
-        mirrors.open_or_focus("A1", "Pixel 8");
         mirrors.open_or_focus("B2", "Galaxy S23");
         assert!(mirrors.is_open("A1") && mirrors.is_open("B2"));
         assert_eq!(host.opened.lock().unwrap().len(), 2);
@@ -399,15 +394,11 @@ mod tests {
         mirrors.closed("A1", 1);
         assert!(!mirrors.send("A1", 1, WindowEvent::FullScreen(false)));
         assert!(events.try_recv().is_err());
-    }
 
-    #[test]
-    fn a_closed_or_older_window_cannot_listen() {
-        let (mirrors, _) = with_recorder();
         mirrors.open_or_focus("A1", "Pixel 8");
-        let mut stale = mirrors.listen("A1", 0);
-        assert!(!mirrors.send("A1", 0, WindowEvent::FullScreen(true)));
-        assert!(stale.try_recv().is_err());
+        let mut stale = mirrors.listen("A1", 1);
+        assert!(!mirrors.send("A1", 1, WindowEvent::FullScreen(true)));
+        assert!(stale.try_recv().is_err(), "an older window cannot listen");
         let mut never = mirrors.listen("Z9", 1);
         assert!(never.try_recv().is_err());
     }

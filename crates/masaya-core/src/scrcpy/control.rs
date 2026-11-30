@@ -1,7 +1,6 @@
 //! Messages on the control socket: what the client injects into the phone, and what the phone
 //! reports back (its clipboard).
 
-use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::error::AdbError;
@@ -27,13 +26,14 @@ pub mod motion {
     pub const MOVE: u8 = 2;
 }
 
-/// The JSON shape is the renderer's `MirrorControlMessage`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
+/// Android `KeyEvent` actions.
+pub mod key_action {
+    pub const DOWN: u8 = 0;
+    pub const UP: u8 = 1;
+}
+
+/// A message the client injects into the phone.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ControlMessage {
     Touch {
         action: u8,
@@ -70,7 +70,7 @@ pub enum ControlMessage {
     },
     /// Turns the device screen 90°, like the rotate button of the system navigation.
     Rotate,
-    /// Sets the device clipboard. Not sent by the renderer; the clipboard sync uses it.
+    /// Sets the device clipboard, for the clipboard sync.
     SetClipboard {
         text: String,
         paste: bool,
@@ -217,8 +217,6 @@ pub enum DeviceMessage {
     Clipboard(String),
     /// The device applied a `SetClipboard` that asked for an acknowledgement.
     ClipboardAck(u64),
-    /// Output of a simulated HID device. Not used by Masaya, but it must be read off the socket.
-    UhidOutput { id: u16, data: Vec<u8> },
 }
 
 /// Largest device message body accepted, so a corrupt length cannot allocate gigabytes.
@@ -228,56 +226,44 @@ const MAX_DEVICE_MESSAGE: usize = 1 << 20;
 pub async fn read_device_message<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<DeviceMessage>, AdbError> {
-    let mut kind_byte = [0u8; 1];
-    if reader.read(&mut kind_byte).await? == 0 {
-        return Ok(None);
-    }
     let invalid = |what: &str| AdbError::Failed(format!("invalid device message: {what}"));
-    match kind_byte[0] {
-        0 => {
-            let len = reader.read_u32().await? as usize;
-            if len > MAX_DEVICE_MESSAGE {
-                return Err(invalid("clipboard too long"));
+    loop {
+        let mut kind_byte = [0u8; 1];
+        if reader.read(&mut kind_byte).await? == 0 {
+            return Ok(None);
+        }
+        match kind_byte[0] {
+            0 => {
+                let len = reader.read_u32().await? as usize;
+                if len > MAX_DEVICE_MESSAGE {
+                    return Err(invalid("clipboard too long"));
+                }
+                let mut text = vec![0u8; len];
+                reader.read_exact(&mut text).await?;
+                return Ok(Some(DeviceMessage::Clipboard(
+                    String::from_utf8_lossy(&text).into_owned(),
+                )));
             }
-            let mut text = vec![0u8; len];
-            reader.read_exact(&mut text).await?;
-            Ok(Some(DeviceMessage::Clipboard(
-                String::from_utf8_lossy(&text).into_owned(),
-            )))
+            1 => return Ok(Some(DeviceMessage::ClipboardAck(reader.read_u64().await?))),
+            // Output of a simulated HID device, which Masaya never creates: read past it.
+            2 => {
+                let _id = reader.read_u16().await?;
+                let mut data = vec![0u8; usize::from(reader.read_u16().await?)];
+                reader.read_exact(&mut data).await?;
+            }
+            other => return Err(invalid(&format!("unknown type {other}"))),
         }
-        1 => Ok(Some(DeviceMessage::ClipboardAck(reader.read_u64().await?))),
-        2 => {
-            let id = reader.read_u16().await?;
-            let len = reader.read_u16().await? as usize;
-            let mut data = vec![0u8; len];
-            reader.read_exact(&mut data).await?;
-            Ok(Some(DeviceMessage::UhidOutput { id, data }))
-        }
-        other => Err(invalid(&format!("unknown type {other}"))),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn touch(action: u8, pressure: f32) -> ControlMessage {
-        ControlMessage::Touch {
-            action,
-            pointer_id: -1,
-            pointer_x: 540,
-            pointer_y: 960,
-            video_width: 1080,
-            video_height: 1920,
-            pressure,
-            buttons: 1,
-            action_button: 0,
-        }
-    }
+    use crate::testing::touch;
 
     #[test]
     fn touch_is_32_bytes_in_scrcpy_order() {
-        let bytes = touch(motion::DOWN, 1.0).encode().unwrap();
+        let bytes = touch(motion::DOWN).encode().unwrap();
         assert_eq!(bytes.len(), 32);
         assert_eq!(bytes[0], 2, "type");
         assert_eq!(bytes[1], 0, "action");
@@ -406,44 +392,18 @@ mod tests {
 
     #[test]
     fn only_move_touches_are_droppable() {
-        assert!(touch(motion::MOVE, 1.0).is_touch_move());
-        assert!(!touch(motion::DOWN, 1.0).is_touch_move());
-        assert!(!touch(motion::UP, 0.0).is_touch_move());
+        assert!(touch(motion::MOVE).is_touch_move());
+        assert!(!touch(motion::DOWN).is_touch_move());
+        assert!(!touch(motion::UP).is_touch_move());
         assert!(!ControlMessage::Rotate.is_touch_move());
-    }
-
-    #[test]
-    fn deserializes_the_renderer_json() {
-        let touch: ControlMessage = serde_json::from_str(
-            r#"{"type":"touch","action":2,"pointerId":-1,"pointerX":-3,"pointerY":4,
-                "videoWidth":1080,"videoHeight":1920,"pressure":0.5,"buttons":1,"actionButton":0}"#,
-        )
-        .unwrap();
-        assert!(touch.is_touch_move());
-        let key: ControlMessage = serde_json::from_str(
-            r#"{"type":"key","action":1,"keyCode":4,"repeat":0,"metaState":0}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            key,
-            ControlMessage::Key {
-                action: 1,
-                key_code: 4,
-                repeat: 0,
-                meta_state: 0
-            }
-        );
-        let rotate: ControlMessage = serde_json::from_str(r#"{"type":"rotate"}"#).unwrap();
-        assert_eq!(rotate, ControlMessage::Rotate);
-        assert!(serde_json::from_str::<ControlMessage>(r#"{"type":"explode"}"#).is_err());
     }
 
     #[tokio::test]
     async fn reads_device_messages() {
         let mut bytes: &[u8] = &[
             0, 0, 0, 0, 2, b'o', b'k', // clipboard "ok"
+            2, 0, 5, 0, 2, 0xaa, 0xbb, // uhid output, skipped
             1, 0, 0, 0, 0, 0, 0, 0, 9, // ack 9
-            2, 0, 5, 0, 2, 0xaa, 0xbb, // uhid output
         ];
         assert_eq!(
             read_device_message(&mut bytes).await.unwrap(),
@@ -452,13 +412,6 @@ mod tests {
         assert_eq!(
             read_device_message(&mut bytes).await.unwrap(),
             Some(DeviceMessage::ClipboardAck(9))
-        );
-        assert_eq!(
-            read_device_message(&mut bytes).await.unwrap(),
-            Some(DeviceMessage::UhidOutput {
-                id: 5,
-                data: vec![0xaa, 0xbb]
-            })
         );
         assert_eq!(read_device_message(&mut bytes).await.unwrap(), None);
     }

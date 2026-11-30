@@ -86,7 +86,7 @@ cambió algo que scrcpy lee al arrancar (resolución, velocidad, códec, audio, 
 reconecta. «Mostrar toques» y «Mantener pantalla encendida» se leen y escriben en el teléfono por adb.
 
 Al cambiar el idioma, los observadores de `SettingsHub` corren antes que los suscriptores: el idioma de
-la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::live_locale`). El
+la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::ui::live_locale`). El
 video no se reconstruye, y el menú se vuelve a armar.
 
 «Copiar diagnóstico» arma el informe de `diagnostics.rs` (en inglés, con `$HOME` oculto): versiones,
@@ -99,7 +99,7 @@ adb, teléfonos y las últimas 200 líneas de `nsh.log`.
    repositorio), lo lanza y conecta los sockets.
 2. `mirror::pump` corre en un worker de tokio y pasa cada paquete al `Registry` (`mirror::sink`) bajo la clave
    de la sesión. Guarda la última configuración del códec, así una vista que llega tarde puede decodificar.
-3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::codec` convierte
+3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink` (`macos/layer_sink.rs`); `mirror::codec` convierte
    Annex-B en unidades con su longitud delante (AVCC / HVCC) y la capa lo decodifica y lo dibuja en cuanto
    llega, manteniendo la proporción.
 
@@ -154,8 +154,9 @@ en objetos de CoreMedia, el punto de partida de la vista, las capturas y el MP4.
   - **GIF** (`macos::gif`): VideoToolbox decodifica a 480 px como mucho en el lado largo, se guarda un
     cuadro cada 100 ms e ImageIO escribe el GIF al detener.
 - La grabación se escribe en un archivo temporal (`masaya-recording-*` en la carpeta temporal del
-  sistema) y se mueve a donde elige el usuario; si no se guarda, se borra, y al arrancar se limpian los
-  que dejó otra ejecución. Se corta y se guarda si el teléfono gira, si llega al límite de tamaño, si se
+  sistema, `tempfiles`) y se mueve a donde elige el usuario; si no se guarda, se borra, y al arrancar se
+  limpian los que dejó otra ejecución. Las llamadas a AVFoundation pasan por `macos::coremedia::objc_try`:
+  una excepción de Objective-C es un error, no cierra la app. Se corta y se guarda si el teléfono gira, si llega al límite de tamaño, si se
   cae el stream o si se cierra la ventana.
 
 ### Portapapeles e instalar APK

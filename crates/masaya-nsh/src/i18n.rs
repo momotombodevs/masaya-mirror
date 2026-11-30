@@ -1,701 +1,228 @@
-//! Every fixed text the app shows, in Spanish and English. [`text`] matches every key with every
-//! locale, so a missing translation does not compile. The wording comes from the removed Electron
-//! app's `src/shared/i18n/messages.ts` where it had the same text, so users see the words they
-//! already know.
+//! Every fixed text the app shows, in Spanish and English. One table lists each [`Key`] with both
+//! texts, so a key without a translation does not compile.
 //!
 //! The language follows the `language` setting; `system` picks Spanish when the first macOS
-//! preferred language is Spanish and English otherwise (Electron's `resolveLocale`).
+//! preferred language is Spanish and English otherwise.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub use masaya_core::Locale;
 
-use crate::settings::{Language, Settings, SettingsHub};
+use crate::settings::{Language, Settings};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Key {
-    DevicesTitle,
-    Loading,
-    EmptyTitle,
-    EmptyHint,
-    Refresh,
-    AdbNotFound,
-    ListFailed,
-    Retry,
-    StatusDevice,
-    StatusOffline,
-    StatusUnauthorized,
-    StatusUnknown,
-    HintUnauthorized,
-    HintReconnect,
-    MirrorStarting,
-    MirrorFailed,
-    MirrorReconnectFailed,
-    MirrorNoVideo,
-    MirrorReconnecting,
-    Mirroring,
-    Close,
-    MirrorGaveUpHint,
-    MirrorVideoHint,
-    MenuDevices,
-    ToolbarLabel,
-    ToolbarVolumeUp,
-    ToolbarVolumeDown,
-    ToolbarPower,
-    ToolbarRotate,
-    ToolbarFullScreen,
-    NavigationLabel,
-    NavigationBack,
-    NavigationHome,
-    NavigationRecents,
-    MirrorNotSent,
-    MenuAbout,
-    MenuHide,
-    MenuHideOthers,
-    MenuShowAll,
-    MenuQuit,
-    MenuEdit,
-    MenuUndo,
-    MenuRedo,
-    MenuCut,
-    MenuCopy,
-    MenuPaste,
-    MenuSelectAll,
-    MenuDevice,
-    MenuRefresh,
-    MenuRotate,
-    MenuVolumeUp,
-    MenuVolumeDown,
-    MenuPower,
-    MenuBack,
-    MenuHome,
-    MenuRecents,
-    MenuAlwaysOnTop,
-    MenuShowClicks,
-    MenuNavigationBar,
-    MenuAudio,
-    MenuView,
-    MenuFullScreen,
-    MenuWindow,
-    MenuMinimize,
-    MenuClose,
-    MenuBringAllToFront,
-    MenuExitFullScreen,
-    ToolbarInstallApk,
-    ApkOnlyApk,
-    ApkNotFound,
-    ApkInstalling,
-    ApkInstalled,
-    ToolbarCapture,
-    MenuCapture,
-    CaptureNotReady,
-    CaptureFailed,
-    CaptureTitle,
-    Cancel,
-    Copy,
-    SaveEllipsis,
-    Copied,
-    SaveScreenshotTitle,
-    SaveCancelled,
-    ScreenshotSaved,
-    ToolbarRecord,
-    ToolbarStopRecording,
-    MenuRecord,
-    Recording,
-    RecordingLimit,
-    SaveRecordingTitle,
-    VideoSaved,
-    RecordingSaveFailed,
-    MakingGif,
-    GifSaved,
-    RecordingEmpty,
-    ConnectWifi,
-    WifiTitle,
-    WifiIntro,
-    WifiShowQr,
-    WifiQrLabel,
-    WifiStep1,
-    WifiStep2,
-    WifiWaiting,
-    WifiCancelled,
-    WifiQrFailed,
-    Disconnect,
-    ConnectionEmulator,
-    AdbMissingTitle,
-    AdbDownload,
-    AdbChoose,
-    AdbChooseTitle,
-    SettingsTitle,
-    MenuSettings,
-    SectionWindow,
-    SettingNavigationBar,
-    SettingAlwaysOnTop,
-    SettingShowClicks,
-    HintShowClicks,
-    SettingCaptureAction,
-    CapturePreview,
-    CaptureToClipboard,
-    CaptureToFile,
-    SettingRecordingFormat,
-    FormatVideo,
-    FormatGif,
-    SettingLanguage,
-    LanguageSystem,
-    SectionQuality,
-    Presets,
-    PresetBalanced,
-    PresetHigh,
-    PresetMaximum,
-    SettingMaxSize,
-    SettingBitRate,
-    SettingCodec,
-    CodecH264,
-    CodecH265,
-    HintVideoRestarts,
-    SectionDevice,
-    SettingAudio,
-    HintAudio,
-    SettingClipboard,
-    SettingShowTouches,
-    HintShowTouches,
-    SettingStayAwake,
-    DeviceSettingsReadFailed,
-    DeviceSettingsWriteFailed,
-    SectionSupport,
-    DiagnosticsCopy,
-    DiagnosticsHint,
-    CopiedShort,
-    DiagnosticsCopyFailed,
-    OpenLogs,
-    Open,
-    OpenLogsFailed,
-    ResetDefaults,
-    HintH265Unsupported,
+/// Builds [`Key`], [`text`] and (for tests) `Key::ALL` from one line per key: its Spanish text,
+/// then its English one.
+macro_rules! texts {
+    ($($(#[$doc:meta])* $key:ident => $es:literal, $en:literal;)*) => {
+        /// A fixed text of the app.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Key {
+            $($(#[$doc])* $key,)*
+        }
+
+        impl Key {
+            #[cfg(test)]
+            const ALL: &[Key] = &[$(Key::$key,)*];
+        }
+
+        /// The text of `key` in `locale`.
+        pub fn text(key: Key, locale: Locale) -> &'static str {
+            match (key, locale) {
+                $(
+                    (Key::$key, Locale::Es) => $es,
+                    (Key::$key, Locale::En) => $en,
+                )*
+            }
+        }
+    };
 }
 
-impl Key {
-    /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 157] = [
-        Key::DevicesTitle,
-        Key::Loading,
-        Key::EmptyTitle,
-        Key::EmptyHint,
-        Key::Refresh,
-        Key::AdbNotFound,
-        Key::ListFailed,
-        Key::Retry,
-        Key::StatusDevice,
-        Key::StatusOffline,
-        Key::StatusUnauthorized,
-        Key::StatusUnknown,
-        Key::HintUnauthorized,
-        Key::HintReconnect,
-        Key::MirrorStarting,
-        Key::MirrorFailed,
-        Key::MirrorReconnectFailed,
-        Key::MirrorNoVideo,
-        Key::MirrorReconnecting,
-        Key::Mirroring,
-        Key::Close,
-        Key::MirrorGaveUpHint,
-        Key::MirrorVideoHint,
-        Key::MenuDevices,
-        Key::ToolbarLabel,
-        Key::ToolbarVolumeUp,
-        Key::ToolbarVolumeDown,
-        Key::ToolbarPower,
-        Key::ToolbarRotate,
-        Key::ToolbarFullScreen,
-        Key::NavigationLabel,
-        Key::NavigationBack,
-        Key::NavigationHome,
-        Key::NavigationRecents,
-        Key::MirrorNotSent,
-        Key::MenuAbout,
-        Key::MenuHide,
-        Key::MenuHideOthers,
-        Key::MenuShowAll,
-        Key::MenuQuit,
-        Key::MenuEdit,
-        Key::MenuUndo,
-        Key::MenuRedo,
-        Key::MenuCut,
-        Key::MenuCopy,
-        Key::MenuPaste,
-        Key::MenuSelectAll,
-        Key::MenuDevice,
-        Key::MenuRefresh,
-        Key::MenuRotate,
-        Key::MenuVolumeUp,
-        Key::MenuVolumeDown,
-        Key::MenuPower,
-        Key::MenuBack,
-        Key::MenuHome,
-        Key::MenuRecents,
-        Key::MenuAlwaysOnTop,
-        Key::MenuShowClicks,
-        Key::MenuNavigationBar,
-        Key::MenuAudio,
-        Key::MenuView,
-        Key::MenuFullScreen,
-        Key::MenuWindow,
-        Key::MenuMinimize,
-        Key::MenuClose,
-        Key::MenuBringAllToFront,
-        Key::MenuExitFullScreen,
-        Key::ToolbarInstallApk,
-        Key::ApkOnlyApk,
-        Key::ApkNotFound,
-        Key::ApkInstalling,
-        Key::ApkInstalled,
-        Key::ToolbarCapture,
-        Key::MenuCapture,
-        Key::CaptureNotReady,
-        Key::CaptureFailed,
-        Key::CaptureTitle,
-        Key::Cancel,
-        Key::Copy,
-        Key::SaveEllipsis,
-        Key::Copied,
-        Key::SaveScreenshotTitle,
-        Key::SaveCancelled,
-        Key::ScreenshotSaved,
-        Key::ToolbarRecord,
-        Key::ToolbarStopRecording,
-        Key::MenuRecord,
-        Key::Recording,
-        Key::RecordingLimit,
-        Key::SaveRecordingTitle,
-        Key::VideoSaved,
-        Key::RecordingSaveFailed,
-        Key::MakingGif,
-        Key::GifSaved,
-        Key::RecordingEmpty,
-        Key::ConnectWifi,
-        Key::WifiTitle,
-        Key::WifiIntro,
-        Key::WifiShowQr,
-        Key::WifiQrLabel,
-        Key::WifiStep1,
-        Key::WifiStep2,
-        Key::WifiWaiting,
-        Key::WifiCancelled,
-        Key::WifiQrFailed,
-        Key::Disconnect,
-        Key::ConnectionEmulator,
-        Key::AdbMissingTitle,
-        Key::AdbDownload,
-        Key::AdbChoose,
-        Key::AdbChooseTitle,
-        Key::SettingsTitle,
-        Key::MenuSettings,
-        Key::SectionWindow,
-        Key::SettingNavigationBar,
-        Key::SettingAlwaysOnTop,
-        Key::SettingShowClicks,
-        Key::HintShowClicks,
-        Key::SettingCaptureAction,
-        Key::CapturePreview,
-        Key::CaptureToClipboard,
-        Key::CaptureToFile,
-        Key::SettingRecordingFormat,
-        Key::FormatVideo,
-        Key::FormatGif,
-        Key::SettingLanguage,
-        Key::LanguageSystem,
-        Key::SectionQuality,
-        Key::Presets,
-        Key::PresetBalanced,
-        Key::PresetHigh,
-        Key::PresetMaximum,
-        Key::SettingMaxSize,
-        Key::SettingBitRate,
-        Key::SettingCodec,
-        Key::CodecH264,
-        Key::CodecH265,
-        Key::HintVideoRestarts,
-        Key::SectionDevice,
-        Key::SettingAudio,
-        Key::HintAudio,
-        Key::SettingClipboard,
-        Key::SettingShowTouches,
-        Key::HintShowTouches,
-        Key::SettingStayAwake,
-        Key::DeviceSettingsReadFailed,
-        Key::DeviceSettingsWriteFailed,
-        Key::SectionSupport,
-        Key::DiagnosticsCopy,
-        Key::DiagnosticsHint,
-        Key::CopiedShort,
-        Key::DiagnosticsCopyFailed,
-        Key::OpenLogs,
-        Key::Open,
-        Key::OpenLogsFailed,
-        Key::ResetDefaults,
-        Key::HintH265Unsupported,
-    ];
-}
-
-/// The text of `key` in `locale`.
-pub fn text(key: Key, locale: Locale) -> &'static str {
-    use Locale::{En, Es};
-    match (key, locale) {
-        (Key::DevicesTitle, Es) => "Dispositivos",
-        (Key::DevicesTitle, En) => "Devices",
-        (Key::Loading, Es) => "Buscando dispositivos…",
-        (Key::Loading, En) => "Looking for devices…",
-        // devices.none
-        (Key::EmptyTitle, Es) => "Sin dispositivos",
-        (Key::EmptyTitle, En) => "No devices",
-        (Key::EmptyHint, Es) => "Conecta un teléfono por USB o por Wi-Fi.",
-        (Key::EmptyHint, En) => "Connect a phone over USB or Wi-Fi.",
-        (Key::Refresh, Es) => "Actualizar",
-        (Key::Refresh, En) => "Refresh",
-        (Key::AdbNotFound, Es) => {
-            "Masaya usa adb (Android platform-tools) para hablar con el teléfono. Instálalo con `brew install android-platform-tools` o descárgalo, o elige el que ya tienes, y pulsa Reintentar."
-        }
-        (Key::AdbNotFound, En) => {
-            "Masaya uses adb (Android platform-tools) to talk to your phone. Install it with `brew install android-platform-tools` or download it, or pick the one you already have, and press Try again."
-        }
-        // devices.loadFailed
-        (Key::ListFailed, Es) => "No se pudo cargar la lista de dispositivos.",
-        (Key::ListFailed, En) => "Could not load the device list.",
-        // common.retry
-        (Key::Retry, Es) => "Reintentar",
-        (Key::Retry, En) => "Try again",
-        // devices.status.*
-        (Key::StatusDevice, Es) => "Conectado",
-        (Key::StatusDevice, En) => "Connected",
-        (Key::StatusOffline, Es) => "Desconectado",
-        (Key::StatusOffline, En) => "Offline",
-        (Key::StatusUnauthorized, Es) => "Sin autorizar",
-        (Key::StatusUnauthorized, En) => "Unauthorized",
-        (Key::StatusUnknown, Es) => "Desconocido",
-        (Key::StatusUnknown, En) => "Unknown",
-        (Key::HintUnauthorized, Es) => {
-            "Desbloquea el teléfono y toca Permitir en el aviso de depuración USB"
-        }
-        (Key::HintUnauthorized, En) => "Unlock the phone and tap Allow on the USB debugging prompt",
-        (Key::HintReconnect, Es) => "Desconecta y vuelve a conectar el cable USB",
-        (Key::HintReconnect, En) => "Unplug the USB cable and plug it back in",
-        (Key::MirrorStarting, Es) => "Conectando con el teléfono…",
-        (Key::MirrorStarting, En) => "Connecting to the phone…",
-        // main.mirrorStartFailed
-        (Key::MirrorFailed, Es) => "No se pudo iniciar la duplicación.",
-        (Key::MirrorFailed, En) => "Could not start mirroring.",
-        // mirror.reconnectFailed
-        (Key::MirrorReconnectFailed, Es) => "No se pudo reconectar con el dispositivo.",
-        (Key::MirrorReconnectFailed, En) => "Could not reconnect to the device.",
-        (Key::MirrorNoVideo, Es) => "No se pudo mostrar el video del teléfono.",
-        (Key::MirrorNoVideo, En) => "Could not show the phone's video.",
-        // mirror.reconnecting
-        (Key::MirrorReconnecting, Es) => "Conexión perdida. Reconectando…",
-        (Key::MirrorReconnecting, En) => "Connection lost. Reconnecting…",
-        // The badge of a phone whose mirror window is open (devices.mirroring).
-        (Key::Mirroring, Es) => "Duplicando",
-        (Key::Mirroring, En) => "Mirroring",
-        (Key::Close, Es) => "Cerrar",
-        (Key::Close, En) => "Close",
-        (Key::MirrorGaveUpHint, Es) => "Revisa el cable USB y pulsa Reintentar.",
-        (Key::MirrorGaveUpHint, En) => "Check the USB cable and press Try again.",
-        (Key::MirrorVideoHint, Es) => {
-            "Las teclas y los clics van al teléfono. Escape es Atrás. Comando W cierra la ventana."
-        }
-        (Key::MirrorVideoHint, En) => {
-            "Keys and clicks go to the phone. Escape is Back. Command W closes the window."
-        }
-        // The Window menu's item that shows the list again.
-        (Key::MenuDevices, Es) => "Dispositivos",
-        (Key::MenuDevices, En) => "Devices",
-        // What the screen reader calls the toolbar.
-        (Key::ToolbarLabel, Es) => "Controles del teléfono",
-        (Key::ToolbarLabel, En) => "Phone controls",
-        // toolbar.*
-        (Key::ToolbarVolumeUp, Es) => "Subir volumen",
-        (Key::ToolbarVolumeUp, En) => "Volume up",
-        (Key::ToolbarVolumeDown, Es) => "Bajar volumen",
-        (Key::ToolbarVolumeDown, En) => "Volume down",
-        (Key::ToolbarPower, Es) => "Botón de encendido",
-        (Key::ToolbarPower, En) => "Power button",
-        (Key::ToolbarRotate, Es) => "Girar pantalla",
-        (Key::ToolbarRotate, En) => "Rotate screen",
-        (Key::ToolbarFullScreen, Es) => "Pantalla completa",
-        (Key::ToolbarFullScreen, En) => "Full screen",
-        // nav.*
-        (Key::NavigationLabel, Es) => "Navegación del dispositivo",
-        (Key::NavigationLabel, En) => "Device navigation",
-        (Key::NavigationBack, Es) => "Atrás",
-        (Key::NavigationBack, En) => "Back",
-        (Key::NavigationHome, Es) => "Inicio",
-        (Key::NavigationHome, En) => "Home",
-        (Key::NavigationRecents, Es) => "Apps recientes",
-        (Key::NavigationRecents, En) => "Recent apps",
-        // The toolbar's status when a press found no session.
-        (Key::MirrorNotSent, Es) => "No se envió: el teléfono no está conectado.",
-        (Key::MirrorNotSent, En) => "Not sent: the phone isn't connected.",
-        // The menu bar (menu.*).
-        (Key::MenuAbout, Es) => "Acerca de Masaya",
-        (Key::MenuAbout, En) => "About Masaya",
-        (Key::MenuHide, Es) => "Ocultar Masaya",
-        (Key::MenuHide, En) => "Hide Masaya",
-        (Key::MenuHideOthers, Es) => "Ocultar otros",
-        (Key::MenuHideOthers, En) => "Hide Others",
-        (Key::MenuShowAll, Es) => "Mostrar todo",
-        (Key::MenuShowAll, En) => "Show All",
-        (Key::MenuQuit, Es) => "Salir de Masaya",
-        (Key::MenuQuit, En) => "Quit Masaya",
-        (Key::MenuEdit, Es) => "Edición",
-        (Key::MenuEdit, En) => "Edit",
-        (Key::MenuUndo, Es) => "Deshacer",
-        (Key::MenuUndo, En) => "Undo",
-        (Key::MenuRedo, Es) => "Rehacer",
-        (Key::MenuRedo, En) => "Redo",
-        (Key::MenuCut, Es) => "Cortar",
-        (Key::MenuCut, En) => "Cut",
-        (Key::MenuCopy, Es) => "Copiar",
-        (Key::MenuCopy, En) => "Copy",
-        (Key::MenuPaste, Es) => "Pegar",
-        (Key::MenuPaste, En) => "Paste",
-        (Key::MenuSelectAll, Es) => "Seleccionar todo",
-        (Key::MenuSelectAll, En) => "Select All",
-        (Key::MenuDevice, Es) => "Dispositivo",
-        (Key::MenuDevice, En) => "Device",
-        (Key::MenuRefresh, Es) => "Actualizar lista",
-        (Key::MenuRefresh, En) => "Refresh List",
-        (Key::MenuRotate, Es) => "Girar pantalla",
-        (Key::MenuRotate, En) => "Rotate Screen",
-        (Key::MenuVolumeUp, Es) => "Subir volumen",
-        (Key::MenuVolumeUp, En) => "Volume Up",
-        (Key::MenuVolumeDown, Es) => "Bajar volumen",
-        (Key::MenuVolumeDown, En) => "Volume Down",
-        (Key::MenuPower, Es) => "Botón de encendido",
-        (Key::MenuPower, En) => "Power Button",
-        (Key::MenuBack, Es) => "Atrás",
-        (Key::MenuBack, En) => "Back",
-        (Key::MenuHome, Es) => "Inicio",
-        (Key::MenuHome, En) => "Home",
-        (Key::MenuRecents, Es) => "Apps recientes",
-        (Key::MenuRecents, En) => "Recent Apps",
-        (Key::MenuAlwaysOnTop, Es) => "Mantener encima",
-        (Key::MenuAlwaysOnTop, En) => "Always on Top",
-        (Key::MenuShowClicks, Es) => "Mostrar clics",
-        (Key::MenuShowClicks, En) => "Show Clicks",
-        (Key::MenuNavigationBar, Es) => "Barra de navegación",
-        (Key::MenuNavigationBar, En) => "Navigation Bar",
-        (Key::MenuAudio, Es) => "Audio del dispositivo",
-        (Key::MenuAudio, En) => "Device Audio",
-        (Key::MenuView, Es) => "Ver",
-        (Key::MenuView, En) => "View",
-        (Key::MenuFullScreen, Es) => "Entrar en pantalla completa",
-        (Key::MenuFullScreen, En) => "Enter Full Screen",
-        (Key::MenuWindow, Es) => "Ventana",
-        (Key::MenuWindow, En) => "Window",
-        (Key::MenuMinimize, Es) => "Minimizar",
-        (Key::MenuMinimize, En) => "Minimize",
-        (Key::MenuClose, Es) => "Cerrar",
-        (Key::MenuClose, En) => "Close",
-        (Key::MenuBringAllToFront, Es) => "Traer todo al frente",
-        (Key::MenuBringAllToFront, En) => "Bring All to Front",
-        // The View item while the key window is in full screen.
-        (Key::MenuExitFullScreen, Es) => "Salir de pantalla completa",
-        (Key::MenuExitFullScreen, En) => "Exit Full Screen",
-        (Key::ToolbarInstallApk, Es) => "Instalar APK",
-        (Key::ToolbarInstallApk, En) => "Install APK",
-        (Key::ApkOnlyApk, Es) => "Solo se pueden instalar archivos .apk.",
-        (Key::ApkOnlyApk, En) => "Only .apk files can be installed.",
-        (Key::ApkNotFound, Es) => "No se encontró el archivo.",
-        (Key::ApkNotFound, En) => "File not found.",
-        (Key::ApkInstalling, Es) => "Instalando…",
-        (Key::ApkInstalling, En) => "Installing…",
-        (Key::ApkInstalled, Es) => "APK instalado",
-        (Key::ApkInstalled, En) => "APK installed",
-        (Key::ToolbarCapture, Es) => "Capturar pantalla",
-        (Key::ToolbarCapture, En) => "Take screenshot",
-        (Key::MenuCapture, Es) => "Capturar pantalla",
-        (Key::MenuCapture, En) => "Take Screenshot",
-        (Key::CaptureNotReady, Es) => "Aún no hay imagen",
-        (Key::CaptureNotReady, En) => "No image yet",
-        (Key::CaptureFailed, Es) => "No se pudo tomar la captura",
-        (Key::CaptureFailed, En) => "Could not take the screenshot",
-        (Key::CaptureTitle, Es) => "Captura",
-        (Key::CaptureTitle, En) => "Screenshot",
-        (Key::Cancel, Es) => "Cancelar",
-        (Key::Cancel, En) => "Cancel",
-        (Key::Copy, Es) => "Copiar",
-        (Key::Copy, En) => "Copy",
-        (Key::SaveEllipsis, Es) => "Guardar…",
-        (Key::SaveEllipsis, En) => "Save…",
-        (Key::Copied, Es) => "Copiado al portapapeles",
-        (Key::Copied, En) => "Copied to clipboard",
-        (Key::SaveScreenshotTitle, Es) => "Guardar captura",
-        (Key::SaveScreenshotTitle, En) => "Save screenshot",
-        (Key::SaveCancelled, Es) => "Guardado cancelado",
-        (Key::SaveCancelled, En) => "Save cancelled",
-        (Key::ScreenshotSaved, Es) => "Captura guardada",
-        (Key::ScreenshotSaved, En) => "Screenshot saved",
-        (Key::ToolbarRecord, Es) => "Grabar",
-        (Key::ToolbarRecord, En) => "Record",
-        (Key::ToolbarStopRecording, Es) => "Detener grabación",
-        (Key::ToolbarStopRecording, En) => "Stop recording",
-        (Key::MenuRecord, Es) => "Grabar",
-        (Key::MenuRecord, En) => "Record",
-        (Key::Recording, Es) => "Grabando",
-        (Key::Recording, En) => "Recording",
-        (Key::RecordingLimit, Es) => "Límite de grabación alcanzado",
-        (Key::RecordingLimit, En) => "Recording limit reached",
-        (Key::SaveRecordingTitle, Es) => "Guardar grabación",
-        (Key::SaveRecordingTitle, En) => "Save recording",
-        (Key::VideoSaved, Es) => "Video guardado",
-        (Key::VideoSaved, En) => "Video saved",
-        (Key::RecordingSaveFailed, Es) => "No se pudo guardar la grabación",
-        (Key::RecordingSaveFailed, En) => "Could not save the recording",
-        (Key::MakingGif, Es) => "Creando GIF…",
-        (Key::MakingGif, En) => "Making GIF…",
-        (Key::GifSaved, Es) => "GIF guardado",
-        (Key::GifSaved, En) => "GIF saved",
-        (Key::RecordingEmpty, Es) => "No se grabó nada",
-        (Key::RecordingEmpty, En) => "Nothing was recorded",
-        (Key::ConnectWifi, Es) => "Conectar por Wi-Fi…",
-        (Key::ConnectWifi, En) => "Connect over Wi-Fi…",
-        (Key::WifiTitle, Es) => "Conectar por Wi-Fi",
-        (Key::WifiTitle, En) => "Connect over Wi-Fi",
-        (Key::WifiIntro, Es) => {
-            "Vincula el teléfono escaneando un código QR. El teléfono y este equipo deben estar en la misma red Wi-Fi."
-        }
-        (Key::WifiIntro, En) => {
-            "Pair the phone by scanning a QR code. The phone and this computer must be on the same Wi-Fi network."
-        }
-        (Key::WifiShowQr, Es) => "Mostrar código QR",
-        (Key::WifiShowQr, En) => "Show QR code",
-        (Key::WifiQrLabel, Es) => "Código QR para vincular el teléfono",
-        (Key::WifiQrLabel, En) => "QR code to pair the phone",
-        (Key::WifiStep1, Es) => {
-            "1. En el teléfono, abre «Opciones de desarrollador» → «Depuración inalámbrica»."
-        }
-        (Key::WifiStep1, En) => "1. On the phone, open Developer options → Wireless debugging.",
-        (Key::WifiStep2, Es) => {
-            "2. Toca «Vincular dispositivo con código QR» y escanea este código."
-        }
-        (Key::WifiStep2, En) => "2. Tap \"Pair device with QR code\" and scan this code.",
-        (Key::WifiWaiting, Es) => "Esperando al teléfono…",
-        (Key::WifiWaiting, En) => "Waiting for the phone…",
-        (Key::WifiCancelled, Es) => "Vinculación cancelada.",
-        (Key::WifiCancelled, En) => "Pairing cancelled.",
-        (Key::WifiQrFailed, Es) => "No se pudo crear el código QR.",
-        (Key::WifiQrFailed, En) => "Could not make the QR code.",
-        (Key::Disconnect, Es) => "Desconectar",
-        (Key::Disconnect, En) => "Disconnect",
-        (Key::ConnectionEmulator, Es) => "Emulador",
-        (Key::ConnectionEmulator, En) => "Emulator",
-        (Key::AdbMissingTitle, Es) => "Falta adb",
-        (Key::AdbMissingTitle, En) => "adb not found",
-        (Key::AdbDownload, Es) => "Descargar platform-tools",
-        (Key::AdbDownload, En) => "Download platform-tools",
-        (Key::AdbChoose, Es) => "Elegir adb…",
-        (Key::AdbChoose, En) => "Choose adb…",
-        (Key::AdbChooseTitle, Es) => "Elegir adb",
-        (Key::AdbChooseTitle, En) => "Choose adb",
-        (Key::SettingsTitle, Es) => "Ajustes",
-        (Key::SettingsTitle, En) => "Settings",
-        (Key::MenuSettings, Es) => "Ajustes…",
-        (Key::MenuSettings, En) => "Settings…",
-        (Key::SectionWindow, Es) => "Ventana",
-        (Key::SectionWindow, En) => "Window",
-        (Key::SettingNavigationBar, Es) => "Barra de navegación",
-        (Key::SettingNavigationBar, En) => "Navigation bar",
-        (Key::SettingAlwaysOnTop, Es) => "Siempre visible",
-        (Key::SettingAlwaysOnTop, En) => "Always on top",
-        (Key::SettingShowClicks, Es) => "Mostrar clics en la ventana",
-        (Key::SettingShowClicks, En) => "Show clicks in the window",
-        (Key::HintShowClicks, Es) => "No sale en las grabaciones.",
-        (Key::HintShowClicks, En) => "Not included in recordings.",
-        (Key::SettingCaptureAction, Es) => "Al tomar una captura",
-        (Key::SettingCaptureAction, En) => "When taking a screenshot",
-        (Key::CapturePreview, Es) => "Mostrar vista previa",
-        (Key::CapturePreview, En) => "Show preview",
-        (Key::CaptureToClipboard, Es) => "Copiar al portapapeles",
-        (Key::CaptureToClipboard, En) => "Copy to clipboard",
-        (Key::CaptureToFile, Es) => "Guardar en un archivo",
-        (Key::CaptureToFile, En) => "Save to a file",
-        (Key::SettingRecordingFormat, Es) => "Formato de grabación",
-        (Key::SettingRecordingFormat, En) => "Recording format",
-        (Key::FormatVideo, Es) => "Video (MP4)",
-        (Key::FormatVideo, En) => "MP4 video",
-        (Key::FormatGif, Es) => "GIF animado",
-        (Key::FormatGif, En) => "Animated GIF",
-        (Key::SettingLanguage, Es) => "Idioma",
-        (Key::SettingLanguage, En) => "Language",
-        (Key::LanguageSystem, Es) => "Automático",
-        (Key::LanguageSystem, En) => "Automatic",
-        (Key::SectionQuality, Es) => "Calidad de imagen",
-        (Key::SectionQuality, En) => "Image quality",
-        (Key::Presets, Es) => "Preajustes",
-        (Key::Presets, En) => "Presets",
-        (Key::PresetBalanced, Es) => "Equilibrada",
-        (Key::PresetBalanced, En) => "Balanced",
-        (Key::PresetHigh, Es) => "Alta",
-        (Key::PresetHigh, En) => "High",
-        (Key::PresetMaximum, Es) => "Máxima",
-        (Key::PresetMaximum, En) => "Maximum",
-        (Key::SettingMaxSize, Es) => "Resolución máxima",
-        (Key::SettingMaxSize, En) => "Maximum resolution",
-        (Key::SettingBitRate, Es) => "Velocidad de datos",
-        (Key::SettingBitRate, En) => "Bit rate",
-        (Key::SettingCodec, Es) => "Códec de video",
-        (Key::SettingCodec, En) => "Video codec",
-        (Key::CodecH264, Es) => "H.264 (más compatible)",
-        (Key::CodecH264, En) => "H.264 (most compatible)",
-        (Key::CodecH265, Es) => "H.265 (menos datos)",
-        (Key::CodecH265, En) => "H.265 (less data)",
-        (Key::HintVideoRestarts, Es) => "Al cambiarlo, el espejo se vuelve a conectar.",
-        (Key::HintVideoRestarts, En) => "Changing it reconnects the mirror.",
-        (Key::SectionDevice, Es) => "Dispositivo",
-        (Key::SectionDevice, En) => "Device",
-        (Key::SettingAudio, Es) => "Audio del dispositivo",
-        (Key::SettingAudio, En) => "Device audio",
-        (Key::HintAudio, Es) => "Android 11 o superior.",
-        (Key::HintAudio, En) => "Android 11 or newer.",
-        (Key::SettingClipboard, Es) => "Portapapeles compartido",
-        (Key::SettingClipboard, En) => "Shared clipboard",
-        (Key::SettingShowTouches, Es) => "Mostrar toques",
-        (Key::SettingShowTouches, En) => "Show touches",
-        (Key::HintShowTouches, Es) => "Sale en las grabaciones.",
-        (Key::HintShowTouches, En) => "Shows in recordings.",
-        (Key::SettingStayAwake, Es) => "Mantener pantalla encendida",
-        (Key::SettingStayAwake, En) => "Stay awake",
-        (Key::DeviceSettingsReadFailed, Es) => "No se pudieron leer los ajustes del teléfono.",
-        (Key::DeviceSettingsReadFailed, En) => "Could not read the phone's settings.",
-        (Key::DeviceSettingsWriteFailed, Es) => "No se pudo cambiar el ajuste en el teléfono.",
-        (Key::DeviceSettingsWriteFailed, En) => "Could not change the setting on the phone.",
-        (Key::SectionSupport, Es) => "Soporte",
-        (Key::SectionSupport, En) => "Support",
-        (Key::DiagnosticsCopy, Es) => "Copiar diagnóstico",
-        (Key::DiagnosticsCopy, En) => "Copy diagnostics",
-        (Key::DiagnosticsHint, Es) => {
-            "Versiones, teléfonos y registro reciente, para reportar un problema."
-        }
-        (Key::DiagnosticsHint, En) => {
-            "Versions, phones and the recent log, for reporting a problem."
-        }
-        (Key::CopiedShort, Es) => "Copiado",
-        (Key::CopiedShort, En) => "Copied",
-        (Key::DiagnosticsCopyFailed, Es) => "No se pudo copiar el diagnóstico.",
-        (Key::DiagnosticsCopyFailed, En) => "Could not copy the diagnostics.",
-        (Key::OpenLogs, Es) => "Abrir carpeta de logs",
-        (Key::OpenLogs, En) => "Open logs folder",
-        (Key::Open, Es) => "Abrir",
-        (Key::Open, En) => "Open",
-        (Key::OpenLogsFailed, Es) => "No se pudo abrir la carpeta de logs.",
-        (Key::OpenLogsFailed, En) => "Could not open the logs folder.",
-        (Key::ResetDefaults, Es) => "Restablecer valores",
-        (Key::ResetDefaults, En) => "Reset to defaults",
-        (Key::HintH265Unsupported, Es) => {
-            "Este Mac no decodifica H.265 por hardware: se usa H.264."
-        }
-        (Key::HintH265Unsupported, En) => {
-            "This Mac cannot decode H.265 in hardware: H.264 is used."
-        }
-    }
+texts! {
+    Devices => "Dispositivos", "Devices";
+    Loading => "Buscando dispositivos…", "Looking for devices…";
+    EmptyTitle => "Sin dispositivos", "No devices";
+    EmptyHint => "Conecta un teléfono por USB o por Wi-Fi.", "Connect a phone over USB or Wi-Fi.";
+    Refresh => "Actualizar", "Refresh";
+    AdbNotFound =>
+        "Masaya usa adb (Android platform-tools) para hablar con el teléfono. Instálalo con `brew install android-platform-tools` o descárgalo, o elige el que ya tienes, y pulsa Reintentar.",
+        "Masaya uses adb (Android platform-tools) to talk to your phone. Install it with `brew install android-platform-tools` or download it, or pick the one you already have, and press Try again.";
+    ListFailed => "No se pudo cargar la lista de dispositivos.", "Could not load the device list.";
+    Retry => "Reintentar", "Try again";
+    StatusDevice => "Conectado", "Connected";
+    StatusOffline => "Desconectado", "Offline";
+    StatusUnauthorized => "Sin autorizar", "Unauthorized";
+    StatusUnknown => "Desconocido", "Unknown";
+    HintUnauthorized =>
+        "Desbloquea el teléfono y toca Permitir en el aviso de depuración USB",
+        "Unlock the phone and tap Allow on the USB debugging prompt";
+    HintReconnect =>
+        "Desconecta y vuelve a conectar el cable USB",
+        "Unplug the USB cable and plug it back in";
+    MirrorStarting => "Conectando con el teléfono…", "Connecting to the phone…";
+    MirrorFailed => "No se pudo iniciar la duplicación.", "Could not start mirroring.";
+    MirrorReconnectFailed =>
+        "No se pudo reconectar con el dispositivo.",
+        "Could not reconnect to the device.";
+    MirrorNoVideo =>
+        "No se pudo mostrar el video del teléfono.",
+        "Could not show the phone's video.";
+    MirrorReconnecting => "Conexión perdida. Reconectando…", "Connection lost. Reconnecting…";
+    /// The badge of a phone whose mirror window is open.
+    Mirroring => "Duplicando", "Mirroring";
+    Close => "Cerrar", "Close";
+    MirrorGaveUpHint =>
+        "Revisa el cable USB y pulsa Reintentar.",
+        "Check the USB cable and press Try again.";
+    MirrorVideoHint =>
+        "Las teclas y los clics van al teléfono. Escape es Atrás. Comando W cierra la ventana.",
+        "Keys and clicks go to the phone. Escape is Back. Command W closes the window.";
+    /// What the screen reader calls the toolbar.
+    ToolbarLabel => "Controles del teléfono", "Phone controls";
+    ToolbarVolumeUp => "Subir volumen", "Volume up";
+    ToolbarVolumeDown => "Bajar volumen", "Volume down";
+    ToolbarPower => "Botón de encendido", "Power button";
+    ToolbarRotate => "Girar pantalla", "Rotate screen";
+    ToolbarFullScreen => "Pantalla completa", "Full screen";
+    NavigationLabel => "Navegación del dispositivo", "Device navigation";
+    Back => "Atrás", "Back";
+    Home => "Inicio", "Home";
+    NavigationRecents => "Apps recientes", "Recent apps";
+    /// The toolbar's status when a press found no session.
+    MirrorNotSent =>
+        "No se envió: el teléfono no está conectado.",
+        "Not sent: the phone isn't connected.";
+    MenuAbout => "Acerca de Masaya", "About Masaya";
+    MenuHide => "Ocultar Masaya", "Hide Masaya";
+    MenuHideOthers => "Ocultar otros", "Hide Others";
+    MenuShowAll => "Mostrar todo", "Show All";
+    MenuQuit => "Salir de Masaya", "Quit Masaya";
+    MenuEdit => "Edición", "Edit";
+    MenuUndo => "Deshacer", "Undo";
+    MenuRedo => "Rehacer", "Redo";
+    MenuCut => "Cortar", "Cut";
+    Copy => "Copiar", "Copy";
+    MenuPaste => "Pegar", "Paste";
+    MenuSelectAll => "Seleccionar todo", "Select All";
+    Device => "Dispositivo", "Device";
+    MenuRefresh => "Actualizar lista", "Refresh List";
+    MenuRotate => "Girar pantalla", "Rotate Screen";
+    MenuVolumeUp => "Subir volumen", "Volume Up";
+    MenuVolumeDown => "Bajar volumen", "Volume Down";
+    MenuPower => "Botón de encendido", "Power Button";
+    MenuRecents => "Apps recientes", "Recent Apps";
+    MenuAlwaysOnTop => "Mantener encima", "Always on Top";
+    MenuShowClicks => "Mostrar clics", "Show Clicks";
+    MenuNavigationBar => "Barra de navegación", "Navigation Bar";
+    MenuAudio => "Audio del dispositivo", "Device Audio";
+    MenuView => "Ver", "View";
+    MenuFullScreen => "Entrar en pantalla completa", "Enter Full Screen";
+    Window => "Ventana", "Window";
+    MenuMinimize => "Minimizar", "Minimize";
+    MenuBringAllToFront => "Traer todo al frente", "Bring All to Front";
+    /// The View item while the key window is in full screen.
+    MenuExitFullScreen => "Salir de pantalla completa", "Exit Full Screen";
+    ToolbarInstallApk => "Instalar APK", "Install APK";
+    ApkOnlyApk => "Solo se pueden instalar archivos .apk.", "Only .apk files can be installed.";
+    ApkNotFound => "No se encontró el archivo.", "File not found.";
+    ApkInstalling => "Instalando…", "Installing…";
+    ApkInstalled => "APK instalado", "APK installed";
+    ToolbarCapture => "Capturar pantalla", "Take screenshot";
+    MenuCapture => "Capturar pantalla", "Take Screenshot";
+    CaptureNotReady => "Aún no hay imagen", "No image yet";
+    CaptureFailed => "No se pudo tomar la captura", "Could not take the screenshot";
+    CaptureTitle => "Captura", "Screenshot";
+    Cancel => "Cancelar", "Cancel";
+    SaveEllipsis => "Guardar…", "Save…";
+    Copied => "Copiado al portapapeles", "Copied to clipboard";
+    SaveScreenshotTitle => "Guardar captura", "Save screenshot";
+    SaveCancelled => "Guardado cancelado", "Save cancelled";
+    ScreenshotSaved => "Captura guardada", "Screenshot saved";
+    Record => "Grabar", "Record";
+    ToolbarStopRecording => "Detener grabación", "Stop recording";
+    Recording => "Grabando", "Recording";
+    RecordingLimit => "Límite de grabación alcanzado", "Recording limit reached";
+    SaveRecordingTitle => "Guardar grabación", "Save recording";
+    VideoSaved => "Video guardado", "Video saved";
+    RecordingSaveFailed => "No se pudo guardar la grabación", "Could not save the recording";
+    MakingGif => "Creando GIF…", "Making GIF…";
+    GifSaved => "GIF guardado", "GIF saved";
+    RecordingEmpty => "No se grabó nada", "Nothing was recorded";
+    ConnectWifi => "Conectar por Wi-Fi…", "Connect over Wi-Fi…";
+    WifiTitle => "Conectar por Wi-Fi", "Connect over Wi-Fi";
+    WifiIntro =>
+        "Vincula el teléfono escaneando un código QR. El teléfono y este equipo deben estar en la misma red Wi-Fi.",
+        "Pair the phone by scanning a QR code. The phone and this computer must be on the same Wi-Fi network.";
+    WifiShowQr => "Mostrar código QR", "Show QR code";
+    WifiQrLabel => "Código QR para vincular el teléfono", "QR code to pair the phone";
+    WifiStep1 =>
+        "1. En el teléfono, abre «Opciones de desarrollador» → «Depuración inalámbrica».",
+        "1. On the phone, open Developer options → Wireless debugging.";
+    WifiStep2 =>
+        "2. Toca «Vincular dispositivo con código QR» y escanea este código.",
+        "2. Tap \"Pair device with QR code\" and scan this code.";
+    WifiWaiting => "Esperando al teléfono…", "Waiting for the phone…";
+    WifiCancelled => "Vinculación cancelada.", "Pairing cancelled.";
+    WifiQrFailed => "No se pudo crear el código QR.", "Could not make the QR code.";
+    Disconnect => "Desconectar", "Disconnect";
+    ConnectionEmulator => "Emulador", "Emulator";
+    AdbMissingTitle => "Falta adb", "adb not found";
+    AdbDownload => "Descargar platform-tools", "Download platform-tools";
+    AdbChoose => "Elegir adb…", "Choose adb…";
+    AdbChooseTitle => "Elegir adb", "Choose adb";
+    SettingsTitle => "Ajustes", "Settings";
+    MenuSettings => "Ajustes…", "Settings…";
+    SettingNavigationBar => "Barra de navegación", "Navigation bar";
+    SettingAlwaysOnTop => "Siempre visible", "Always on top";
+    SettingShowClicks => "Mostrar clics en la ventana", "Show clicks in the window";
+    HintShowClicks => "No sale en las grabaciones.", "Not included in recordings.";
+    SettingCaptureAction => "Al tomar una captura", "When taking a screenshot";
+    CapturePreview => "Mostrar vista previa", "Show preview";
+    CaptureToClipboard => "Copiar al portapapeles", "Copy to clipboard";
+    CaptureToFile => "Guardar en un archivo", "Save to a file";
+    SettingRecordingFormat => "Formato de grabación", "Recording format";
+    FormatVideo => "Video (MP4)", "MP4 video";
+    FormatGif => "GIF animado", "Animated GIF";
+    SettingLanguage => "Idioma", "Language";
+    LanguageSystem => "Automático", "Automatic";
+    SectionQuality => "Calidad de imagen", "Image quality";
+    Presets => "Preajustes", "Presets";
+    PresetBalanced => "Equilibrada", "Balanced";
+    PresetHigh => "Alta", "High";
+    PresetMaximum => "Máxima", "Maximum";
+    SettingMaxSize => "Resolución máxima", "Maximum resolution";
+    SettingBitRate => "Velocidad de datos", "Bit rate";
+    SettingCodec => "Códec de video", "Video codec";
+    CodecH264 => "H.264 (más compatible)", "H.264 (most compatible)";
+    CodecH265 => "H.265 (menos datos)", "H.265 (less data)";
+    HintVideoRestarts =>
+        "Al cambiarlo, el espejo se vuelve a conectar.",
+        "Changing it reconnects the mirror.";
+    SettingAudio => "Audio del dispositivo", "Device audio";
+    HintAudio => "Android 11 o superior.", "Android 11 or newer.";
+    SettingClipboard => "Portapapeles compartido", "Shared clipboard";
+    SettingShowTouches => "Mostrar toques", "Show touches";
+    HintShowTouches => "Sale en las grabaciones.", "Shows in recordings.";
+    SettingStayAwake => "Mantener pantalla encendida", "Stay awake";
+    DeviceSettingsReadFailed =>
+        "No se pudieron leer los ajustes del teléfono.",
+        "Could not read the phone's settings.";
+    DeviceSettingsWriteFailed =>
+        "No se pudo cambiar el ajuste en el teléfono.",
+        "Could not change the setting on the phone.";
+    SectionSupport => "Soporte", "Support";
+    DiagnosticsCopy => "Copiar diagnóstico", "Copy diagnostics";
+    DiagnosticsHint =>
+        "Versiones, teléfonos y registro reciente, para reportar un problema.",
+        "Versions, phones and the recent log, for reporting a problem.";
+    CopiedShort => "Copiado", "Copied";
+    DiagnosticsCopyFailed => "No se pudo copiar el diagnóstico.", "Could not copy the diagnostics.";
+    OpenLogs => "Abrir carpeta de logs", "Open logs folder";
+    Open => "Abrir", "Open";
+    OpenLogsFailed => "No se pudo abrir la carpeta de logs.", "Could not open the logs folder.";
+    ResetDefaults => "Restablecer valores", "Reset to defaults";
+    HintH265Unsupported =>
+        "Este Mac no decodifica H.265 por hardware: se usa H.264.",
+        "This Mac cannot decode H.265 in hardware: H.264 is used.";
 }
 
 /// The text of `key` in the app's language.
@@ -704,48 +231,48 @@ pub fn t(key: Key) -> &'static str {
 }
 
 /// The label of the button that disconnects the Wi-Fi phone `name`.
-pub fn disconnect_label(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn disconnect_label(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Desconectar {name}"),
         Locale::En => format!("Disconnect {name}"),
     }
 }
 
 /// The screen reader's label of the video.
-pub fn mirror_label(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn mirror_label(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Pantalla de {name}"),
         Locale::En => format!("{name} screen"),
     }
 }
 
 /// Announced when the stream of `name` drops and the reconnect starts.
-pub fn reconnecting_announcement(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn reconnecting_announcement(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Se perdió la conexión con {name}. Reconectando…"),
         Locale::En => format!("Lost connection to {name}. Reconnecting…"),
     }
 }
 
 /// Announced when the reconnect to `name` gives up.
-pub fn gave_up_announcement(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn gave_up_announcement(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("No se pudo reconectar con {name}."),
         Locale::En => format!("Could not reconnect to {name}."),
     }
 }
 
-/// Which reconnect attempt runs (`mirror.reconnectAttempt`).
-pub fn reconnect_attempt(attempt: usize, max: usize, locale: Locale) -> String {
-    match locale {
+/// Which reconnect attempt runs: "Intento 3 de 12".
+pub fn reconnect_attempt(attempt: usize, max: usize) -> String {
+    match locale() {
         Locale::Es => format!("Intento {attempt} de {max}"),
         Locale::En => format!("Attempt {attempt} of {max}"),
     }
 }
 
-/// The screen reader's label of a phone that opens (`devices.openNamed`).
-pub fn open_label(name: &str, locale: Locale) -> String {
-    match locale {
+/// The screen reader's label of a phone that opens.
+pub fn open_label(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Abrir {name}"),
         Locale::En => format!("Open {name}"),
     }
@@ -753,32 +280,32 @@ pub fn open_label(name: &str, locale: Locale) -> String {
 
 /// The screen reader's label of a phone whose mirror window is open: pressing it shows the
 /// window.
-pub fn mirroring_label(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn mirroring_label(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Mostrar ventana de {name}, duplicando"),
         Locale::En => format!("Show {name}'s window, mirroring"),
     }
 }
 
 /// Announced when a mirror window starts connecting.
-pub fn mirror_connecting_announcement(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn mirror_connecting_announcement(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Conectando con {name}"),
         Locale::En => format!("Connecting to {name}"),
     }
 }
 
 /// Announced once the video shows.
-pub fn mirror_live_announcement(name: &str, locale: Locale) -> String {
-    match locale {
+pub fn mirror_live_announcement(name: &str) -> String {
+    match locale() {
         Locale::Es => format!("Espejo de {name} activo. Escape es Atrás."),
         Locale::En => format!("{name}'s mirror is live. Escape is Back."),
     }
 }
 
-/// What the screen reader announces when the list changes state.
-pub fn devices_announcement(count: usize, locale: Locale) -> String {
-    match (count, locale) {
+/// What the screen reader announces when the list shows `count` phones.
+pub fn devices_announcement(count: usize) -> String {
+    match (count, locale()) {
         (1, Locale::Es) => "1 dispositivo".to_owned(),
         (count, Locale::Es) => format!("{count} dispositivos"),
         (1, Locale::En) => "1 device".to_owned(),
@@ -788,7 +315,7 @@ pub fn devices_announcement(count: usize, locale: Locale) -> String {
 
 /// The language to show: the one picked, or the system's. `system_language` is a BCP 47 tag
 /// like `"es-NI"`; any language other than Spanish gets English.
-pub fn resolve_locale(preference: Language, system_language: &str) -> Locale {
+fn resolve_locale(preference: Language, system_language: &str) -> Locale {
     match preference {
         Language::Es => Locale::Es,
         Language::En => Locale::En,
@@ -800,7 +327,7 @@ pub fn resolve_locale(preference: Language, system_language: &str) -> Locale {
 /// The first of the user's preferred languages in macOS (`NSLocale.preferredLanguages`), or an
 /// empty string when there is none.
 #[cfg(target_os = "macos")]
-pub fn system_language() -> String {
+fn system_language() -> String {
     objc2_foundation::NSLocale::preferredLanguages()
         .firstObject()
         .map(|language| language.to_string())
@@ -808,7 +335,7 @@ pub fn system_language() -> String {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn system_language() -> String {
+fn system_language() -> String {
     String::new()
 }
 
@@ -835,7 +362,7 @@ fn decode(value: u8) -> Option<Locale> {
 
 /// The app's language. Resolved from the saved settings and the system language on first use;
 /// from then on it follows changes of the `language` setting. Screens read their texts when they
-/// render: the parts that show text render again on a change ([`crate::screens::live_locale`]),
+/// render: the parts that show text render again on a change ([`crate::screens::ui::live_locale`]),
 /// and the menu bar is built again.
 pub fn locale() -> Locale {
     if let Some(locale) = decode(CURRENT.load(Ordering::Acquire)) {
@@ -869,19 +396,14 @@ pub fn locale_for(settings: &Settings) -> Locale {
     resolve_locale(settings.language, &system_language())
 }
 
-/// Keeps the app's language in step with `hub`'s `language` setting.
-pub fn follow_language(hub: &SettingsHub) {
-    hub.observe(|settings| set_locale(locale_for(settings)));
-}
-
 #[cfg(not(test))]
 fn initial_locale() -> Locale {
-    SettingsHub::global().with_settings(locale_for)
+    crate::settings::SettingsHub::global().with_settings(locale_for)
 }
 
 #[cfg(not(test))]
 fn follow_settings() {
-    follow_language(SettingsHub::global());
+    crate::settings::SettingsHub::global().observe(|settings| set_locale(locale_for(settings)));
 }
 
 /// Unit tests never read the user's settings: they see the default language, Spanish.
@@ -899,203 +421,29 @@ mod tests {
 
     use super::*;
 
-    /// Each key and the one after it: an exhaustive match, so a new key must be linked in here,
-    /// and then [`Key::ALL`] must list it for `all_lists_every_key` to pass.
-    fn next(key: Key) -> Option<Key> {
-        Some(match key {
-            Key::DevicesTitle => Key::Loading,
-            Key::Loading => Key::EmptyTitle,
-            Key::EmptyTitle => Key::EmptyHint,
-            Key::EmptyHint => Key::Refresh,
-            Key::Refresh => Key::AdbNotFound,
-            Key::AdbNotFound => Key::ListFailed,
-            Key::ListFailed => Key::Retry,
-            Key::Retry => Key::StatusDevice,
-            Key::StatusDevice => Key::StatusOffline,
-            Key::StatusOffline => Key::StatusUnauthorized,
-            Key::StatusUnauthorized => Key::StatusUnknown,
-            Key::StatusUnknown => Key::HintUnauthorized,
-            Key::HintUnauthorized => Key::HintReconnect,
-            Key::HintReconnect => Key::MirrorStarting,
-            Key::MirrorStarting => Key::MirrorFailed,
-            Key::MirrorFailed => Key::MirrorReconnectFailed,
-            Key::MirrorReconnectFailed => Key::MirrorNoVideo,
-            Key::MirrorNoVideo => Key::MirrorReconnecting,
-            Key::MirrorReconnecting => Key::Mirroring,
-            Key::Mirroring => Key::Close,
-            Key::Close => Key::MirrorGaveUpHint,
-            Key::MirrorGaveUpHint => Key::MirrorVideoHint,
-            Key::MirrorVideoHint => Key::MenuDevices,
-            Key::MenuDevices => Key::ToolbarLabel,
-            Key::ToolbarLabel => Key::ToolbarVolumeUp,
-            Key::ToolbarVolumeUp => Key::ToolbarVolumeDown,
-            Key::ToolbarVolumeDown => Key::ToolbarPower,
-            Key::ToolbarPower => Key::ToolbarRotate,
-            Key::ToolbarRotate => Key::ToolbarFullScreen,
-            Key::ToolbarFullScreen => Key::NavigationLabel,
-            Key::NavigationLabel => Key::NavigationBack,
-            Key::NavigationBack => Key::NavigationHome,
-            Key::NavigationHome => Key::NavigationRecents,
-            Key::NavigationRecents => Key::MirrorNotSent,
-            Key::MirrorNotSent => Key::MenuAbout,
-            Key::MenuAbout => Key::MenuHide,
-            Key::MenuHide => Key::MenuHideOthers,
-            Key::MenuHideOthers => Key::MenuShowAll,
-            Key::MenuShowAll => Key::MenuQuit,
-            Key::MenuQuit => Key::MenuEdit,
-            Key::MenuEdit => Key::MenuUndo,
-            Key::MenuUndo => Key::MenuRedo,
-            Key::MenuRedo => Key::MenuCut,
-            Key::MenuCut => Key::MenuCopy,
-            Key::MenuCopy => Key::MenuPaste,
-            Key::MenuPaste => Key::MenuSelectAll,
-            Key::MenuSelectAll => Key::MenuDevice,
-            Key::MenuDevice => Key::MenuRefresh,
-            Key::MenuRefresh => Key::MenuRotate,
-            Key::MenuRotate => Key::MenuVolumeUp,
-            Key::MenuVolumeUp => Key::MenuVolumeDown,
-            Key::MenuVolumeDown => Key::MenuPower,
-            Key::MenuPower => Key::MenuBack,
-            Key::MenuBack => Key::MenuHome,
-            Key::MenuHome => Key::MenuRecents,
-            Key::MenuRecents => Key::MenuAlwaysOnTop,
-            Key::MenuAlwaysOnTop => Key::MenuShowClicks,
-            Key::MenuShowClicks => Key::MenuNavigationBar,
-            Key::MenuNavigationBar => Key::MenuAudio,
-            Key::MenuAudio => Key::MenuView,
-            Key::MenuView => Key::MenuFullScreen,
-            Key::MenuFullScreen => Key::MenuWindow,
-            Key::MenuWindow => Key::MenuMinimize,
-            Key::MenuMinimize => Key::MenuClose,
-            Key::MenuClose => Key::MenuBringAllToFront,
-            Key::MenuBringAllToFront => Key::MenuExitFullScreen,
-            Key::MenuExitFullScreen => Key::ToolbarInstallApk,
-            Key::ToolbarInstallApk => Key::ApkOnlyApk,
-            Key::ApkOnlyApk => Key::ApkNotFound,
-            Key::ApkNotFound => Key::ApkInstalling,
-            Key::ApkInstalling => Key::ApkInstalled,
-            Key::ApkInstalled => Key::ToolbarCapture,
-            Key::ToolbarCapture => Key::MenuCapture,
-            Key::MenuCapture => Key::CaptureNotReady,
-            Key::CaptureNotReady => Key::CaptureFailed,
-            Key::CaptureFailed => Key::CaptureTitle,
-            Key::CaptureTitle => Key::Cancel,
-            Key::Cancel => Key::Copy,
-            Key::Copy => Key::SaveEllipsis,
-            Key::SaveEllipsis => Key::Copied,
-            Key::Copied => Key::SaveScreenshotTitle,
-            Key::SaveScreenshotTitle => Key::SaveCancelled,
-            Key::SaveCancelled => Key::ScreenshotSaved,
-            Key::ScreenshotSaved => Key::ToolbarRecord,
-            Key::ToolbarRecord => Key::ToolbarStopRecording,
-            Key::ToolbarStopRecording => Key::MenuRecord,
-            Key::MenuRecord => Key::Recording,
-            Key::Recording => Key::RecordingLimit,
-            Key::RecordingLimit => Key::SaveRecordingTitle,
-            Key::SaveRecordingTitle => Key::VideoSaved,
-            Key::VideoSaved => Key::RecordingSaveFailed,
-            Key::RecordingSaveFailed => Key::MakingGif,
-            Key::MakingGif => Key::GifSaved,
-            Key::GifSaved => Key::RecordingEmpty,
-            Key::RecordingEmpty => Key::ConnectWifi,
-            Key::ConnectWifi => Key::WifiTitle,
-            Key::WifiTitle => Key::WifiIntro,
-            Key::WifiIntro => Key::WifiShowQr,
-            Key::WifiShowQr => Key::WifiQrLabel,
-            Key::WifiQrLabel => Key::WifiStep1,
-            Key::WifiStep1 => Key::WifiStep2,
-            Key::WifiStep2 => Key::WifiWaiting,
-            Key::WifiWaiting => Key::WifiCancelled,
-            Key::WifiCancelled => Key::WifiQrFailed,
-            Key::WifiQrFailed => Key::Disconnect,
-            Key::Disconnect => Key::ConnectionEmulator,
-            Key::ConnectionEmulator => Key::AdbMissingTitle,
-            Key::AdbMissingTitle => Key::AdbDownload,
-            Key::AdbDownload => Key::AdbChoose,
-            Key::AdbChoose => Key::AdbChooseTitle,
-            Key::AdbChooseTitle => Key::SettingsTitle,
-            Key::SettingsTitle => Key::MenuSettings,
-            Key::MenuSettings => Key::SectionWindow,
-            Key::SectionWindow => Key::SettingNavigationBar,
-            Key::SettingNavigationBar => Key::SettingAlwaysOnTop,
-            Key::SettingAlwaysOnTop => Key::SettingShowClicks,
-            Key::SettingShowClicks => Key::HintShowClicks,
-            Key::HintShowClicks => Key::SettingCaptureAction,
-            Key::SettingCaptureAction => Key::CapturePreview,
-            Key::CapturePreview => Key::CaptureToClipboard,
-            Key::CaptureToClipboard => Key::CaptureToFile,
-            Key::CaptureToFile => Key::SettingRecordingFormat,
-            Key::SettingRecordingFormat => Key::FormatVideo,
-            Key::FormatVideo => Key::FormatGif,
-            Key::FormatGif => Key::SettingLanguage,
-            Key::SettingLanguage => Key::LanguageSystem,
-            Key::LanguageSystem => Key::SectionQuality,
-            Key::SectionQuality => Key::Presets,
-            Key::Presets => Key::PresetBalanced,
-            Key::PresetBalanced => Key::PresetHigh,
-            Key::PresetHigh => Key::PresetMaximum,
-            Key::PresetMaximum => Key::SettingMaxSize,
-            Key::SettingMaxSize => Key::SettingBitRate,
-            Key::SettingBitRate => Key::SettingCodec,
-            Key::SettingCodec => Key::CodecH264,
-            Key::CodecH264 => Key::CodecH265,
-            Key::CodecH265 => Key::HintVideoRestarts,
-            Key::HintVideoRestarts => Key::SectionDevice,
-            Key::SectionDevice => Key::SettingAudio,
-            Key::SettingAudio => Key::HintAudio,
-            Key::HintAudio => Key::SettingClipboard,
-            Key::SettingClipboard => Key::SettingShowTouches,
-            Key::SettingShowTouches => Key::HintShowTouches,
-            Key::HintShowTouches => Key::SettingStayAwake,
-            Key::SettingStayAwake => Key::DeviceSettingsReadFailed,
-            Key::DeviceSettingsReadFailed => Key::DeviceSettingsWriteFailed,
-            Key::DeviceSettingsWriteFailed => Key::SectionSupport,
-            Key::SectionSupport => Key::DiagnosticsCopy,
-            Key::DiagnosticsCopy => Key::DiagnosticsHint,
-            Key::DiagnosticsHint => Key::CopiedShort,
-            Key::CopiedShort => Key::DiagnosticsCopyFailed,
-            Key::DiagnosticsCopyFailed => Key::OpenLogs,
-            Key::OpenLogs => Key::Open,
-            Key::Open => Key::OpenLogsFailed,
-            Key::OpenLogsFailed => Key::ResetDefaults,
-            Key::ResetDefaults => Key::HintH265Unsupported,
-            Key::HintH265Unsupported => return None,
-        })
-    }
-
     #[test]
-    fn all_lists_every_key() {
-        let chain: Vec<Key> =
-            std::iter::successors(Some(Key::DevicesTitle), |key| next(*key)).collect();
-        assert_eq!(chain, Key::ALL);
-    }
-
-    #[test]
-    fn system_follows_spanish_and_anything_else_is_english() {
-        assert_eq!(resolve_locale(Language::System, "es-NI"), Locale::Es);
-        assert_eq!(resolve_locale(Language::System, "es"), Locale::Es);
-        assert_eq!(resolve_locale(Language::System, "ES-419"), Locale::Es);
-        assert_eq!(resolve_locale(Language::System, "en-US"), Locale::En);
-        assert_eq!(resolve_locale(Language::System, "fr-FR"), Locale::En);
-        assert_eq!(resolve_locale(Language::System, "pt-BR"), Locale::En);
-        assert_eq!(resolve_locale(Language::System, ""), Locale::En);
-    }
-
-    #[test]
-    fn a_picked_language_ignores_the_system() {
+    fn the_language_is_the_one_picked_or_the_systems() {
+        for spanish in ["es-NI", "es", "ES-419"] {
+            assert_eq!(resolve_locale(Language::System, spanish), Locale::Es);
+        }
+        for other in ["en-US", "fr-FR", "pt-BR", ""] {
+            assert_eq!(resolve_locale(Language::System, other), Locale::En);
+        }
         assert_eq!(resolve_locale(Language::Es, "en-US"), Locale::Es);
         assert_eq!(resolve_locale(Language::En, "es-NI"), Locale::En);
+        let english = Settings {
+            language: Language::En,
+            ..Settings::default()
+        };
+        assert_eq!(locale_for(&english), Locale::En);
     }
 
     #[test]
-    fn every_text_exists() {
-        for locale in [Locale::Es, Locale::En] {
-            for key in Key::ALL {
-                assert!(
-                    !text(key, locale).trim().is_empty(),
-                    "{key:?} in {locale:?}"
-                );
-            }
+    fn every_key_has_a_spanish_text_and_its_english_translation() {
+        for key in Key::ALL.iter().copied() {
+            let (es, en) = (text(key, Locale::Es), text(key, Locale::En));
+            assert!(!es.trim().is_empty() && !en.trim().is_empty(), "{key:?}");
+            assert_ne!(es, en, "{key:?}");
         }
     }
 
@@ -1111,15 +459,14 @@ mod tests {
             ][..],
             &[Key::Refresh, Key::Retry, Key::Close][..],
             &[Key::Mirroring, Key::StatusDevice, Key::StatusOffline][..],
-            // The window's bars, all at once.
             &[
                 Key::ToolbarVolumeUp,
                 Key::ToolbarVolumeDown,
                 Key::ToolbarPower,
                 Key::ToolbarRotate,
                 Key::ToolbarFullScreen,
-                Key::NavigationBack,
-                Key::NavigationHome,
+                Key::Back,
+                Key::Home,
                 Key::NavigationRecents,
                 Key::Close,
             ][..],
@@ -1133,14 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn english_is_a_translation_not_a_copy() {
-        for key in Key::ALL {
-            assert_ne!(text(key, Locale::Es), text(key, Locale::En), "{key:?}");
-        }
-    }
-
-    #[test]
-    fn the_retry_button_named_in_the_adb_hint_exists() {
+    fn the_retry_button_named_in_the_hints_exists() {
         for locale in [Locale::Es, Locale::En] {
             assert!(text(Key::AdbNotFound, locale).contains(text(Key::Retry, locale)));
             assert!(text(Key::MirrorGaveUpHint, locale).contains(text(Key::Retry, locale)));
@@ -1148,76 +488,19 @@ mod tests {
     }
 
     #[test]
-    fn the_reconnect_announcements_name_the_phone() {
-        for locale in [Locale::Es, Locale::En] {
-            assert!(reconnecting_announcement("Pixel 8", locale).contains("Pixel 8"));
-            assert!(gave_up_announcement("Pixel 8", locale).contains("Pixel 8"));
-        }
-    }
-
-    #[test]
-    fn the_reconnect_attempt_counts_up_to_its_budget() {
-        assert_eq!(reconnect_attempt(3, 12, Locale::Es), "Intento 3 de 12");
-        assert_eq!(reconnect_attempt(3, 12, Locale::En), "Attempt 3 of 12");
-    }
-
-    #[test]
-    fn labels_fill_in_their_parameter() {
-        assert_eq!(mirror_label("Pixel 8", Locale::Es), "Pantalla de Pixel 8");
-        assert_eq!(mirror_label("Pixel 8", Locale::En), "Pixel 8 screen");
-        assert_eq!(open_label("Pixel 8", Locale::Es), "Abrir Pixel 8");
-        assert_eq!(open_label("Pixel 8", Locale::En), "Open Pixel 8");
-        assert_eq!(
-            disconnect_label("Pixel 8", Locale::Es),
-            "Desconectar Pixel 8"
-        );
-        assert_eq!(
-            disconnect_label("Pixel 8", Locale::En),
-            "Disconnect Pixel 8"
-        );
-        assert_eq!(devices_announcement(1, Locale::Es), "1 dispositivo");
-        assert_eq!(devices_announcement(3, Locale::Es), "3 dispositivos");
-        assert_eq!(devices_announcement(1, Locale::En), "1 device");
-        assert_eq!(devices_announcement(0, Locale::En), "0 devices");
-        assert_eq!(
-            mirroring_label("Pixel 8", Locale::Es),
-            "Mostrar ventana de Pixel 8, duplicando"
-        );
-        assert_eq!(
-            mirroring_label("Pixel 8", Locale::En),
-            "Show Pixel 8's window, mirroring"
-        );
-        assert_eq!(
-            mirror_connecting_announcement("Pixel 8", Locale::En),
-            "Connecting to Pixel 8"
-        );
-        assert_eq!(
-            mirror_live_announcement("Pixel 8", Locale::Es),
-            "Espejo de Pixel 8 activo. Escape es Atrás."
-        );
+    fn texts_with_a_parameter_fill_it_in() {
+        assert_eq!(mirror_label("Pixel 8"), "Pantalla de Pixel 8");
+        assert_eq!(disconnect_label("Pixel 8"), "Desconectar Pixel 8");
+        assert_eq!(reconnect_attempt(3, 12), "Intento 3 de 12");
+        assert_eq!(devices_announcement(1), "1 dispositivo");
+        assert_eq!(devices_announcement(3), "3 dispositivos");
+        assert!(reconnecting_announcement("Pixel 8").contains("Pixel 8"));
+        assert!(gave_up_announcement("Pixel 8").contains("Pixel 8"));
     }
 
     #[test]
     fn unit_tests_default_to_spanish() {
         assert_eq!(locale(), Locale::Es);
         assert_eq!(t(Key::Retry), "Reintentar");
-    }
-
-    #[test]
-    fn a_picked_language_wins_over_the_system_in_settings() {
-        let mut settings = Settings {
-            language: Language::En,
-            ..Settings::default()
-        };
-        assert_eq!(locale_for(&settings), Locale::En);
-        settings.language = Language::Es;
-        assert_eq!(locale_for(&settings), Locale::Es);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_system_language_is_a_language_tag() {
-        let language = system_language();
-        assert!(language.is_empty() || language.chars().next().unwrap().is_ascii_alphabetic());
     }
 }

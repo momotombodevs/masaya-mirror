@@ -1,5 +1,4 @@
-//! The pairing QR's modules from Core Image's `CIQRCodeGenerator`, and the random numbers the
-//! pairing code is made of.
+//! The pairing QR's modules from Core Image's `CIQRCodeGenerator`.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -16,17 +15,7 @@ use crate::qr::QrModules;
 /// make the app allocate much.
 const MAX_SIDE: usize = 177;
 
-unsafe extern "C" {
-    fn arc4random_uniform(upper_bound: u32) -> u32;
-}
-
-/// A uniform random number in `0..upper`, from the system's cryptographic generator.
-pub fn random_below(upper: u32) -> u32 {
-    // SAFETY: `arc4random_uniform` takes any bound and has no preconditions.
-    unsafe { arc4random_uniform(upper) }
-}
-
-/// The modules of the QR of `payload`, with medium error correction (as Electron's).
+/// The modules of the QR of `payload`, with medium error correction.
 pub fn qr_modules(payload: &str) -> Option<QrModules> {
     let message = NSData::with_bytes(payload.as_bytes());
     let level = NSString::from_str("M");
@@ -95,10 +84,5 @@ mod tests {
             !finder_at(&modules, far, far),
             "a flipped code has a bottom-right finder"
         );
-    }
-
-    #[test]
-    fn random_numbers_stay_below_the_bound() {
-        assert!((0..1000).all(|_| random_below(58) < 58));
     }
 }

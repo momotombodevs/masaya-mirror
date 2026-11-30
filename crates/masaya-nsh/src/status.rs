@@ -1,6 +1,6 @@
-//! The toolbar's passing status message: shown, then gone after [`STATUS_TIMEOUT`]. Ports
-//! `useToolbarStatus.ts` as plain state; the screen runs the timer and hands back the token it
-//! got, so a timer started for an older message never clears a newer one.
+//! A window's passing status message: shown, then gone after [`STATUS_TIMEOUT`]. Plain state:
+//! the screen runs the timer and hands back the token it got, so a timer started for an older
+//! message never clears a newer one.
 
 use std::time::Duration;
 
@@ -59,28 +59,20 @@ mod tests {
     }
 
     #[test]
-    fn clears_the_message_at_once_and_a_later_message_gets_its_full_time() {
+    fn a_clear_or_a_newer_message_outlives_the_older_ones_timer() {
         let mut status = StatusMessage::default();
         let first = status.show("Instalando…");
         status.clear();
         assert_eq!(status.text(), "");
 
         let second = status.show("Otro");
-        // The first message's timer ends first: the new one stays for its own time.
         assert!(!status.expire(first));
         assert_eq!(status.text(), "Otro");
-        assert!(status.expire(second));
-        assert_eq!(status.text(), "");
-    }
-
-    #[test]
-    fn a_new_message_restarts_the_time() {
-        let mut status = StatusMessage::default();
-        let first = status.show("Uno");
-        let second = status.show("Dos");
-        assert!(!status.expire(first));
-        assert_eq!(status.text(), "Dos");
-        assert!(status.expire(second));
+        let third = status.show("Dos");
         assert!(!status.expire(second));
+        assert_eq!(status.text(), "Dos");
+        assert!(status.expire(third));
+        assert!(!status.expire(third));
+        assert_eq!(status.text(), "");
     }
 }

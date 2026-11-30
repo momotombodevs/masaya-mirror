@@ -1,5 +1,5 @@
 //! Starting a mirror session: push the server, launch it, connect its sockets and hand back the
-//! streams. Ported from the removed Electron app (`ScrcpyService.startMirror`, `mirror-tango.ts`).
+//! streams. Closing it hangs up on the server and kills its process on the phone.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -14,14 +14,15 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::control::{read_device_message, ControlMessage, DeviceMessage, EncodeError};
-use super::options::{launch_command, socket_name, MirrorOptions, SERVER_REMOTE_PATH};
+use super::options::{launch_command, MirrorOptions, Scid, SERVER_REMOTE_PATH};
 use super::stream::{
     read_audio_header, read_packet, read_video_header, AudioCodec, AudioHeader, MediaPacket,
     VideoCodecId,
 };
-use crate::adb::protocol::{AdbServer, DEFAULT_FILE_MODE};
+use crate::adb::protocol::AdbServer;
 use crate::error::AdbError;
 use crate::i18n::{Locale, Msg};
+use crate::lock;
 
 /// Control messages queued beyond which pointer moves are dropped instead of queued.
 pub const MAX_PENDING_CONTROLS: usize = 64;
@@ -29,17 +30,24 @@ pub const MAX_PENDING_CONTROLS: usize = 64;
 const SERVER_OUTPUT_LINES: usize = 100;
 /// How long the server may take to send a stream's header once every socket is open.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const DUMMY_BYTE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A socket that closes often does so just before the server process ends: how long to wait
 /// for that end, so the user sees the server's last words rather than an end of file.
 const EXIT_GRACE: Duration = Duration::from_millis(500);
+/// Killing the server is best effort: the phone may be gone already.
+const KILL_TIMEOUT: Duration = Duration::from_secs(2);
+/// A regular file with `rw-r--r--`, as `adb push` creates.
+const JAR_MODE: u32 = 0o100_644;
 
 #[derive(Debug, Clone, Copy)]
 pub struct StartConfig {
     /// How many times to try connecting while the server is still starting.
     pub connect_attempts: u32,
     pub connect_delay: Duration,
+    /// How long the whole start may take, from the push to the last header.
+    pub timeout: Duration,
     /// The session id. Random when `None`.
-    pub scid: Option<u32>,
+    pub scid: Option<Scid>,
 }
 
 impl Default for StartConfig {
@@ -47,6 +55,7 @@ impl Default for StartConfig {
         Self {
             connect_attempts: 100,
             connect_delay: Duration::from_millis(100),
+            timeout: Duration::from_secs(30),
             scid: None,
         }
     }
@@ -167,6 +176,48 @@ impl ControlHandle {
     }
 }
 
+/// The server process on the phone, from its launch until the session closes. Dropping it hangs
+/// up its shell and, when a Tokio runtime is at hand, kills the process in the background: a
+/// server whose shell was cut can keep running on the phone.
+struct Server {
+    /// Owns the shell connection the server runs in.
+    drain: JoinHandle<()>,
+    kill: Option<Kill>,
+}
+
+struct Kill {
+    adb: AdbServer,
+    serial: String,
+    scid: Scid,
+}
+
+impl Kill {
+    async fn run(self) {
+        let command = self.scid.kill_command();
+        let _ = tokio::time::timeout(KILL_TIMEOUT, self.adb.shell(&self.serial, &command)).await;
+    }
+}
+
+impl Server {
+    async fn stop(mut self) {
+        let kill = self.kill.take();
+        drop(self);
+        if let Some(kill) = kill {
+            kill.run().await;
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.drain.abort();
+        if let (Some(kill), Ok(runtime)) = (self.kill.take(), tokio::runtime::Handle::try_current())
+        {
+            runtime.spawn(kill.run());
+        }
+    }
+}
+
 pub struct ScrcpySession {
     pub video: VideoInfo,
     pub audio: Option<AudioInfo>,
@@ -174,14 +225,30 @@ pub struct ScrcpySession {
     audio_reader: Option<PacketReader>,
     control: ControlHandle,
     clipboard: Option<mpsc::UnboundedReceiver<String>>,
-    server_output: Arc<Mutex<VecDeque<String>>>,
     server_exited: watch::Receiver<bool>,
     tasks: Vec<JoinHandle<()>>,
+    server: Option<Server>,
 }
 
 impl ScrcpySession {
-    /// Pushes the server, starts it and connects video, audio (if asked) and control.
+    /// Pushes the server, starts it and connects video, audio (if asked) and control, within
+    /// [`StartConfig::timeout`].
     pub async fn start(
+        adb: &AdbServer,
+        serial: &str,
+        server_jar: &Path,
+        options: &MirrorOptions,
+        config: StartConfig,
+    ) -> Result<Self, SessionError> {
+        tokio::time::timeout(
+            config.timeout,
+            Self::launch(adb, serial, server_jar, options, config),
+        )
+        .await
+        .unwrap_or(Err(SessionError::ConnectFailed))
+    }
+
+    async fn launch(
         adb: &AdbServer,
         serial: &str,
         server_jar: &Path,
@@ -194,51 +261,56 @@ impl ScrcpySession {
         let mtime = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_secs() as u32);
-        adb.push(serial, SERVER_REMOTE_PATH, &jar, DEFAULT_FILE_MODE, mtime)
+        adb.push(serial, SERVER_REMOTE_PATH, &jar, JAR_MODE, mtime)
             .await?;
 
-        let scid = config.scid.unwrap_or_else(random_scid);
-        let socket = socket_name(scid);
+        let scid = config.scid.unwrap_or_else(Scid::random);
         let shell = adb
             .shell_stream(serial, &launch_command(scid, options))
             .await?;
 
-        // The drain task owns the shell connection: aborting it closes the shell, which stops the
-        // server. A failed start therefore aborts it; a successful one hands it to the session.
         let server_output = Arc::new(Mutex::new(VecDeque::new()));
         let (exited_tx, exited_rx) = watch::channel(false);
-        // Also aborted when this future is dropped mid-connect (the user went back): no shell,
-        // and so no server, is left behind on the phone.
-        let drain = AbortOnDrop(Some(spawn_output_drain(
-            shell,
-            server_output.clone(),
-            exited_tx,
-        )));
+        // Dropped with this future when the start fails, times out or is cancelled (the user went
+        // back), so no server is left running on the phone.
+        let server = Server {
+            drain: spawn_output_drain(shell, server_output.clone(), exited_tx),
+            kill: Some(Kill {
+                adb: adb.clone(),
+                serial: serial.to_owned(),
+                scid,
+            }),
+        };
 
-        match Self::connect(adb, serial, &socket, options, config, &exited_rx).await {
-            Ok(connected) => {
-                let mut tasks = drain.disarm().into_iter().collect::<Vec<_>>();
-                tasks.extend(connected.tasks);
-                Ok(Self {
-                    video: connected.video,
-                    audio: connected.audio,
-                    video_reader: Some(connected.video_reader),
-                    audio_reader: connected.audio_reader,
-                    control: connected.control,
-                    clipboard: Some(connected.clipboard),
-                    server_output,
-                    server_exited: exited_rx,
-                    tasks,
-                })
-            }
+        match Self::connect(
+            adb,
+            serial,
+            &scid.socket_name(),
+            options,
+            config,
+            &exited_rx,
+        )
+        .await
+        {
+            Ok(connected) => Ok(Self {
+                video: connected.video,
+                audio: connected.audio,
+                video_reader: Some(connected.video_reader),
+                audio_reader: connected.audio_reader,
+                control: connected.control,
+                clipboard: Some(connected.clipboard),
+                server_exited: exited_rx,
+                tasks: connected.tasks,
+                server: Some(server),
+            }),
             Err(error) => {
-                drop(drain);
+                drop(server);
                 // A server that died explains the failure better than the connection error does.
                 let died = matches!(error, SessionError::ConnectFailed | SessionError::Adb(_))
                     && *exited_rx.borrow();
                 Err(if died {
                     SessionError::ServerExited {
-                        output: snapshot(&server_output),
+                        output: lock(&server_output).iter().cloned().collect(),
                     }
                 } else {
                     error
@@ -325,13 +397,20 @@ impl ScrcpySession {
         self.server_exited.clone()
     }
 
-    pub fn server_output(&self) -> Vec<String> {
-        snapshot(&self.server_output)
-    }
-
-    /// Stops the session: closes every socket, and with them the server.
+    /// Stops the session without waiting: closes every socket, and kills the server in the
+    /// background when a Tokio runtime is current. [`Self::shutdown`] waits for the kill.
     pub fn close(self) {
         drop(self);
+    }
+
+    /// Stops the session: closes every socket, then kills the server on the phone, giving up
+    /// after a couple of seconds when the phone does not answer.
+    pub async fn shutdown(mut self) {
+        let server = self.server.take();
+        drop(self);
+        if let Some(server) = server {
+            server.stop().await;
+        }
     }
 }
 
@@ -359,22 +438,6 @@ fn reader_of(stream: TcpStream) -> PacketReader {
         inner: BufReader::with_capacity(256 * 1024, read),
         _write: write,
     }
-}
-
-fn snapshot(lines: &Mutex<VecDeque<String>>) -> Vec<String> {
-    lines.lock().expect("output lock").iter().cloned().collect()
-}
-
-/// A random 31-bit session id, like the official client's.
-fn random_scid() -> u32 {
-    use std::hash::{BuildHasher, Hasher, RandomState};
-    let mut hasher = RandomState::new().build_hasher();
-    hasher.write_u128(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos()),
-    );
-    (hasher.finish() as u32) & 0x7fff_ffff
 }
 
 /// Reads the server's output to the end, so its connection never blocks, and keeps the last
@@ -407,28 +470,11 @@ fn spawn_output_drain(
 
 fn push_line(lines: &Mutex<VecDeque<String>>, raw: &[u8]) {
     let line = String::from_utf8_lossy(raw).trim_end().to_owned();
-    let mut lines = lines.lock().expect("output lock");
+    let mut lines = lock(lines);
     if lines.len() == SERVER_OUTPUT_LINES {
         lines.pop_front();
     }
     lines.push_back(line);
-}
-
-/// Aborts a task when dropped, until [`AbortOnDrop::disarm`] hands it over.
-struct AbortOnDrop(Option<JoinHandle<()>>);
-
-impl AbortOnDrop {
-    fn disarm(mut self) -> Option<JoinHandle<()>> {
-        self.0.take()
-    }
-}
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        if let Some(task) = self.0.take() {
-            task.abort();
-        }
-    }
 }
 
 /// Reads a stream's header, giving up after [`HEADER_TIMEOUT`] or when the server ends. A
@@ -468,7 +514,12 @@ async fn connect_socket(
             return Err(SessionError::ConnectFailed);
         }
         if let Ok(mut stream) = adb.open_local_abstract(serial, socket).await {
-            if !expect_dummy || stream.read_u8().await.is_ok() {
+            if !expect_dummy
+                || matches!(
+                    tokio::time::timeout(DUMMY_BYTE_TIMEOUT, stream.read_u8()).await,
+                    Ok(Ok(_))
+                )
+            {
                 return Ok(stream);
             }
         }
@@ -502,43 +553,42 @@ async fn read_device_messages(socket: OwnedReadHalf, clipboard: mpsc::UnboundedS
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scrcpy::control::motion;
     use crate::scrcpy::stream::fixtures::{audio_header, packet, video_header};
     use crate::scrcpy::stream::{PTS_CONFIG, PTS_KEYFRAME};
-    use crate::testing::{MockAdb, MockAdbBuilder};
+    use crate::testing::{touch, MockAdb, MockAdbBuilder, ScratchDir};
 
-    const SCID: u32 = 0xabcd;
+    const SCID: Scid = Scid::new(0xabcd);
     const SOCKET: &str = "scrcpy_0000abcd";
 
     fn config() -> StartConfig {
         StartConfig {
             connect_attempts: 30,
             connect_delay: Duration::from_millis(10),
+            timeout: Duration::from_secs(10),
             scid: Some(SCID),
         }
     }
 
-    /// `ScrcpySession::start`, failing the test instead of hanging it when a regression makes the
-    /// start wait forever.
-    async fn start_within(
-        adb: &AdbServer,
-        serial: &str,
-        jar: &Path,
-        options: &MirrorOptions,
-        config: StartConfig,
-    ) -> Result<ScrcpySession, SessionError> {
-        tokio::time::timeout(
-            Duration::from_secs(15),
-            ScrcpySession::start(adb, serial, jar, options, config),
-        )
-        .await
-        .expect("the start hung")
+    async fn wait_until(what: &str, done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("{what} never happened");
     }
 
-    /// A scratch jar to push.
-    fn jar(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("masaya-jar-{}-{name}", std::process::id()));
-        std::fs::write(&path, b"fake jar contents").unwrap();
-        path
+    fn killed(mock: &MockAdb) -> bool {
+        mock.requests()
+            .contains(&format!("shell:{}", SCID.kill_command()))
+    }
+
+    fn jar() -> (ScratchDir, PathBuf) {
+        let dir = ScratchDir::new("jar");
+        let jar = dir.file("scrcpy-server.jar", "fake jar contents", false);
+        (dir, jar)
     }
 
     /// Video socket: dummy byte, header, then two packets.
@@ -569,9 +619,9 @@ mod tests {
             .abstract_socket(SOCKET, &[0, 0, 0, 0, 2, b'o', b'k'])
             .start()
             .await;
-        let jar = jar("video");
+        let (_dir, jar) = jar();
 
-        let mut session = start_within(
+        let mut session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -636,7 +686,6 @@ mod tests {
             mock.received(SOCKET),
             [&[11u8][..], &[0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0][..]].concat()
         );
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
@@ -653,9 +702,9 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("audio");
+        let (_dir, jar) = jar();
 
-        let mut session = start_within(
+        let mut session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -681,7 +730,6 @@ mod tests {
             "{:?}",
             mock.closed_sockets()
         );
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
@@ -696,8 +744,8 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("noaudio");
-        let session = start_within(
+        let (_dir, jar) = jar();
+        let session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -707,7 +755,6 @@ mod tests {
         .await
         .unwrap();
         assert!(session.audio.is_none());
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
@@ -719,8 +766,8 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("retry");
-        let session = start_within(
+        let (_dir, jar) = jar();
+        let session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -730,7 +777,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(session.video.width, 1080);
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
@@ -748,8 +794,8 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("no-header");
-        let error = start_within(
+        let (_dir, jar) = jar();
+        let error = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -765,7 +811,6 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
@@ -779,14 +824,13 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("dropped");
+        let (_dir, jar) = jar();
         let address = mock.address();
-        let path = jar.clone();
         let start = tokio::spawn(async move {
             let _ = ScrcpySession::start(
                 &AdbServer::new(address),
                 "R5CT",
-                &path,
+                &jar,
                 &MirrorOptions::default(),
                 config(),
             )
@@ -794,14 +838,34 @@ mod tests {
         });
         tokio::time::sleep(Duration::from_millis(200)).await;
         start.abort();
-        for _ in 0..100 {
-            if mock.closed_shells().contains(&command) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        wait_until("the hang-up", || mock.closed_shells().contains(&command)).await;
+        wait_until("the kill", || killed(&mock)).await;
         assert_eq!(mock.closed_shells(), [command]);
-        std::fs::remove_file(jar).ok();
+    }
+
+    #[tokio::test]
+    async fn a_start_that_takes_too_long_gives_up_and_stops_the_server() {
+        let options = MirrorOptions::default();
+        let command = launch_command(SCID, &options);
+        // The server accepts the video socket but never sends its dummy byte.
+        let mock = base(&options).abstract_socket(SOCKET, &[]).start().await;
+        let (_dir, jar) = jar();
+        let error = ScrcpySession::start(
+            &AdbServer::new(mock.address()),
+            "R5CT",
+            &jar,
+            &options,
+            StartConfig {
+                timeout: Duration::from_millis(300),
+                ..config()
+            },
+        )
+        .await
+        .err()
+        .expect("start must fail");
+        assert!(matches!(error, SessionError::ConnectFailed), "{error:?}");
+        wait_until("the hang-up", || mock.closed_shells().contains(&command)).await;
+        wait_until("the kill", || killed(&mock)).await;
     }
 
     #[tokio::test]
@@ -815,8 +879,8 @@ mod tests {
             )
             .start()
             .await;
-        let jar = jar("died");
-        let error = start_within(
+        let (_dir, jar) = jar();
+        let error = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -836,14 +900,13 @@ mod tests {
             error.user_message(Locale::En),
             "scrcpy server exited prematurely: [server] ERROR: Could not open video stream"
         );
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
     async fn a_missing_jar_names_the_path_it_expected() {
         let mock = MockAdb::new().start().await;
         let missing = PathBuf::from("/nonexistent/scrcpy-server.jar");
-        let error = start_within(
+        let error = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &missing,
@@ -862,35 +925,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_keeps_the_servers_output_while_it_runs() {
-        let options = MirrorOptions::default();
-        let mock = base(&options)
-            .abstract_socket(SOCKET, &video_socket())
-            .abstract_socket(SOCKET, &[])
-            .start()
-            .await;
-        let jar = jar("output");
-        let session = start_within(
-            &AdbServer::new(mock.address()),
-            "R5CT",
-            &jar,
-            &options,
-            config(),
-        )
-        .await
-        .unwrap();
-        assert!(!*session.exited().borrow());
-        for _ in 0..100 {
-            if !session.server_output().is_empty() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert_eq!(session.server_output(), ["[server] INFO: Device: Pixel 8"]);
-        std::fs::remove_file(jar).ok();
-    }
-
-    #[tokio::test]
     async fn the_session_signals_when_the_server_ends_by_itself() {
         let options = MirrorOptions::default();
         let mock = MockAdb::new()
@@ -903,8 +937,8 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("ends");
-        let session = start_within(
+        let (_dir, jar) = jar();
+        let session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -923,11 +957,10 @@ mod tests {
             .await
             .expect("the session must notice the server ended")
             .unwrap();
-        std::fs::remove_file(jar).ok();
     }
 
     #[tokio::test]
-    async fn closing_the_session_hangs_up_on_the_server() {
+    async fn shutting_the_session_down_hangs_up_and_kills_the_server() {
         let options = MirrorOptions::default();
         let command = launch_command(SCID, &options);
         let mock = base(&options)
@@ -935,8 +968,8 @@ mod tests {
             .abstract_socket(SOCKET, &[])
             .start()
             .await;
-        let jar = jar("close");
-        let session = start_within(
+        let (_dir, jar) = jar();
+        let session = ScrcpySession::start(
             &AdbServer::new(mock.address()),
             "R5CT",
             &jar,
@@ -946,34 +979,36 @@ mod tests {
         .await
         .unwrap();
         assert!(
-            mock.closed_shells().is_empty(),
+            mock.closed_shells().is_empty() && !killed(&mock),
             "the server runs while the session lives"
         );
 
-        session.close();
+        session.shutdown().await;
 
-        for _ in 0..200 {
-            if mock.closed_shells().contains(&command) {
-                std::fs::remove_file(jar).ok();
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the shell that runs the server was never closed");
+        assert!(killed(&mock), "the server was killed");
+        wait_until("the hang-up", || mock.closed_shells().contains(&command)).await;
     }
 
-    fn touch(action: u8) -> ControlMessage {
-        ControlMessage::Touch {
-            action,
-            pointer_id: -1,
-            pointer_x: 1,
-            pointer_y: 2,
-            video_width: 100,
-            video_height: 200,
-            pressure: 1.0,
-            buttons: 0,
-            action_button: 0,
-        }
+    #[tokio::test]
+    async fn dropping_the_session_kills_the_server_in_the_background() {
+        let options = MirrorOptions::default();
+        let mock = base(&options)
+            .abstract_socket(SOCKET, &video_socket())
+            .abstract_socket(SOCKET, &[])
+            .start()
+            .await;
+        let (_dir, jar) = jar();
+        let session = ScrcpySession::start(
+            &AdbServer::new(mock.address()),
+            "R5CT",
+            &jar,
+            &options,
+            config(),
+        )
+        .await
+        .unwrap();
+        drop(session);
+        wait_until("the kill", || killed(&mock)).await;
     }
 
     #[tokio::test]
@@ -982,15 +1017,24 @@ mod tests {
         let (tx, mut rx) = mpsc::channel(2);
         let handle = ControlHandle::from_sender(tx);
 
-        assert_eq!(handle.send(&touch(2)).await, Ok(SendOutcome::Sent));
-        assert_eq!(handle.send(&touch(2)).await, Ok(SendOutcome::Sent));
-        assert_eq!(handle.send(&touch(2)).await, Ok(SendOutcome::Dropped));
+        assert_eq!(
+            handle.send(&touch(motion::MOVE)).await,
+            Ok(SendOutcome::Sent)
+        );
+        assert_eq!(
+            handle.send(&touch(motion::MOVE)).await,
+            Ok(SendOutcome::Sent)
+        );
+        assert_eq!(
+            handle.send(&touch(motion::MOVE)).await,
+            Ok(SendOutcome::Dropped)
+        );
         assert_eq!(handle.dropped_moves(), 1);
 
         // A press is never dropped: it waits for room.
         let waiting = tokio::spawn({
             let handle = handle.clone();
-            async move { handle.send(&touch(1)).await }
+            async move { handle.send(&touch(motion::UP)).await }
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert!(
@@ -1010,7 +1054,10 @@ mod tests {
             handle.send(&ControlMessage::Rotate).await,
             Err(ControlError::Closed)
         );
-        assert_eq!(handle.send(&touch(2)).await, Err(ControlError::Closed));
+        assert_eq!(
+            handle.send(&touch(motion::MOVE)).await,
+            Err(ControlError::Closed)
+        );
     }
 
     #[tokio::test]
@@ -1024,12 +1071,5 @@ mod tests {
             .await;
         assert_eq!(result, Err(ControlError::Encode(EncodeError::TextTooLong)));
         assert!(rx.try_recv().is_err());
-    }
-
-    #[test]
-    fn session_ids_are_31_bits() {
-        for _ in 0..50 {
-            assert_eq!(random_scid() & 0x8000_0000, 0);
-        }
     }
 }

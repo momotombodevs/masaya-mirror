@@ -17,14 +17,12 @@ use nsh_core::prelude::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::AbortHandle;
 
-use crate::copy;
-use crate::i18n::{Key, t};
+use crate::i18n::{self, Key, t};
 use crate::mirror::control::{self, InputBatch};
 use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
 use crate::settings::SettingsHub;
 use crate::state::MirrorView;
-use crate::{bench, metrics};
 
 /// How long the native view may take to attach before the screen gives up on it.
 pub const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -41,10 +39,6 @@ pub trait Session: Send + 'static {
     fn video_size(&self) -> (u32, u32);
     /// Starts the task that sends `batches` to the phone, in order. Called on an engine task.
     fn forward_input(&self, batches: UnboundedReceiver<InputBatch>) -> AbortHandle;
-    /// The dropped-moves counter of the metrics, if it has one.
-    fn dropped_moves(&self) -> Option<Box<dyn Fn() -> u64 + Send>> {
-        None
-    }
     /// The video's pump: hands each packet to the view of `key` until the stream ends. Once.
     fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
     /// The audio's player, when the phone sends audio. Once.
@@ -55,7 +49,7 @@ pub trait Session: Send + 'static {
     fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
         None
     }
-    /// Closes the sockets, which stops the server on the phone.
+    /// Closes the sockets and stops the server on the phone, without blocking the caller.
     fn close(self);
 }
 
@@ -79,11 +73,6 @@ impl Session for ScrcpySession {
             }
         }))
         .abort_handle()
-    }
-
-    fn dropped_moves(&self) -> Option<Box<dyn Fn() -> u64 + Send>> {
-        let control_handle = self.control();
-        Some(Box::new(move || control_handle.dropped_moves()))
     }
 
     fn take_stream(&mut self, key: String) -> Option<StreamFuture> {
@@ -113,7 +102,12 @@ impl Session for ScrcpySession {
     }
 
     fn close(self) {
-        ScrcpySession::close(self);
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(self.shutdown());
+            }
+            Err(_) => ScrcpySession::close(self),
+        }
     }
 }
 
@@ -144,8 +138,6 @@ pub(crate) struct Running<S: Session = ScrcpySession> {
     generation: u64,
     /// Where the video and the input of the session meet the view.
     registry: &'static sink::Registry,
-    /// This screen's token for the dropped-moves counter of the metrics.
-    metrics_owner: u64,
 }
 
 impl<S: Session> Running<S> {
@@ -160,7 +152,6 @@ impl<S: Session> Running<S> {
             attached: false,
             generation: 0,
             registry,
-            metrics_owner: metrics::new_owner(),
         }
     }
 
@@ -183,7 +174,6 @@ impl<S: Session> Running<S> {
         }
         if let Some(key) = self.key.take() {
             self.registry.close(&key);
-            metrics::clear_dropped_moves(self.metrics_owner);
         }
     }
 
@@ -195,9 +185,6 @@ impl<S: Session> Running<S> {
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
         self.registry.open(key);
         self.registry.set_input(key, sender);
-        if let Some(counter) = session.dropped_moves() {
-            metrics::set_dropped_moves(self.metrics_owner, counter);
-        }
         self.starting = None;
         self.input = Some(session.forward_input(batches));
         self.audio = session
@@ -227,7 +214,7 @@ impl<S: Session> Drop for Running<S> {
 
 /// How an open went, for whoever asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Opened {
+enum OpenOutcome {
     Yes,
     No(String),
     /// A newer open, a stop or the window's close came first: this result is moot.
@@ -267,10 +254,10 @@ impl<S: Session> Mirror<S> {
             running: RefCell::new(Running::new(sink::registry())),
             reconnect: RefCell::new(reconnect),
             last_error: RefCell::new(None),
-            connecting: copy::mirror_connecting_announcement(label),
-            live: copy::mirror_live_announcement(label),
-            lost: copy::reconnecting_announcement(label),
-            gave_up: copy::gave_up_announcement(label),
+            connecting: i18n::mirror_connecting_announcement(label),
+            live: i18n::mirror_live_announcement(label),
+            lost: i18n::reconnecting_announcement(label),
+            gave_up: i18n::gave_up_announcement(label),
         });
         {
             let mirror = mirror.clone();
@@ -297,7 +284,7 @@ impl<S: Session> Mirror<S> {
         log::debug!("mirror: connecting to {}", self.serial);
         announce_for_accessibility(self.connecting.clone());
         self.open(|this, opened| {
-            if let Opened::No(message) = opened {
+            if let OpenOutcome::No(message) = opened {
                 this.state.set(MirrorView::Failed(message));
             }
         });
@@ -305,7 +292,7 @@ impl<S: Session> Mirror<S> {
 
     /// Opens a session. Once it is open the screen shows the video (`Running`, which the view
     /// attaches to); `done` hears how it went, exactly once.
-    fn open(self: &Rc<Self>, done: impl FnOnce(&Rc<Self>, Opened) + 'static) {
+    fn open(self: &Rc<Self>, done: impl FnOnce(&Rc<Self>, OpenOutcome) + 'static) {
         self.running.borrow_mut().stop();
         let generation = self.running.borrow().generation;
         let this = self.clone();
@@ -313,7 +300,7 @@ impl<S: Session> Mirror<S> {
             spawn(async move {
                 // `background` needs the runtime a task runs in, not a listener's.
                 if this.running.borrow().generation != generation {
-                    return done(&this, Opened::Superseded);
+                    return done(&this, OpenOutcome::Superseded);
                 }
                 let handle = background((this.opener)(this.serial.clone()));
                 this.running.borrow_mut().starting = Some(handle.abort_handle());
@@ -323,7 +310,7 @@ impl<S: Session> Mirror<S> {
                     if let Ok(Ok(session)) = result {
                         session.close();
                     }
-                    return done(&this, Opened::Superseded);
+                    return done(&this, OpenOutcome::Superseded);
                 }
                 let next = match result {
                     Ok(Ok(session)) => {
@@ -337,16 +324,16 @@ impl<S: Session> Mirror<S> {
                     }
                     Ok(Err(message)) => {
                         log::warn!("mirror start failed: {message}");
-                        return done(&this, Opened::No(message));
+                        return done(&this, OpenOutcome::No(message));
                     }
                     Err(error) => {
                         log::error!("mirror start task failed: {error}");
-                        return done(&this, Opened::No(t(Key::MirrorFailed).to_owned()));
+                        return done(&this, OpenOutcome::No(t(Key::MirrorFailed).to_owned()));
                     }
                 };
                 // The borrows above have ended: setting the state renders, which may stop.
                 this.state.set(next);
-                done(&this, Opened::Yes);
+                done(&this, OpenOutcome::Yes);
                 // A view that never attaches (no native component) would leave the screen
                 // connecting forever.
                 timer(ATTACH_TIMEOUT).await;
@@ -412,9 +399,6 @@ impl<S: Session> Mirror<S> {
         };
         let Some(stream) = stream else { return };
         announce_for_accessibility(self.live.clone());
-        if let MirrorView::Running { width, height, .. } = self.state.get_untracked() {
-            bench::start_from_env(key, width, height);
-        }
         let this = self.clone();
         self.owner.run(|| {
             spawn(async move {
@@ -497,16 +481,16 @@ impl<S: Session> Mirror<S> {
     }
 
     /// How attempt `attempt` of the cycle `run` went.
-    fn attempted(self: &Rc<Self>, run: u64, attempt: usize, opened: Opened) {
+    fn attempted(self: &Rc<Self>, run: u64, attempt: usize, opened: OpenOutcome) {
         match opened {
-            Opened::Yes => {
+            OpenOutcome::Yes => {
                 log::info!(
                     "mirror: reconnected to {} on attempt {attempt}",
                     self.serial
                 );
                 self.reconnect.borrow_mut().succeeded(run, Instant::now());
             }
-            Opened::No(message) => {
+            OpenOutcome::No(message) => {
                 log::warn!("mirror: reconnect attempt {attempt} failed: {message}");
                 *self.last_error.borrow_mut() = Some(message);
                 let next = self.reconnect.borrow_mut().failed(run);
@@ -516,7 +500,7 @@ impl<S: Session> Mirror<S> {
             }
             // Someone else took over the screen (a stop, a new start, the window's close):
             // this cycle ends, so the screen can never stay reconnecting with nothing running.
-            Opened::Superseded => {
+            OpenOutcome::Superseded => {
                 let mut reconnect = self.reconnect.borrow_mut();
                 if reconnect.is_current(run) {
                     reconnect.cancel();
@@ -538,6 +522,7 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::screens::test_support::{one_at_a_time, wait_until};
     use crate::state::MirrorKind;
 
     /// What each open answers, the sessions it made and their closes.
@@ -662,7 +647,6 @@ mod tests {
     }
 
     static NEXT: Mutex<Option<Arc<Script>>> = Mutex::new(None);
-    static START: Mutex<()> = Mutex::new(());
     const CLOSE: &str = "Cerrar ventana (prueba)";
     const RETRY: &str = "Reintentar (prueba)";
 
@@ -716,9 +700,7 @@ mod tests {
     }
 
     fn start(script: &Arc<Script>) -> (Headless, std::sync::MutexGuard<'static, ()>) {
-        let guard = START
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = one_at_a_time();
         *NEXT.lock().unwrap() = Some(script.clone());
         let app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();
         (app, guard)
@@ -745,28 +727,21 @@ mod tests {
     }
 
     #[test]
-    fn dropping_the_state_closes_the_session_and_its_key() {
+    fn a_stop_or_a_drop_closes_the_session_and_its_key_once() {
         let script = Script::new(&[]);
         let registry = leaked_registry();
-        let running = running(&script, registry);
-        // The engine's teardown drops it without running the screen's cleanup.
-        drop(running);
+        // The engine's teardown drops the state without running the screen's cleanup.
+        drop(running(&script, registry));
         assert_eq!(script.closes(), 1);
         assert!(!registry.is_open("A1#1"));
-    }
 
-    #[test]
-    fn a_stop_then_a_drop_closes_each_once() {
-        let script = Script::new(&[]);
-        let registry = leaked_registry();
-        let mut running = running(&script, registry);
-        running.stop();
-        assert_eq!(script.closes(), 1);
-        assert!(!registry.is_open("A1#1"));
+        let mut stopped = running(&script, registry);
+        stopped.stop();
+        assert_eq!(script.closes(), 2);
         // Something opens the key again: the drop that follows must not close it a second time.
         registry.open("A1#1");
-        drop(running);
-        assert_eq!(script.closes(), 1);
+        drop(stopped);
+        assert_eq!(script.closes(), 2);
         assert!(registry.is_open("A1#1"));
     }
 
@@ -777,12 +752,7 @@ mod tests {
         app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
         let copy = script.copies.lock().unwrap()[0].clone();
         copy.send("del teléfono".to_owned()).unwrap();
-        for _ in 0..100 {
-            if app.screen().clipboard().is_some() {
-                break;
-            }
-            app.idle(Duration::from_millis(20)).unwrap();
-        }
+        wait_until(&mut app, |app| app.screen().clipboard().is_some());
         assert_eq!(app.screen().clipboard(), Some("del teléfono"));
         let key = script.keys.lock().unwrap()[0].clone();
         let guard = sink::registry()
@@ -827,13 +797,7 @@ mod tests {
         app.press(CLOSE).unwrap();
         app.wait_for_gone(&kind_text(MirrorKind::Running), Duration::from_secs(5))
             .unwrap();
-        for _ in 0..50 {
-            if script.audio() == (2, 2) {
-                break;
-            }
-            app.idle(Duration::from_millis(20)).unwrap();
-        }
-        assert_eq!(script.audio(), (2, 2));
+        assert!(wait_until(&mut app, |_| script.audio() == (2, 2)));
     }
 
     #[test]
@@ -866,12 +830,7 @@ mod tests {
         assert_eq!(script.opens(), 4, "no attempt after giving up");
         // Try again: the whole budget once more, even though the drops spent it all.
         app.press(RETRY).unwrap();
-        for _ in 0..100 {
-            if script.opens() >= 7 {
-                break;
-            }
-            app.idle(Duration::from_millis(20)).unwrap();
-        }
+        wait_until(&mut app, |_| script.opens() >= 7);
         app.wait_for_within(&kind_text(MirrorKind::GaveUp), Duration::from_secs(5))
             .unwrap();
         assert_eq!(script.opens(), 7);

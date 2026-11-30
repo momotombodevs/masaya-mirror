@@ -1,6 +1,6 @@
-//! What the mirror saves, apart from how it writes it: the names (ports `capture.handlers.ts`:
-//! a screenshot is `captura_<stamp>.png`, a recording `grabacion_<stamp>.mp4` or `.gif`, stamped
-//! with the local date and time) and what a recording holds ([`Segment`], [`GifTimeline`]).
+//! What the mirror saves, apart from how it writes it: the names (a screenshot is
+//! `captura_<stamp>.png`, a recording `grabacion_<stamp>.mp4` or `.gif`, stamped with the local
+//! date and time) and what a recording holds ([`Segment`], [`GifTimeline`]).
 //!
 //! A recording holds what the phone showed from the moment record was pressed. The frames from
 //! the last keyframe up to that moment are written too, because the frames after them only
@@ -38,13 +38,13 @@ pub enum Step {
 /// The phone's presentation time (microseconds) at an instant of the Mac's. A still screen
 /// sends no frames, so the phone's time of a later instant (a recording's end) comes from this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Clock {
-    pub pts: u64,
-    pub at: Instant,
+struct Clock {
+    pts: u64,
+    at: Instant,
 }
 
 impl Clock {
-    pub fn pts_at(&self, when: Instant) -> u64 {
+    fn pts_at(&self, when: Instant) -> u64 {
         let elapsed = when.saturating_duration_since(self.at).as_micros();
         self.pts
             .saturating_add(u64::try_from(elapsed).unwrap_or(u64::MAX))
@@ -109,9 +109,10 @@ impl Segment {
         None
     }
 
-    /// The configuration recorded.
-    pub fn config(&self) -> Option<&[u8]> {
-        self.config.as_deref()
+    /// Whether a writer sets itself up for `config`: the one recorded, before anything was
+    /// written.
+    pub fn wants(&self, config: &[u8]) -> bool {
+        !self.started && self.config.as_deref() == Some(config)
     }
 
     /// A frame of `len` bytes presented at `pts` arrived at `at`.
@@ -168,9 +169,9 @@ pub const GIF_MAX_EDGE: u32 = 480;
 /// A GIF keeps a picture every 100 ms of the phone's time (10 fps).
 const GIF_INTERVAL_US: u64 = 100_000;
 /// 30 s at 10 fps: longer GIFs make files and encoding times unreasonable.
-pub const GIF_MAX_FRAMES: usize = 300;
+const GIF_MAX_FRAMES: usize = 300;
 /// The GIF stops once its frames take this much raw (RGBA), whatever the screen's shape.
-pub const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
+const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
 const GIF_MIN_DELAY: Duration = Duration::from_millis(20);
 const GIF_LAST_DELAY: Duration = Duration::from_millis(100);
 
@@ -195,7 +196,7 @@ pub enum Sample {
     },
 }
 
-/// Which pictures of the stream a GIF keeps and how long each shows (ports `gif-recorder.ts`).
+/// Which pictures of the stream a GIF keeps and how long each shows.
 #[derive(Debug, Default)]
 pub struct GifTimeline {
     /// Pictures presented before this (the backlog before the press) are not kept.
@@ -265,28 +266,6 @@ pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap_or_default()
 }
 
-/// The temporary files of a screenshot preview or a recording start with these, then the
-/// process id.
-pub const TEMP_PREFIXES: [&str; 2] = ["masaya-capture-", "masaya-recording-"];
-/// Another process's temporary file this old was left behind (the app crashed or was killed):
-/// no preview or recording lasts that long.
-pub const STALE_AFTER: Duration = Duration::from_secs(12 * 60 * 60);
-
-/// Whether the temporary file `name`, last written `age` ago, was left behind by another run.
-pub fn is_stale_temp(name: &str, our_pid: u32, age: Duration) -> bool {
-    let Some(rest) = TEMP_PREFIXES
-        .iter()
-        .find_map(|prefix| name.strip_prefix(prefix))
-    else {
-        return false;
-    };
-    let pid = rest
-        .split(['-', '.'])
-        .next()
-        .and_then(|pid| pid.parse::<u32>().ok());
-    pid.is_some_and(|pid| pid != our_pid) && age >= STALE_AFTER
-}
-
 /// What a file holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Saved {
@@ -336,7 +315,7 @@ pub fn stamp_now(utc_offset: i64) -> String {
 }
 
 /// The Gregorian date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil_date(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_date(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z.rem_euclid(146_097);
@@ -386,10 +365,11 @@ mod tests {
         assert_eq!(segment.configure(b"a", now), None);
         let nothing_written_yet = segment.configure(b"b", now);
         assert_eq!(nothing_written_yet, None);
-        assert_eq!(segment.config(), Some(&b"b"[..]));
+        assert!(segment.wants(b"b") && !segment.wants(b"a"));
         assert_eq!(segment.frame(10, false, 1, now), Step::Skip);
         assert!(!segment.started());
         assert_eq!(segment.frame(10, true, 2, now), Step::Start);
+        assert!(!segment.wants(b"b"), "set up already");
         assert_eq!(segment.frame(10, false, 3, now), Step::Write);
         assert_eq!(segment.frame(10, true, 4, now), Step::Write);
         assert!(segment.started());
@@ -515,21 +495,6 @@ mod tests {
         assert_eq!(free_name("new.mp4", is_taken), "new.mp4");
         assert_eq!(free_name("clip.mp4", is_taken), "clip_3.mp4");
         assert_eq!(free_name("notes", is_taken), "notes_2");
-    }
-
-    #[test]
-    fn only_old_temporary_files_of_other_runs_are_stale() {
-        let old = STALE_AFTER + Duration::from_secs(1);
-        assert!(is_stale_temp("masaya-recording-41-0.mp4", 7, old));
-        assert!(is_stale_temp("masaya-capture-41-3.png", 7, old));
-        assert!(!is_stale_temp("masaya-recording-7-0.mp4", 7, old), "ours");
-        assert!(!is_stale_temp(
-            "masaya-recording-41-0.mp4",
-            7,
-            Duration::from_secs(60)
-        ));
-        assert!(!is_stale_temp("other-41-0.mp4", 7, old));
-        assert!(!is_stale_temp("masaya-recording-x-0.mp4", 7, old));
     }
 
     #[test]

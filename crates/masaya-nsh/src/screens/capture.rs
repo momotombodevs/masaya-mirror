@@ -1,23 +1,22 @@
-//! Screenshots of a mirror (ports `useCapture.ts` and `CapturePreviewDialog.tsx`): a PNG of the
-//! video at the stream's size, without the click circles, then copied, saved or previewed as the
+//! Screenshots of a mirror: a PNG of the video at the stream's size, without the click circles, then copied, saved or previewed as the
 //! `captureAction` setting says. The preview closes only once a copy or a save went through.
 //!
 //! [`ask_where`] is the save dialog recordings use too.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use nsh_base::{button, theme};
 use nsh_core::file_dialog::{FileFilter, SaveDialog};
 use nsh_core::prelude::*;
 
 use crate::i18n::{Key, t};
 use crate::macos::frames::{self, ScreenshotError};
-use crate::macos::recorder::TempFile;
 use crate::media::{Saved, stamp_now};
 use crate::mirror::sink;
+use crate::screens::overlays::StatusLine;
+use crate::screens::ui;
 use crate::settings::{CaptureAction, SettingsHub};
+use crate::tempfiles::{TempFile, TempKind};
 
 /// A screenshot taken: its PNG, and a copy on disk the preview shows.
 #[derive(Clone)]
@@ -38,18 +37,18 @@ pub struct Captures {
     preview: Signal<Option<Shot>>,
     busy: Signal<bool>,
     owner: Owner,
-    show_status: Rc<dyn Fn(&str)>,
+    status: StatusLine,
 }
 
 impl Captures {
-    /// Under the current owner (call it while the screen's component runs); `show_status` shows
-    /// a passing message in the toolbar.
-    pub fn new(show_status: Rc<dyn Fn(&str)>) -> Self {
+    /// Under the current owner (call it while the screen's component runs); how each screenshot
+    /// went shows on `status`.
+    pub fn new(status: StatusLine) -> Self {
         Self {
             preview: signal(None),
             busy: signal(false),
             owner: Owner::current(),
-            show_status,
+            status,
         }
     }
 
@@ -83,7 +82,7 @@ impl Captures {
                             CaptureAction::Preview => this.preview(shot).await,
                         }
                     }
-                    Err(message) => (this.show_status)(message),
+                    Err(message) => this.status.show(message),
                 }
                 this.busy.set(false);
             })
@@ -92,12 +91,7 @@ impl Captures {
 
     /// Writes the PNG where the preview's image can load it, and shows the preview.
     async fn preview(&self, shot: Shot) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "masaya-capture-{}-{}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let path = TempKind::Capture.path("png");
         let png = shot.png.clone();
         let written = {
             let path = path.clone();
@@ -110,11 +104,11 @@ impl Captures {
             })),
             Ok(Err(error)) => {
                 log::warn!("screenshot: the preview could not be written: {error}");
-                (self.show_status)(t(Key::CaptureFailed));
+                self.status.show(t(Key::CaptureFailed));
             }
             Err(error) => {
                 log::error!("screenshot: the preview task failed: {error}");
-                (self.show_status)(t(Key::CaptureFailed));
+                self.status.show(t(Key::CaptureFailed));
             }
         }
     }
@@ -150,7 +144,7 @@ impl Captures {
             Deliver::Save => save_png(shot.png).await,
         };
         let (Ok(message) | Err(message)) = &delivered;
-        (self.show_status)(message);
+        self.status.show(message);
         delivered
     }
 
@@ -176,53 +170,45 @@ impl Captures {
             })
         };
         let (copy, save) = (self.clone(), self.clone());
-        view()
-            .absolute()
-            .inset_0()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .bg(rgba(0x0000_0099))
+        let card = ui::dialog(Key::CaptureTitle)
+            .w_full()
+            .flex_1()
+            .child(ui::title(Key::CaptureTitle))
+            .child(
+                image(path)
+                    .object_fit(ResizeMode::Contain)
+                    .flex_1()
+                    .min_h(px(120.0))
+                    .label(t(Key::CaptureTitle)),
+            )
             .child(
                 view()
-                    .role(AccessibilityRole::Group)
-                    .label(t(Key::CaptureTitle))
-                    .w_full()
-                    .flex_1()
-                    .gap_3()
-                    .p_4()
-                    .rounded(move || theme().radius)
-                    .bg(move || theme().card)
-                    .border_1()
-                    .border_color(move || theme().border)
+                    .flex_row()
+                    .justify_end()
+                    .gap_2()
                     .child(
-                        text(t(Key::CaptureTitle))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground),
+                        ui::secondary_button(t(Key::Cancel), move || preview.set(None))
+                            .disabled(move || busy.get()),
                     )
                     .child(
-                        image(path)
-                            .object_fit(ResizeMode::Contain)
-                            .flex_1()
-                            .min_h(px(120.0))
-                            .label(t(Key::CaptureTitle)),
+                        ui::secondary_button(t(Key::Copy), move || {
+                            copy.deliver_preview(Deliver::Copy)
+                        })
+                        .disabled(move || busy.get()),
                     )
                     .child(
-                        view()
-                            .flex_row()
-                            .justify_end()
-                            .gap_2()
-                            .child(dialog_button(t(Key::Cancel), false, busy, move || {
-                                preview.set(None)
-                            }))
-                            .child(dialog_button(t(Key::Copy), false, busy, move || {
-                                copy.deliver_preview(Deliver::Copy)
-                            }))
-                            .child(dialog_button(t(Key::SaveEllipsis), true, busy, move || {
-                                save.deliver_preview(Deliver::Save)
-                            })),
+                        ui::primary_button(t(Key::SaveEllipsis), move || {
+                            save.deliver_preview(Deliver::Save)
+                        })
+                        .disabled(move || busy.get()),
                     ),
-            )
+            );
+        let dismiss = move || {
+            if !busy.get_untracked() {
+                preview.set(None);
+            }
+        };
+        ui::modal(dismiss, card)
     }
 }
 
@@ -230,38 +216,6 @@ impl Captures {
 enum Deliver {
     Copy,
     Save,
-}
-
-fn dialog_button(
-    label: &'static str,
-    primary: bool,
-    busy: Signal<bool>,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    button()
-        .disabled(move || busy.get())
-        .on_press(on_press)
-        .px_4()
-        .py_2()
-        .rounded(move || theme().radius)
-        .bg(move || {
-            if primary {
-                theme().primary
-            } else {
-                theme().card
-            }
-        })
-        .border_1()
-        .border_color(move || theme().border)
-        .active(|s| s.opacity(0.6))
-        .disabled_style(|s| s.opacity(0.5))
-        .child(text(label).text_color(move || {
-            if primary {
-                theme().primary_foreground
-            } else {
-                theme().foreground
-            }
-        }))
 }
 
 /// The PNG of the session of `key`, decoded off the engine thread, or the message saying why
@@ -330,17 +284,16 @@ pub async fn ask_where(saved: Saved, title: Key) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::time::Duration;
 
+    use nsh_base::button;
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
+    use crate::screens::test_support::{one_at_a_time, recorded_status, shown, wait_for_status};
+    use crate::test_support::{PPS, SPS, h264, keyframe};
 
-    static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
-    static START: Mutex<()> = Mutex::new(());
     const WITH_VIDEO: &str = "capture-test#video";
     const WITHOUT_VIDEO: &str = "capture-test#none";
     const TAKE: &str = "Tomar (prueba)";
@@ -349,9 +302,7 @@ mod tests {
 
     #[component]
     fn TestScreen() -> impl IntoElement {
-        let captures = Captures::new(Rc::new(|message: &str| {
-            SHOWN.lock().unwrap().push(message.to_owned());
-        }));
+        let captures = Captures::new(recorded_status());
         let (early, saving, overlay) = (captures.clone(), captures.clone(), captures.overlay());
         view()
             .flex_1()
@@ -377,10 +328,7 @@ mod tests {
     }
 
     fn start() -> (Headless, std::sync::MutexGuard<'static, ()>) {
-        let guard = START
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        SHOWN.lock().unwrap().clear();
+        let guard = one_at_a_time();
         let registry = sink::registry();
         registry.open(WITH_VIDEO);
         registry.configure(WITH_VIDEO, &h264(&[SPS, PPS]));
@@ -391,19 +339,17 @@ mod tests {
         (app, guard)
     }
 
-    fn wait_for_status(app: &mut Headless, expected: &str) {
-        for _ in 0..200 {
-            if SHOWN.lock().unwrap().iter().any(|shown| shown == expected) {
-                return;
-            }
-            app.idle(Duration::from_millis(10)).unwrap();
-        }
-        panic!("never shown: {expected}; shown {:?}", SHOWN.lock().unwrap());
-    }
-
     #[test]
-    fn the_preview_shows_the_screenshot_and_closes_once_copied() {
+    fn the_preview_closes_quietly_on_cancel_and_once_copied() {
         let (mut app, _guard) = start();
+        app.press(TAKE).unwrap();
+        app.wait_for_within(t(Key::Cancel), Duration::from_secs(5))
+            .unwrap();
+        app.press(t(Key::Cancel)).unwrap();
+        app.wait_for_gone(t(Key::SaveEllipsis), Duration::from_secs(5))
+            .unwrap();
+        assert!(shown().is_empty());
+
         app.press(TAKE).unwrap();
         app.wait_for_within(t(Key::SaveEllipsis), Duration::from_secs(5))
             .unwrap();
@@ -414,26 +360,12 @@ mod tests {
     }
 
     #[test]
-    fn cancel_closes_the_preview_and_says_nothing() {
-        let (mut app, _guard) = start();
-        app.press(TAKE).unwrap();
-        app.wait_for_within(t(Key::Cancel), Duration::from_secs(5))
-            .unwrap();
-        app.press(t(Key::Cancel)).unwrap();
-        app.wait_for_gone(t(Key::SaveEllipsis), Duration::from_secs(5))
-            .unwrap();
-        assert!(SHOWN.lock().unwrap().is_empty());
-    }
-
-    #[test]
     fn pressing_twice_asks_where_to_save_once() {
         let (mut app, _guard) = start();
         app.press(TAKE_AND_SAVE_TWICE).unwrap();
         wait_for_status(&mut app, t(Key::SaveCancelled));
         app.idle(Duration::from_millis(100)).unwrap();
-        let cancelled = SHOWN
-            .lock()
-            .unwrap()
+        let cancelled = shown()
             .iter()
             .filter(|shown| *shown == t(Key::SaveCancelled))
             .count();

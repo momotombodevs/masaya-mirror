@@ -1,25 +1,18 @@
 //! What the mirror view saw (a click, a drag, a wheel, a key) into scrcpy control messages. Pure:
 //! the view reads AppKit's events into [`InputEvent`] and sends what [`InputTranslator`] answers.
-//! Ports the event handling of `useMirrorInput.ts`.
 
 use std::collections::{HashMap, HashSet};
 
 use masaya_core::scrcpy::ControlMessage;
 use masaya_core::scrcpy::control::MAX_TEXT_BYTES;
 
-use super::keys::{self, KeyAction, Modifiers, akey};
+use super::android::{KEY_DOWN, KEY_UP, MOTION_DOWN, MOTION_MOVE, MOTION_UP, keycode};
+use super::keys::{self, KeyAction, Modifiers};
 use super::mapping::{self, VideoSize, ViewSize};
 use super::scroll;
 
 /// scrcpy's virtual pointer for the mouse.
-pub const MOUSE_POINTER_ID: i64 = -1;
-pub const KEYCODE_HOME: u32 = 3;
-
-const MOTION_DOWN: u8 = 0;
-const MOTION_UP: u8 = 1;
-const MOTION_MOVE: u8 = 2;
-const KEY_DOWN: u8 = 0;
-const KEY_UP: u8 = 1;
+const MOUSE_POINTER_ID: i64 = -1;
 
 /// Where the events happen: the view's size, the video's, and AppKit's `isFlipped`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,6 +20,23 @@ pub struct Geometry {
     pub view: ViewSize,
     pub video: VideoSize,
     pub flipped: bool,
+}
+
+impl Geometry {
+    /// No video yet: there is nowhere to map a touch, and keys and text need nothing.
+    pub const fn none() -> Self {
+        Self {
+            view: ViewSize {
+                width: 0.0,
+                height: 0.0,
+            },
+            video: VideoSize {
+                width: 0,
+                height: 0,
+            },
+            flipped: false,
+        }
+    }
 }
 
 /// One AppKit event, as plain values. Points are in the view's coordinates.
@@ -178,8 +188,8 @@ impl InputTranslator {
                 }
             }
             InputEvent::MouseDragged { .. } | InputEvent::MouseUp { .. } => Vec::new(),
-            InputEvent::RightMouseDown => key_press(akey::BACK),
-            InputEvent::OtherMouseDown => key_press(KEYCODE_HOME),
+            InputEvent::RightMouseDown => key_press(keycode::BACK),
+            InputEvent::OtherMouseDown => key_press(keycode::HOME),
             InputEvent::Scroll {
                 x,
                 y,
@@ -264,8 +274,7 @@ impl InputTranslator {
 
     /// The view lost the keyboard (the window went to the back, another view took focus): the
     /// key-ups and the mouse-up will never come, so a drag in progress lifts where the finger
-    /// was and every key held on the phone is released. Ports the `blur` cleanup of
-    /// `useMirrorInput.ts`.
+    /// was and every key held on the phone is released.
     pub fn release_all(&mut self) -> Vec<ControlMessage> {
         let mut messages: Vec<ControlMessage> = self
             .pressed

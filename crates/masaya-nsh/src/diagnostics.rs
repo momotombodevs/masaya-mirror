@@ -1,12 +1,12 @@
-//! The diagnostic report "Copy diagnostics" puts on the clipboard, for a bug report. Ports
-//! `diagnostic-report.ts`: plain English, whatever the app's language, so whoever reads the report
-//! can, and with `$HOME` hidden in every path.
+//! The diagnostic report "Copy diagnostics" puts on the clipboard, for a bug report: plain
+//! English, whatever the app's language, so whoever reads the report can, and with `$HOME` hidden
+//! in every path.
 
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
 use crate::logging::redact_home;
 
-pub const LOG_LINES: usize = 200;
+const LOG_LINES: usize = 200;
 
 /// What the report says, gathered from the app, adb and the log.
 #[derive(Debug, Clone, PartialEq, Eq)]

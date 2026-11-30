@@ -34,20 +34,21 @@ impl Gop {
 
     /// Keeps `frame` if it decodes from the frames kept; gives back the frames it no longer keeps.
     pub fn push(&mut self, frame: Frame) -> Vec<Frame> {
-        let stale = if frame.keyframe {
+        let mut stale = if frame.keyframe {
             self.clear()
-        } else if self.frames.is_empty() {
-            return Vec::new();
         } else {
             Vec::new()
         };
-        if self.bytes + frame.data.len() > MAX_BYTES {
-            let mut stale = stale;
-            stale.extend(self.clear());
+        let decodes = frame.keyframe || !self.frames.is_empty();
+        if !decodes {
             return stale;
         }
-        self.bytes += frame.data.len();
-        self.frames.push(frame);
+        if self.bytes + frame.data.len() > MAX_BYTES {
+            stale.extend(self.clear());
+        } else {
+            self.bytes += frame.data.len();
+            self.frames.push(frame);
+        }
         stale
     }
 

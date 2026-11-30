@@ -1,5 +1,4 @@
-//! The Wi-Fi panel over the device list: pair a phone by scanning a QR. Ports
-//! `WifiConnectDialog.tsx` and `QrPairingPanel.tsx`; the pairing itself is
+//! The Wi-Fi panel over the device list: pair a phone by scanning a QR. The pairing itself is
 //! [`masaya_core::adb::pairing`].
 
 use std::cell::{Cell, RefCell};
@@ -8,13 +7,13 @@ use std::sync::Arc;
 
 use masaya_core::Msg;
 use masaya_core::adb::pairing::PairingCode;
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use tokio::task::AbortHandle;
 
 use crate::i18n::{self, Key, t};
-use crate::screens::secondary_button;
+use crate::screens::ui;
 use crate::source::DeviceSource;
 
 /// How the last pairing ended, under the panel's action.
@@ -73,7 +72,7 @@ impl CurrentPairing {
 
 #[cfg(target_os = "macos")]
 fn new_pairing() -> Option<(PairingCode, String)> {
-    let code = PairingCode::generate(crate::macos::qr::random_below);
+    let code = PairingCode::generate(crate::macos::random::random_below);
     let qr = crate::macos::qr::qr_modules(&code.qr_payload())?.svg();
     Some((code, qr))
 }
@@ -84,7 +83,8 @@ fn new_pairing() -> Option<(PairingCode, String)> {
 }
 
 /// The panel, over whatever is under it. `on_paired` runs when a phone paired (the list
-/// refreshes); `on_close` when the user closes it. Closing it cancels a pairing in progress.
+/// refreshes); `on_close` when the user closes it (its Close button, or a press beside it). Closing
+/// it cancels a pairing in progress.
 pub fn wifi_panel(
     source: Arc<dyn DeviceSource>,
     on_paired: Rc<dyn Fn()>,
@@ -98,10 +98,6 @@ pub fn wifi_panel(
         cleanup(move || {
             current.stop();
         });
-    }
-    {
-        let on_close = on_close.clone();
-        on_key("escape", move |_| on_close());
     }
 
     let owner = Owner::current();
@@ -156,69 +152,38 @@ pub fn wifi_panel(
     };
 
     let waiting = computed(move || qr_to_scan.with(Option::is_some));
-    view()
-        .absolute()
-        .inset_0()
-        .items_center()
-        .justify_center()
-        .p_6()
-        .bg(rgba(0x0000_0066))
-        .child(
+    let card = ui::dialog(Key::WifiTitle)
+        .w(px(380.0))
+        .max_w(relative(1.0))
+        .child(ui::title(Key::WifiTitle))
+        .child(dynamic(move || {
+            if waiting.get() {
+                let svg = qr_to_scan.get_untracked().unwrap_or_default();
+                waiting_for_phone(&svg, cancel.clone()).into_element()
+            } else {
+                intro(start.clone()).into_element()
+            }
+        }))
+        .child(when(
+            move || outcome.with(Option::is_some),
+            move || outcome_line(outcome),
+        ))
+        .child({
+            let on_close = on_close.clone();
             view()
-                .role(AccessibilityRole::Group)
-                .label(t(Key::WifiTitle))
-                .w(px(380.0))
-                .max_w(relative(1.0))
-                .p_5()
-                .gap_3()
-                .rounded(move || theme().radius)
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .child(
-                    text(t(Key::WifiTitle))
-                        .role(AccessibilityRole::Header)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(16.0))
-                        .text_color(move || theme().card_foreground),
-                )
-                .child(dynamic(move || {
-                    if waiting.get() {
-                        let svg = qr_to_scan.get_untracked().unwrap_or_default();
-                        waiting_for_phone(&svg, cancel.clone()).into_element()
-                    } else {
-                        intro(start.clone()).into_element()
-                    }
-                }))
-                .child(when(
-                    move || outcome.with(Option::is_some),
-                    move || outcome_line(outcome),
-                ))
-                .child(
-                    view()
-                        .flex_row()
-                        .justify_end()
-                        .child(secondary_button(t(Key::Close), move || on_close())),
-                ),
-        )
+                .flex_row()
+                .justify_end()
+                .child(ui::secondary_button(t(Key::Close), move || on_close()))
+        });
+    ui::modal(move || on_close(), card)
 }
 
 fn intro(start: impl Fn() + 'static) -> impl IntoElement {
-    view()
-        .gap_3()
-        .child(text(t(Key::WifiIntro)).text_color(move || theme().muted_foreground))
-        .child(
-            view().flex_row().child(
-                button()
-                    .on_press(start)
-                    .px_4()
-                    .py_2()
-                    .rounded(move || theme().radius)
-                    .bg(move || theme().primary)
-                    .active(|s| s.opacity(0.6))
-                    .child(text(t(Key::WifiShowQr)).text_color(move || theme().primary_foreground)),
-            ),
-        )
+    view().gap_3().child(ui::muted(t(Key::WifiIntro))).child(
+        view()
+            .flex_row()
+            .child(ui::primary_button(t(Key::WifiShowQr), start)),
+    )
 }
 
 fn waiting_for_phone(qr: &str, cancel: impl Fn() + 'static) -> impl IntoElement {
@@ -241,31 +206,26 @@ fn waiting_for_phone(qr: &str, cancel: impl Fn() + 'static) -> impl IntoElement 
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    text(t(Key::WifiWaiting))
-                        .text_size(px(12.0))
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(secondary_button(t(Key::Cancel), cancel)),
+                .child(ui::muted(t(Key::WifiWaiting)).text_size(px(ui::SMALL)))
+                .child(ui::secondary_button(t(Key::Cancel), cancel)),
         )
 }
 
 fn step(words: &'static str) -> impl IntoElement {
     text(words)
-        .text_size(px(13.0))
+        .text_size(px(ui::BODY))
         .text_color(move || theme().card_foreground)
 }
 
 /// Announced when it changes (`wifi_panel` does), so it has no alert role of its own.
 fn outcome_line(outcome: Signal<Option<Outcome>>) -> impl IntoElement {
     text(move || outcome.with(|outcome| outcome.as_ref().map(Outcome::text).unwrap_or_default()))
-        .text_size(px(13.0))
+        .text_size(px(ui::BODY))
         .text_color(move || {
-            let theme = theme();
             outcome.with(|outcome| match outcome {
-                Some(Outcome::Failed(_)) => theme.destructive,
-                Some(Outcome::Done(_)) => theme.color("success").unwrap_or(theme.chart_2),
-                Some(Outcome::Cancelled) | None => theme.muted_foreground,
+                Some(Outcome::Failed(_)) => theme().destructive,
+                Some(Outcome::Done(_)) => ui::success_color(),
+                Some(Outcome::Cancelled) | None => theme().muted_foreground,
             })
         })
 }
@@ -274,37 +234,38 @@ fn outcome_line(outcome: Signal<Option<Outcome>>) -> impl IntoElement {
 mod tests {
     use super::*;
 
-    fn task() -> AbortHandle {
-        tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(async { tokio::spawn(std::future::pending::<()>()).abort_handle() })
-    }
-
     #[test]
-    fn a_stale_pairing_cannot_drop_the_current_ones_task() {
+    fn only_the_current_pairing_keeps_its_task() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let task = || {
+            runtime.block_on(async { tokio::spawn(std::future::pending::<()>()).abort_handle() })
+        };
         let current = CurrentPairing::default();
         let first = current.stop();
         current.run(first, task());
         let second = current.stop();
         current.run(second, task());
+
+        let late = task();
+        current.run(first, late.clone());
         current.finished(first);
         assert!(
             current.task.borrow().is_some(),
             "the second pairing stays cancellable"
         );
+        runtime.block_on(async {
+            for _ in 0..10 {
+                tokio::task::yield_now().await;
+            }
+        });
+        assert!(
+            late.is_finished(),
+            "a stale pairing's task is aborted at once"
+        );
+
         current.finished(second);
         assert!(current.task.borrow().is_none());
-    }
-
-    #[test]
-    fn a_task_that_starts_after_a_stop_is_aborted_at_once() {
-        let current = CurrentPairing::default();
-        let first = current.stop();
-        current.stop();
-        let late = task();
-        current.run(first, late.clone());
-        assert!(current.task.borrow().is_none());
-        assert!(late.is_finished() || !current.is_current(first));
     }
 }

@@ -1,5 +1,5 @@
-//! Which files can be installed on the phone (ports `apk.handlers.ts`): a path picked in the
-//! open dialog or dropped on the mirror is checked here before adb sees it.
+//! Which files can be installed on the phone: a path picked in the open dialog or dropped on the
+//! mirror is checked here before adb sees it.
 
 use std::path::Path;
 

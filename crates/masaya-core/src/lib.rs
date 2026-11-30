@@ -6,7 +6,6 @@
 pub mod adb;
 pub mod error;
 pub mod i18n;
-pub mod ipc;
 pub mod scrcpy;
 
 #[cfg(test)]
@@ -14,4 +13,11 @@ mod testing;
 
 pub use error::AdbError;
 pub use i18n::{Locale, Msg};
-pub use ipc::{ErrorCode, IpcResult, ADB_NOT_FOUND_MESSAGE};
+
+/// The data behind the lock, even when a thread panicked holding it: the core only replaces or
+/// pushes whole values under its locks, so the data is never left half-written.
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

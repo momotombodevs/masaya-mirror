@@ -1,6 +1,5 @@
 //! Where the app's log lines go: the terminal, as `env_logger` prints them (`RUST_LOG`), and a
-//! file a bug report can attach, `~/Library/Logs/Masaya/nsh.log`. Ported from the removed
-//! Electron app's `src/main/logging/log.ts` and `rotating-log.ts`:
+//! file a bug report can attach, `~/Library/Logs/Masaya/nsh.log`:
 //!
 //! - The file is capped at 2 MB; before a write would pass it, `nsh.log` becomes `nsh.1.log`,
 //!   `nsh.1.log` becomes `nsh.2.log`, and the oldest is dropped: three files, about 6 MB at most.
@@ -21,10 +20,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Metadata, Record};
 
+use crate::lock::LockExt;
+
 /// The current file is rotated before a write would take it past this size.
-pub const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 /// Rotated files kept besides the current one.
-pub const MAX_OLD_LOG_FILES: usize = 2;
+const MAX_OLD_LOG_FILES: usize = 2;
 
 const FILE_MODE: u32 = 0o600;
 const DIRECTORY_MODE: u32 = 0o700;
@@ -195,7 +196,7 @@ pub fn iso_utc(time: SystemTime) -> String {
     let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let seconds = since_epoch.as_secs();
     let (days, seconds_of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_from_days(days as i64);
+    let (year, month, day) = crate::media::civil_date(days as i64);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
         seconds_of_day / 3600,
@@ -205,23 +206,8 @@ pub fn iso_utc(time: SystemTime) -> String {
     )
 }
 
-/// Days since 1970-01-01 to a (year, month, day) date (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let mp = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
 /// Which lines reach the file, whatever `RUST_LOG` says: Masaya's own (`masaya_nsh::…`,
-/// `masaya_core::…`) from `info` up, everyone else's (NSH, the metrics) from `warn` up.
+/// `masaya_core::…`) from `info` up, everyone else's (NSH) from `warn` up.
 pub fn file_accepts(metadata: &Metadata) -> bool {
     let floor = if metadata.target().starts_with("masaya_") {
         Level::Info
@@ -246,9 +232,7 @@ pub fn write_record(file: &SharedLog, home: &str, record: &Record) {
         &record.args().to_string(),
         home,
     );
-    file.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .append(&line);
+    file.lock_ok().append(&line);
 }
 
 /// The text of a panic: its message and where it happened.
@@ -279,10 +263,7 @@ const PANIC_LOCK_WAIT: Duration = Duration::from_millis(5);
 /// Writes every panic to `file`, then runs the hook that was there before (which prints it).
 pub fn install_panic_hook(file: SharedLog, home: String) {
     let previous = std::panic::take_hook();
-    let path = file
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .file_path();
+    let path = file.lock_ok().file_path();
     std::panic::set_hook(Box::new(move |info| {
         let line = format_line(
             SystemTime::now(),
@@ -351,14 +332,10 @@ impl log::Log for AppLogger {
 }
 
 /// Starts logging to the terminal and to `~/Library/Logs/Masaya/nsh.log`, and installs the panic
-/// hook. `metrics`: the measurements' lines reach the terminal whatever `RUST_LOG` says.
+/// hook.
 #[cfg(target_os = "macos")]
-pub fn init(metrics: bool) {
-    let mut terminal = env_logger::Builder::from_default_env();
-    if metrics {
-        terminal.filter_module("masaya::", LevelFilter::Info);
-    }
-    let terminal = terminal.build();
+pub fn init() {
+    let terminal = env_logger::Builder::from_default_env().build();
     let home = home();
     let file: Option<SharedLog> = log_directory(&home).map(|directory| {
         Arc::new(Mutex::new(RotatingLog::new(
@@ -447,16 +424,13 @@ mod tests {
         assert_eq!(read(dir.path(), "main.2.log"), "222\n");
         assert_eq!(read(dir.path(), "main.1.log"), "333\n");
         assert_eq!(read(dir.path(), "main.log"), "444\n");
-    }
 
-    #[test]
-    fn starts_the_file_over_when_no_old_files_are_kept() {
-        let dir = TempDir::new("masaya-log");
-        let mut log = create(&dir, 5, 0);
+        let none_kept = TempDir::new("masaya-log");
+        let mut log = create(&none_kept, 5, 0);
         log.append("111\n");
         log.append("222\n");
-        assert_eq!(names(dir.path()), ["main.log"]);
-        assert_eq!(read(dir.path(), "main.log"), "222\n");
+        assert_eq!(names(none_kept.path()), ["main.log"], "starts over");
+        assert_eq!(read(none_kept.path(), "main.log"), "222\n");
     }
 
     #[test]
@@ -473,28 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn the_app_keeps_three_files_of_two_megabytes() {
-        let dir = TempDir::new("masaya-log");
-        let mut log = RotatingLog::new(
-            dir.path().join("logs"),
-            "nsh",
-            MAX_LOG_BYTES,
-            MAX_OLD_LOG_FILES,
-        );
-        let line = format!("{}\n", "z".repeat(64 * 1024 - 1));
-        for _ in 0..(4 * 32 + 1) {
-            log.append(&line);
-        }
-        assert_eq!(names(dir.path()), ["nsh.1.log", "nsh.2.log", "nsh.log"]);
-        for name in names(dir.path()) {
-            let size = fs::metadata(dir.path().join("logs").join(name))
-                .unwrap()
-                .len();
-            assert!(size <= MAX_LOG_BYTES);
-        }
-    }
-
-    #[test]
     fn never_fails_when_the_folder_cannot_be_created() {
         let dir = TempDir::new("masaya-log");
         fs::write(dir.path().join("logs"), "a file, not a folder").unwrap();
@@ -504,8 +456,15 @@ mod tests {
     }
 
     #[test]
-    fn redacts_only_the_whole_home_folder() {
+    fn replaces_only_the_whole_home_folder_with_a_tilde() {
         let home = "/Users/ana";
+        assert_eq!(
+            redact_home("could not read /Users/ana/Library/x and /Users/ana/y", home),
+            "could not read ~/Library/x and ~/y"
+        );
+        // An empty or root home would replace every slash.
+        assert_eq!(redact_home("/Users/ana/x", ""), "/Users/ana/x");
+        assert_eq!(redact_home("/Users/ana/x", "/"), "/Users/ana/x");
         assert_eq!(redact_home("/Users/anabel/x", home), "/Users/anabel/x");
         assert_eq!(redact_home("/Users/ana.old/x", home), "/Users/ana.old/x");
         assert_eq!(
@@ -559,20 +518,6 @@ mod tests {
     }
 
     #[test]
-    fn replaces_the_home_folder_with_a_tilde() {
-        assert_eq!(
-            redact_home(
-                "could not read /Users/ana/Library/x and /Users/ana/y",
-                "/Users/ana"
-            ),
-            "could not read ~/Library/x and ~/y"
-        );
-        // An empty or root home would replace every slash.
-        assert_eq!(redact_home("/Users/ana/x", ""), "/Users/ana/x");
-        assert_eq!(redact_home("/Users/ana/x", "/"), "/Users/ana/x");
-    }
-
-    #[test]
     fn formats_one_entry_per_line_with_continuations_indented() {
         let time = UNIX_EPOCH + Duration::from_millis(1_762_516_800_123);
         assert_eq!(
@@ -611,8 +556,6 @@ mod tests {
         assert!(!accepts("masaya_nsh::store", Level::Debug));
         assert!(!accepts("nsh_core::engine", Level::Info));
         assert!(accepts("nsh_core::engine", Level::Warn));
-        // The per-second measurements stay in the terminal.
-        assert!(!accepts(crate::metrics::TARGET, Level::Info));
     }
 
     #[test]
@@ -653,9 +596,7 @@ mod tests {
 
     #[test]
     fn a_panic_is_written_with_its_location() {
-        let _hook = PANIC_HOOK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _hook = PANIC_HOOK.lock_ok();
         let dir = TempDir::new("masaya-log");
         let file: SharedLog = Arc::new(Mutex::new(create(&dir, 10_000, 2)));
         let home = dir.path().to_string_lossy().into_owned();

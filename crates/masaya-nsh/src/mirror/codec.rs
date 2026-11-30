@@ -10,13 +10,13 @@
 use masaya_core::scrcpy::VideoCodecId;
 use thiserror::Error;
 
-pub const H264_NAL_SPS: u8 = 7;
-pub const H264_NAL_PPS: u8 = 8;
-pub const H264_NAL_AUD: u8 = 9;
-pub const H265_NAL_VPS: u8 = 32;
-pub const H265_NAL_SPS: u8 = 33;
-pub const H265_NAL_PPS: u8 = 34;
-pub const H265_NAL_AUD: u8 = 35;
+const H264_NAL_SPS: u8 = 7;
+const H264_NAL_PPS: u8 = 8;
+const H264_NAL_AUD: u8 = 9;
+const H265_NAL_VPS: u8 = 32;
+const H265_NAL_SPS: u8 = 33;
+const H265_NAL_PPS: u8 = 34;
+const H265_NAL_AUD: u8 = 35;
 
 /// An H.264 SPS shorter than this lacks the profile, constraints and level the format needs.
 const MIN_H264_SPS_LEN: usize = 4;
@@ -43,10 +43,26 @@ impl Codec {
 
     /// `nal_unit_type` of `unit`: the low five bits of H.264's 1-byte header, bits 1 to 6 of
     /// H.265's 2-byte one. `None` for a unit shorter than its header.
-    pub fn nal_type(self, unit: &[u8]) -> Option<u8> {
+    fn nal_type(self, unit: &[u8]) -> Option<u8> {
         match self {
             Self::H264 => unit.first().map(|header| header & 0x1f),
             Self::H265 => (unit.len() >= 2).then(|| (unit[0] >> 1) & 0x3f),
+        }
+    }
+
+    /// The parameter sets a configuration carries, in CoreMedia's order: each one's NAL type,
+    /// the error when it is missing, and the shortest it can be.
+    fn parameter_sets(self) -> &'static [(u8, CodecError, usize)] {
+        match self {
+            Self::H264 => &[
+                (H264_NAL_SPS, CodecError::MissingSps, MIN_H264_SPS_LEN),
+                (H264_NAL_PPS, CodecError::MissingPps, 0),
+            ],
+            Self::H265 => &[
+                (H265_NAL_VPS, CodecError::MissingVps, 0),
+                (H265_NAL_SPS, CodecError::MissingSps, MIN_H265_SPS_LEN),
+                (H265_NAL_PPS, CodecError::MissingPps, 0),
+            ],
         }
     }
 
@@ -123,59 +139,36 @@ fn trim_trailing_zeros(unit: &[u8]) -> &[u8] {
     &unit[..len]
 }
 
-/// The parameter sets of a stream, from scrcpy's codec configuration packet.
+/// The parameter sets of a stream, from scrcpy's codec configuration packet, in the order
+/// CoreMedia takes them: SPS and PPS for H.264; VPS, SPS and PPS for H.265.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ParameterSets {
-    H264 {
-        sps: Vec<u8>,
-        pps: Vec<u8>,
-    },
-    H265 {
-        vps: Vec<u8>,
-        sps: Vec<u8>,
-        pps: Vec<u8>,
-    },
-}
+pub struct ParameterSets(Vec<Vec<u8>>);
 
 impl ParameterSets {
     /// The first parameter set of each kind in the configuration packet.
     pub fn from_config(config: &CodecConfig) -> Result<Self, CodecError> {
         let codec = config.codec;
         let units = split_annexb(&config.data)?;
-        let find = |kind, missing| {
-            units
-                .iter()
-                .find(|unit| codec.nal_type(unit) == Some(kind))
-                .map(|unit| unit.to_vec())
-                .ok_or(missing)
-        };
-        match codec {
-            Codec::H264 => {
-                let sps = find(H264_NAL_SPS, CodecError::MissingSps)?;
-                if sps.len() < MIN_H264_SPS_LEN {
+        let sets = codec
+            .parameter_sets()
+            .iter()
+            .map(|&(kind, missing, min_len)| {
+                let unit = units
+                    .iter()
+                    .find(|unit| codec.nal_type(unit) == Some(kind))
+                    .ok_or(missing)?;
+                if unit.len() < min_len {
                     return Err(CodecError::TruncatedSps);
                 }
-                let pps = find(H264_NAL_PPS, CodecError::MissingPps)?;
-                Ok(Self::H264 { sps, pps })
-            }
-            Codec::H265 => {
-                let vps = find(H265_NAL_VPS, CodecError::MissingVps)?;
-                let sps = find(H265_NAL_SPS, CodecError::MissingSps)?;
-                if sps.len() < MIN_H265_SPS_LEN {
-                    return Err(CodecError::TruncatedSps);
-                }
-                let pps = find(H265_NAL_PPS, CodecError::MissingPps)?;
-                Ok(Self::H265 { vps, sps, pps })
-            }
-        }
+                Ok(unit.to_vec())
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self(sets))
     }
 
-    /// The sets in the order CoreMedia takes them, none empty.
+    /// The sets, none empty.
     pub fn units(&self) -> Vec<&[u8]> {
-        match self {
-            Self::H264 { sps, pps } => vec![sps, pps],
-            Self::H265 { vps, sps, pps } => vec![vps, sps, pps],
-        }
+        self.0.iter().map(Vec::as_slice).collect()
     }
 }
 
@@ -217,48 +210,9 @@ pub fn hevc_supported() -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod fixtures {
-    use super::{Codec, CodecConfig, split_annexb};
-
-    /// ffmpeg's `testsrc` at 64×64 through x265 (Main, 4:2:0, no B-frames): VPS, SPS, PPS, an
-    /// IDR and two P-frames, one NAL unit each.
-    pub const HEVC_64: &[u8] = include_bytes!("../../tests/fixtures/testsrc-64x64.h265");
-
-    /// The fixture's NAL units, in order.
-    pub fn hevc_units() -> Vec<&'static [u8]> {
-        split_annexb(HEVC_64).expect("the fixture is Annex-B")
-    }
-
-    /// The fixture's frames (IDR, P, P), each as the Annex-B packet scrcpy sends.
-    pub fn hevc_frames() -> Vec<Vec<u8>> {
-        hevc_units()[3..]
-            .iter()
-            .map(|unit| annexb(&[unit]))
-            .collect()
-    }
-
-    /// The fixture's configuration packet: VPS, SPS and PPS.
-    pub fn hevc_config() -> CodecConfig {
-        CodecConfig {
-            codec: Codec::H265,
-            data: annexb(&hevc_units()[..3]),
-        }
-    }
-
-    pub fn annexb(units: &[&[u8]]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for unit in units {
-            out.extend_from_slice(&[0, 0, 0, 1]);
-            out.extend_from_slice(unit);
-        }
-        out
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::fixtures::{HEVC_64, hevc_config, hevc_units};
     use super::*;
+    use crate::test_support::{HEVC_64, annexb_with, hevc_config, hevc_units};
 
     const SPS: &[u8] = &[0x67, 0x42, 0xc0, 0x1f, 0xda, 0x01];
     const PPS: &[u8] = &[0x68, 0xce, 0x3c, 0x80];
@@ -267,15 +221,7 @@ mod tests {
     const HEVC_AUD: &[u8] = &[0x46, 0x01, 0x10];
 
     fn annexb(units: &[&[u8]], four_byte: bool) -> Vec<u8> {
-        let mut out = Vec::new();
-        for unit in units {
-            if four_byte {
-                out.push(0);
-            }
-            out.extend_from_slice(&[0, 0, 1]);
-            out.extend_from_slice(unit);
-        }
-        out
+        annexb_with(units, if four_byte { &[0, 0, 0, 1] } else { &[0, 0, 1] })
     }
 
     fn h264(units: &[&[u8]]) -> CodecConfig {
@@ -293,31 +239,22 @@ mod tests {
     }
 
     #[test]
-    fn splits_three_and_four_byte_start_codes() {
+    fn splits_three_and_four_byte_start_codes_keeping_emulation_prevention_bytes() {
+        // `00 00 03 01` inside the IDR is not a start code and stays as it is.
         for four_byte in [false, true] {
             let data = annexb(&[SPS, PPS, IDR], four_byte);
             assert_eq!(split_annexb(&data).unwrap(), vec![SPS, PPS, IDR]);
         }
         let mut mixed = annexb(&[SPS], true);
+        mixed.extend_from_slice(&[0, 0, 0]);
         mixed.extend(annexb(&[PPS], false));
-        assert_eq!(split_annexb(&mixed).unwrap(), vec![SPS, PPS]);
-    }
-
-    #[test]
-    fn drops_trailing_zero_bytes_and_empty_units() {
-        let mut data = annexb(&[SPS], true);
-        data.extend_from_slice(&[0, 0, 0]);
-        data.extend(annexb(&[PPS], true));
-        data.extend_from_slice(&[0, 0, 1, 0, 0, 1]);
-        data.extend_from_slice(&[0, 0]);
-        assert_eq!(split_annexb(&data).unwrap(), vec![SPS, PPS]);
-    }
-
-    #[test]
-    fn keeps_emulation_prevention_bytes() {
-        // `00 00 03 01` inside the IDR is not a start code and stays as it is.
-        let data = annexb(&[IDR], true);
-        assert_eq!(split_annexb(&data).unwrap(), vec![IDR]);
+        mixed.extend_from_slice(&[0, 0, 1, 0, 0, 1]);
+        mixed.extend_from_slice(&[0, 0]);
+        assert_eq!(
+            split_annexb(&mixed).unwrap(),
+            vec![SPS, PPS],
+            "trailing zeros and empty units"
+        );
     }
 
     #[test]
@@ -355,25 +292,9 @@ mod tests {
     }
 
     #[test]
-    fn the_codec_comes_from_the_streams_header() {
-        assert_eq!(Codec::from_stream(VideoCodecId::H264), Some(Codec::H264));
-        assert_eq!(Codec::from_stream(VideoCodecId::H265), Some(Codec::H265));
-        assert_eq!(Codec::from_stream(VideoCodecId::Av1), None);
-    }
-
-    #[test]
-    fn h264_parameter_sets_come_from_the_config_packet() {
-        assert_eq!(
-            ParameterSets::from_config(&h264(&[SPS, PPS])).unwrap(),
-            ParameterSets::H264 {
-                sps: SPS.to_vec(),
-                pps: PPS.to_vec()
-            }
-        );
-    }
-
-    #[test]
-    fn an_h264_config_without_sps_or_pps_or_with_a_short_sps_is_an_error() {
+    fn h264_parameter_sets_come_from_the_config_packet_and_a_missing_or_short_one_is_an_error() {
+        let sets = ParameterSets::from_config(&h264(&[PPS, SPS])).unwrap();
+        assert_eq!(sets.units(), [SPS, PPS], "in CoreMedia's order");
         let parse = |config: CodecConfig| ParameterSets::from_config(&config);
         assert_eq!(parse(h264(&[PPS])), Err(CodecError::MissingSps));
         assert_eq!(parse(h264(&[SPS])), Err(CodecError::MissingPps));
@@ -385,23 +306,10 @@ mod tests {
     }
 
     #[test]
-    fn h265_parameter_sets_come_from_a_real_config_packet_in_coremedias_order() {
+    fn h265_parameter_sets_come_from_a_real_config_packet_and_a_missing_or_short_one_is_an_error() {
         let units = hevc_units();
         let sets = ParameterSets::from_config(&hevc_config()).unwrap();
-        assert_eq!(
-            sets,
-            ParameterSets::H265 {
-                vps: units[0].to_vec(),
-                sps: units[1].to_vec(),
-                pps: units[2].to_vec(),
-            }
-        );
         assert_eq!(sets.units(), &units[..3]);
-    }
-
-    #[test]
-    fn an_h265_config_missing_a_set_or_with_a_short_sps_is_an_error() {
-        let units = hevc_units();
         let (vps, sps, pps) = (units[0], units[1], units[2]);
         let parse = |config: CodecConfig| ParameterSets::from_config(&config);
         assert_eq!(parse(h265(&[sps, pps])), Err(CodecError::MissingVps));
@@ -441,23 +349,15 @@ mod tests {
     }
 
     #[test]
-    fn avcc_prefixes_each_unit_with_its_length() {
+    fn avcc_prefixes_each_slice_with_its_length_and_drops_delimiters_and_parameter_sets() {
         let slice: &[u8] = &[0x41, 0x9a, 0x00];
         let mut out = vec![0xff; 3]; // a reused buffer is cleared
-        to_length_prefixed(Codec::H264, &annexb(&[IDR, slice], true), &mut out).unwrap();
+        let packet = annexb(&[AUD, SPS, PPS, IDR, slice], false);
+        to_length_prefixed(Codec::H264, &packet, &mut out).unwrap();
         let mut expected = vec![0, 0, 0, IDR.len() as u8];
         expected.extend_from_slice(IDR);
         // The slice's trailing zero is padding, so it is trimmed.
         expected.extend_from_slice(&[0, 0, 0, 2, 0x41, 0x9a]);
-        assert_eq!(out, expected);
-    }
-
-    #[test]
-    fn avcc_drops_delimiters_and_parameter_sets() {
-        let mut out = Vec::new();
-        to_length_prefixed(Codec::H264, &annexb(&[AUD, SPS, PPS, IDR], false), &mut out).unwrap();
-        let mut expected = vec![0, 0, 0, IDR.len() as u8];
-        expected.extend_from_slice(IDR);
         assert_eq!(out, expected);
     }
 

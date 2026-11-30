@@ -1,10 +1,13 @@
-//! What every integration test sets up first, so no test reads or writes the user's files.
+//! What every integration test sets up first, so no test reads or writes the user's files, and
+//! how they wait for the app.
 
 use std::path::PathBuf;
 use std::sync::Once;
+use std::time::Duration;
 
 use masaya_nsh::i18n::{self, Locale};
 use masaya_nsh::settings::{SETTINGS_PATH_ENV, SettingsHub};
+use nsh_testing::Headless;
 
 /// Points the app's settings at a temp file (never created unless a test saves) and fixes the
 /// language to Spanish, before anything reads either. Call it first in every test.
@@ -24,4 +27,19 @@ fn settings_path() -> PathBuf {
     std::env::temp_dir()
         .join(format!("masaya-nsh-tests-{}", std::process::id()))
         .join("settings.json")
+}
+
+/// Waits up to 5 s for `condition`, letting the app run in between.
+#[allow(
+    dead_code,
+    reason = "each test binary uses its own part of this module"
+)]
+pub fn wait_until(app: &mut Headless, condition: impl Fn(&Headless) -> bool) -> bool {
+    for _ in 0..250 {
+        if condition(app) {
+            return true;
+        }
+        app.idle(Duration::from_millis(20)).unwrap();
+    }
+    condition(app)
 }
