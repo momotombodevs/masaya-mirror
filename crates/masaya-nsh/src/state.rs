@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use masaya_core::adb::pairing::is_wifi_device_id;
+use masaya_core::adb::device::is_wifi_device_id;
 use masaya_core::adb::{AndroidDevice, DeviceStatus};
 
 use crate::i18n::{self, Key, t};
