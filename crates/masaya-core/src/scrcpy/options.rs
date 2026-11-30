@@ -154,6 +154,30 @@ mod tests {
     }
 
     #[test]
+    fn the_launch_command_names_its_scid_once_and_ends_it_at_a_space_for_every_choice() {
+        for scid in [0, 1, 0xabcd, 0x7fff_ffff, u32::MAX].map(Scid::new) {
+            for video_codec in [VideoCodec::H264, VideoCodec::H265] {
+                for (audio_enabled, clipboard_sync) in
+                    [(false, false), (false, true), (true, false), (true, true)]
+                {
+                    for (max_size, video_bit_rate) in [(0, 0), (u32::MAX, u32::MAX)] {
+                        let options = MirrorOptions {
+                            max_size,
+                            video_bit_rate,
+                            video_codec,
+                            audio_enabled,
+                            clipboard_sync,
+                        };
+                        let launch = launch_command(scid, &options);
+                        assert_eq!(launch.matches("scid=").count(), 1, "{launch}");
+                        assert!(launch.contains(&format!("scid={:x} ", scid.id())));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn launch_command_carries_the_version_and_every_option() {
         let command = launch_command(Scid::new(0xabcd), &MirrorOptions::default());
         assert!(!command.contains("audio_codec"));

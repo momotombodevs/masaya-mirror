@@ -223,6 +223,22 @@ mod tests {
     }
 
     #[test]
+    fn every_random_draw_maps_to_its_own_unambiguous_character() {
+        for alphabet in [PASSWORD_ALPHABET, HEX] {
+            for (index, byte) in alphabet.iter().enumerate() {
+                assert!(byte.is_ascii_alphanumeric(), "{byte}");
+                assert!(!b"IlO01".contains(byte) || alphabet == HEX, "{byte}");
+                assert!(!alphabet[..index].contains(byte), "{byte} twice");
+            }
+        }
+        for draw in 0..PASSWORD_ALPHABET.len() as u32 {
+            let code = PairingCode::generate(|_| draw);
+            let expected = char::from(PASSWORD_ALPHABET[draw as usize]);
+            assert!(code.password.chars().all(|c| c == expected));
+        }
+    }
+
+    #[test]
     fn an_out_of_range_random_number_cannot_panic() {
         let code = PairingCode::generate(|_| u32::MAX);
         assert_eq!(code.password.len(), 12);

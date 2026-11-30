@@ -142,6 +142,34 @@ mod tests {
     }
 
     #[test]
+    fn every_samsung_entry_is_reachable_and_unique() {
+        for (index, (code, name)) in SAMSUNG_MODELS.iter().enumerate() {
+            assert_eq!(friendly_model_name(&format!("SM-{code}X")), *name, "{code}");
+            assert!(
+                SAMSUNG_MODELS[..index]
+                    .iter()
+                    .all(|(other, _)| other != code),
+                "{code} twice"
+            );
+        }
+    }
+
+    #[test]
+    fn model_codes_never_panic_on_any_short_string_of_tricky_characters() {
+        let alphabet = ["S", "M", "-", "_", "9", "é", "€"];
+        let mut models = vec![String::new()];
+        for _ in 0..7 {
+            models = models
+                .iter()
+                .flat_map(|model| alphabet.iter().map(move |piece| format!("{model}{piece}")))
+                .collect();
+            for model in &models {
+                friendly_model_name(model);
+            }
+        }
+    }
+
+    #[test]
     fn leaves_unknown_models_alone() {
         assert_eq!(friendly_model_name("Pixel_8"), "Pixel_8");
         assert_eq!(friendly_model_name("SM-X999"), "SM-X999");

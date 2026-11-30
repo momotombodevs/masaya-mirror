@@ -39,11 +39,18 @@ fn verdict_or(output: &str, silent: AdbError) -> AdbError {
 #[derive(Debug)]
 pub struct AdbCli {
     env: PathEnv,
-    custom_path: Mutex<Option<PathBuf>>,
-    resolved: Mutex<Option<PathBuf>>,
+    path: Mutex<AdbPath>,
     /// Marketing names by device id. The list refreshes every few seconds, so each phone is asked
     /// once per connection; failed lookups are dropped and retried on the next refresh.
     device_names: Mutex<HashMap<String, Option<String>>>,
+}
+
+/// The `adb` the user picked and the lookup made for that pick, under one lock so a lookup that
+/// finishes after the pick changed cannot cache its stale answer.
+#[derive(Debug, Default)]
+struct AdbPath {
+    custom: Option<PathBuf>,
+    resolved: Option<PathBuf>,
 }
 
 impl Default for AdbCli {
@@ -56,25 +63,32 @@ impl AdbCli {
     fn with_env(env: PathEnv) -> Self {
         Self {
             env,
-            custom_path: Mutex::new(None),
-            resolved: Mutex::new(None),
+            path: Mutex::default(),
             device_names: Mutex::new(HashMap::new()),
         }
     }
 
     /// Sets (or clears) the `adb` the user picked in the app and forgets the cached lookup.
     pub fn set_custom_path(&self, custom: Option<PathBuf>) {
-        *lock(&self.custom_path) = custom;
-        *lock(&self.resolved) = None;
+        *lock(&self.path) = AdbPath {
+            custom,
+            resolved: None,
+        };
     }
 
     pub async fn executable_path(&self) -> Option<PathBuf> {
-        if let Some(found) = lock(&self.resolved).clone() {
-            return Some(found);
+        let custom = {
+            let path = lock(&self.path);
+            if let Some(found) = &path.resolved {
+                return Some(found.clone());
+            }
+            path.custom.clone()
+        };
+        let found = resolve_adb_path(self.env.clone(), custom.clone()).await;
+        let mut path = lock(&self.path);
+        if path.custom == custom {
+            path.resolved.clone_from(&found);
         }
-        let custom = lock(&self.custom_path).clone();
-        let found = resolve_adb_path(self.env.clone(), custom).await;
-        *lock(&self.resolved) = found.clone();
         found
     }
 
@@ -329,6 +343,33 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(AdbError::NotFound)), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_path_picked_while_a_lookup_runs_is_not_overwritten_by_it() {
+        use std::future::Future;
+        use std::task::{Context, Waker};
+
+        let dir = ScratchDir::new("cli-race");
+        let old = dir.file("old-adb", "#!/bin/sh\n", true);
+        let new = dir.file("new-adb", "#!/bin/sh\n", true);
+        for _ in 0..100 {
+            let cli = AdbCli::with_env(PathEnv::default());
+            cli.set_custom_path(Some(old.clone()));
+            let mut lookup = Box::pin(cli.executable_path());
+            if lookup
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_ready()
+            {
+                continue;
+            }
+            cli.set_custom_path(Some(new.clone()));
+            assert_eq!(lookup.await, Some(old.clone()));
+            assert_eq!(cli.executable_path().await, Some(new));
+            return;
+        }
+        panic!("the lookup never waited on the disk");
     }
 
     #[tokio::test]
