@@ -1,6 +1,5 @@
 //! The video and audio sockets: a small header, then packets until the socket closes.
 
-use serde::{Serialize, Serializer};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::error::AdbError;
@@ -14,33 +13,24 @@ pub const PTS_KEYFRAME: u64 = 1 << 62;
 /// A real packet is far smaller; a bigger length means the stream is corrupt.
 const MAX_PACKET_LEN: usize = 64 * 1024 * 1024;
 
+/// A video codec, numbered as the server names it: its name in ASCII, big-endian.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
 pub enum VideoCodecId {
-    H264,
-    H265,
-    Av1,
+    H264 = u32::from_be_bytes(*b"h264"),
+    H265 = u32::from_be_bytes(*b"h265"),
+    Av1 = u32::from_be_bytes(*b"\0av1"),
 }
 
 impl VideoCodecId {
+    const ALL: [Self; 3] = [Self::H264, Self::H265, Self::Av1];
+
     pub const fn id(self) -> u32 {
-        match self {
-            Self::H264 => 0x6832_3634,
-            Self::H265 => 0x6832_3635,
-            Self::Av1 => 0x0061_7631,
-        }
+        self as u32
     }
 
     fn from_id(id: u32) -> Option<Self> {
-        [Self::H264, Self::H265, Self::Av1]
-            .into_iter()
-            .find(|codec| codec.id() == id)
-    }
-}
-
-/// The renderer knows a codec by its number (`ScrcpyVideoCodecId`).
-impl Serialize for VideoCodecId {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u32(self.id())
+        Self::ALL.into_iter().find(|codec| codec.id() == id)
     }
 }
 
@@ -79,41 +69,25 @@ pub async fn read_video_header<R: AsyncRead + Unpin>(
     })
 }
 
+/// An audio codec, numbered like [`VideoCodecId`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
 pub enum AudioCodec {
-    Opus,
-    Aac,
-    Flac,
-    Raw,
+    Opus = u32::from_be_bytes(*b"opus"),
+    Aac = u32::from_be_bytes(*b"\0aac"),
+    Flac = u32::from_be_bytes(*b"flac"),
+    Raw = u32::from_be_bytes(*b"\0raw"),
 }
 
 impl AudioCodec {
+    const ALL: [Self; 4] = [Self::Opus, Self::Aac, Self::Flac, Self::Raw];
+
     const fn id(self) -> u32 {
-        match self {
-            Self::Opus => 0x6f70_7573,
-            Self::Aac => 0x0061_6163,
-            Self::Flac => 0x666c_6163,
-            Self::Raw => 0x0072_6177,
-        }
+        self as u32
     }
 
-    pub const fn mime_type(self) -> &'static str {
-        match self {
-            Self::Opus => "audio/opus",
-            Self::Aac => "audio/aac",
-            Self::Flac => "audio/flac",
-            Self::Raw => "audio/raw",
-        }
-    }
-
-    /// The codec string WebCodecs' `AudioDecoder` takes. Empty for raw PCM, which needs none.
-    pub const fn web_codec_id(self) -> &'static str {
-        match self {
-            Self::Opus => "opus",
-            Self::Aac => "mp4a.66",
-            Self::Flac => "flac",
-            Self::Raw => "",
-        }
+    fn from_id(id: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|codec| codec.id() == id)
     }
 }
 
@@ -132,16 +106,9 @@ pub async fn read_audio_header<R: AsyncRead + Unpin>(
     match reader.read_u32().await? {
         0 => Ok(AudioHeader::Disabled),
         1 => Ok(AudioHeader::Errored),
-        id => [
-            AudioCodec::Opus,
-            AudioCodec::Aac,
-            AudioCodec::Flac,
-            AudioCodec::Raw,
-        ]
-        .into_iter()
-        .find(|codec| codec.id() == id)
-        .map(AudioHeader::Codec)
-        .ok_or_else(|| AdbError::Failed(format!("unknown audio codec {id:#x}"))),
+        id => AudioCodec::from_id(id)
+            .map(AudioHeader::Codec)
+            .ok_or_else(|| AdbError::Failed(format!("unknown audio codec {id:#x}"))),
     }
 }
 
@@ -164,18 +131,15 @@ pub enum MediaPacket {
 pub async fn read_packet<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<MediaPacket>, AdbError> {
-    let mut first = [0u8; 1];
-    if reader.read(&mut first).await? == 0 {
+    let mut pts_and_flags = [0u8; 8];
+    if reader.read(&mut pts_and_flags[..1]).await? == 0 {
         return Ok(None);
     }
-    let mut rest = [0u8; 11];
-    reader.read_exact(&mut rest).await?;
-
-    let mut header = [0u8; 12];
-    header[0] = first[0];
-    header[1..].copy_from_slice(&rest);
-    let pts_and_flags = u64::from_be_bytes(header[..8].try_into().expect("8 bytes"));
-    let len = u32::from_be_bytes(header[8..].try_into().expect("4 bytes")) as usize;
+    reader.read_exact(&mut pts_and_flags[1..]).await?;
+    let mut len = [0u8; 4];
+    reader.read_exact(&mut len).await?;
+    let pts_and_flags = u64::from_be_bytes(pts_and_flags);
+    let len = u32::from_be_bytes(len) as usize;
     if len > MAX_PACKET_LEN {
         return Err(AdbError::Failed(format!(
             "packet of {len} bytes is not plausible"
@@ -256,25 +220,6 @@ mod tests {
         assert!(read_video_header(&mut &unknown[..], false).await.is_err());
     }
 
-    #[test]
-    fn codec_ids_match_their_ascii_names() {
-        assert_eq!(VideoCodecId::H264.id().to_be_bytes(), *b"h264");
-        assert_eq!(VideoCodecId::H265.id().to_be_bytes(), *b"h265");
-        assert_eq!(VideoCodecId::Av1.id().to_be_bytes(), *b"\0av1");
-        assert_eq!(AudioCodec::Opus.id().to_be_bytes(), *b"opus");
-        assert_eq!(AudioCodec::Aac.id().to_be_bytes(), *b"\0aac");
-        assert_eq!(AudioCodec::Flac.id().to_be_bytes(), *b"flac");
-        assert_eq!(AudioCodec::Raw.id().to_be_bytes(), *b"\0raw");
-    }
-
-    #[test]
-    fn the_renderer_receives_the_codec_as_a_number() {
-        assert_eq!(
-            serde_json::to_string(&VideoCodecId::H264).unwrap(),
-            "1748121140"
-        );
-    }
-
     #[tokio::test]
     async fn audio_header_tells_disabled_errored_and_codecs_apart() {
         assert_eq!(
@@ -292,8 +237,6 @@ mod tests {
             AudioHeader::Codec(AudioCodec::Opus)
         );
         assert!(read_audio_header(&mut &b"nope"[..]).await.is_err());
-        assert_eq!(AudioCodec::Opus.web_codec_id(), "opus");
-        assert_eq!(AudioCodec::Aac.mime_type(), "audio/aac");
     }
 
     #[tokio::test]
