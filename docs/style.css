@@ -348,26 +348,6 @@ svg {
 .d-mdl .d-btn {
   justify-content: center;
 }
-.d-mdl__os {
-  display: flex;
-  justify-content: center;
-  gap: 18px;
-  margin-top: 4px;
-  font-size: 14px;
-  color: var(--d-ink-2);
-}
-.d-mdl__os a {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--d-line);
-}
-.d-mdl__os a:hover {
-  color: var(--d-ink);
-}
 .d-hero-note {
   margin-top: 16px;
   font-size: 14px;
@@ -765,6 +745,11 @@ svg {
   margin-top: 2px;
   font-size: 14px;
   color: var(--d-ink-2);
+}
+.d-req a {
+  color: var(--d-blue-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .d-soon {
   display: flex;

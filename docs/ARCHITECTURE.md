@@ -17,15 +17,21 @@ flowchart LR
     SC[scrcpy: sesión, streams, control]
   end
   subgraph App[masaya-nsh]
-    UI[Pantallas NSH: lista y espejo]
+    UI[Pantallas NSH: lista, Wi-Fi, espejo y ajustes]
+    SET[SettingsHub: settings.json]
     P[pump: tarea tokio]
     V[Vista nativa del espejo]
-    I[Entrada: mouse y teclado]
+    R[Captura y grabación: PNG, MP4, GIF]
+    AU[Audio: AVSampleBufferAudioRenderer]
+    I[Entrada: mouse, teclado y portapapeles]
   end
   A -- adb devices --> Device
   SC -- adb + sockets --> S
   UI --> SC
+  SET -- opciones de la sesión --> SC
   SC -- paquetes H.264 o H.265 --> P -- Registry / FrameSink --> V
+  P -- Registry --> R
+  SC -- PCM --> AU
   I -- canal ordenado --> SC
 ```
 
@@ -80,7 +86,7 @@ cambió algo que scrcpy lee al arrancar (resolución, velocidad, códec, audio, 
 reconecta. «Mostrar toques» y «Mantener pantalla encendida» se leen y escriben en el teléfono por adb.
 
 Al cambiar el idioma, los observadores de `SettingsHub` corren antes que los suscriptores: el idioma de
-la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::live_locale`). El
+la app ya es el nuevo cuando las ventanas redibujan las partes con texto (`screens::ui::live_locale`). El
 video no se reconstruye, y el menú se vuelve a armar.
 
 «Copiar diagnóstico» arma el informe de `diagnostics.rs` (en inglés, con `$HOME` oculto): versiones,
@@ -93,7 +99,7 @@ adb, teléfonos y las últimas 200 líneas de `nsh.log`.
    repositorio), lo lanza y conecta los sockets.
 2. `mirror::pump` corre en un worker de tokio y pasa cada paquete al `Registry` (`mirror::sink`) bajo la clave
    de la sesión. Guarda la última configuración del códec, así una vista que llega tarde puede decodificar.
-3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::codec` convierte
+3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink` (`macos/layer_sink.rs`); `mirror::codec` convierte
    Annex-B en unidades con su longitud delante (AVCC / HVCC) y la capa lo decodifica y lo dibuja en cuanto
    llega, manteniendo la proporción.
 
@@ -131,6 +137,37 @@ las bandas del letterbox. El texto pasa por `NSTextInputClient`, así llegan ace
 para que un movimiento posterior no adelante a una pulsación anterior. Al perder el foco se levanta el dedo y
 se sueltan las teclas.
 
+### Captura y grabación
+
+La vista decodifica dentro de AVFoundation y no devuelve los cuadros, así que la captura y la grabación
+leen el mismo stream por su cuenta. `mirror::gop` guarda los paquetes desde el último keyframe: un cuadro
+intermedio solo decodifica desde ahí. `macos::sample` convierte la configuración del códec y cada paquete
+en objetos de CoreMedia, el punto de partida de la vista, las capturas y el MP4.
+
+- **Captura** (`⇧⌘S`, `screens/capture.rs`): VideoToolbox decodifica hasta el último cuadro en un
+  `CVPixelBuffer` BGRA y ImageIO lo escribe como PNG al tamaño del stream, sin los círculos de clics
+  (`macos::frames`). El ajuste `captureAction` decide si se muestra, se copia o se guarda.
+- **Grabación** (`⇧⌘R`, `screens/recording.rs`): un `Recorder` es otro sink del `Registry` y escribe
+  en su propio hilo, así nunca retrasa el espejo (`macos::recorder`).
+  - **MP4** (`macos::mp4`): `AVAssetWriter` en passthrough, sin recodificar, con los tiempos del
+    teléfono. Empieza en el keyframe anterior a la pulsación y la lista de edición oculta lo previo.
+  - **GIF** (`macos::gif`): VideoToolbox decodifica a 480 px como mucho en el lado largo, se guarda un
+    cuadro cada 100 ms e ImageIO escribe el GIF al detener.
+- La grabación se escribe en un archivo temporal (`masaya-recording-*` en la carpeta temporal del
+  sistema, `tempfiles`) y se mueve a donde elige el usuario; si no se guarda, se borra, y al arrancar se
+  limpian los que dejó otra ejecución. Las llamadas a AVFoundation pasan por `macos::coremedia::objc_try`:
+  una excepción de Objective-C es un error, no cierra la app. Se corta y se guarda si el teléfono gira, si llega al límite de tamaño, si se
+  cae el stream o si se cierra la ventana.
+
+### Portapapeles e instalar APK
+
+`clipboard.rs` mantiene iguales los portapapeles de texto del Mac y del teléfono (con el ajuste
+`clipboardSync`): el teléfono avisa de lo que copia y el texto del Mac va al teléfono al empezar la sesión,
+al enfocar la ventana y justo antes de pegar. Su contenido nunca se escribe en el log.
+
+Un `.apk` soltado sobre el espejo o elegido en la barra pasa por `apk::check` antes de que adb lo vea, y
+se instala con `adb install -r -t`.
+
 ## Límites de confianza
 
 Lo que llega del teléfono (video, mensajes del dispositivo) no es de confianza: el core y `mirror::codec`
@@ -140,5 +177,3 @@ opciones y mensajes de control antes de convertirlos en bytes. `adb` se lanza di
 ## Decisiones
 
 - [ADR 0004 — Reescribir Masaya como app nativa en Rust con NSH](adr/0004-app-nativa-con-nsh.md)
-- Historial de la app Electron, ya reemplazada: [ADR 0001](adr/0001-video-por-messageport.md),
-  [ADR 0002](adr/0002-validacion-ipc.md) y [ADR 0003](adr/0003-migracion-a-tauri.md).

@@ -4,11 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title data-i18n="meta.title">
-      Masaya: ve y controla tu Android desde macOS, Windows y Linux
+      Masaya: ve y controla tu Android desde el Mac
     </title>
     <meta
       name="description"
-      content="Ve y controla tu Android desde macOS, Windows o Linux. Mouse, teclado, captura y grabación, por USB o Wi-Fi con un QR. Gratis, sin cuentas ni anuncios."
+      content="Ve y controla tu Android desde el Mac. Mouse, teclado, captura y grabación, audio y portapapeles, por USB o Wi-Fi con un QR. App nativa para macOS 14+ con Apple Silicon. Gratis, sin cuentas ni anuncios."
     />
     <meta name="theme-color" content="#18181b" />
     <meta name="color-scheme" content="dark" />
@@ -22,7 +22,7 @@
     <meta property="og:title" content="Masaya: tu Android, en grande" />
     <meta
       property="og:description"
-      content="Ve y controla tu Android desde macOS, Windows o Linux. Mouse, teclado, captura y grabación, por USB o Wi-Fi con un QR. Gratis, sin cuentas ni anuncios."
+      content="Ve y controla tu Android desde el Mac. Mouse, teclado, captura y grabación, audio y portapapeles, por USB o Wi-Fi con un QR. App nativa para macOS 14+ con Apple Silicon. Gratis, sin cuentas ni anuncios."
     />
     <meta
       property="og:image"
@@ -38,7 +38,7 @@
     <meta name="twitter:title" content="Masaya: tu Android, en grande" />
     <meta
       name="twitter:description"
-      content="Ve y controla tu Android desde macOS, Windows o Linux. Mouse, teclado, captura y grabación, por USB o Wi-Fi con un QR. Gratis, sin cuentas ni anuncios."
+      content="Ve y controla tu Android desde el Mac. Mouse, teclado, captura y grabación, audio y portapapeles, por USB o Wi-Fi con un QR. App nativa para macOS 14+ con Apple Silicon. Gratis, sin cuentas ni anuncios."
     />
     <meta
       name="twitter:image"
@@ -58,10 +58,10 @@
         "name": "Masaya",
         "alternateName": ["Masaya Mirror", "masaya-mirror"],
         "url": "https://momotombodevs.github.io/masaya-mirror/",
-        "description": "Aplicación de escritorio para ver y controlar un teléfono Android desde macOS, Windows y Linux, por USB o por Wi-Fi con un código QR.",
+        "description": "App nativa de macOS para ver y controlar un teléfono Android desde el Mac, por USB o por Wi-Fi con un código QR.",
         "applicationCategory": "UtilitiesApplication",
         "applicationSubCategory": "Android screen mirroring",
-        "operatingSystem": "macOS, Windows, Linux",
+        "operatingSystem": "macOS 14 o superior (Apple Silicon)",
         "inLanguage": ["es", "en"],
         "downloadUrl": "https://github.com/momotombodevs/masaya-mirror/releases/latest",
         "installUrl": "https://github.com/momotombodevs/masaya-mirror/releases/latest",
@@ -74,12 +74,13 @@
         },
         "featureList": [
           "Una ventana por dispositivo, con barra de herramientas y navegación",
-          "Control completo: toques, multitouch, arrastre, rueda y teclado con acentos",
-          "Captura de pantalla y grabación a 16 Mbps, desde la barra o con atajos",
+          "Control completo: toques, arrastre, rueda, trackpad y teclado con acentos",
+          "Captura de pantalla y grabación en MP4 o GIF, desde la barra o con atajos",
+          "Audio del teléfono y portapapeles compartido",
           "Conexión por Wi-Fi con código QR, sin cable ni direcciones IP",
           "Instalación de APK arrastrando el archivo a la ventana",
           "Calidad ajustable: preajustes, resolución, velocidad de datos y códec H.264 o H.265",
-          "Tema claro y oscuro, en español e inglés",
+          "Tema claro y oscuro, en español e inglés, con el idioma cambiable en vivo",
           "Sin cuentas, sin anuncios, sin nube y sin telemetría"
         ],
         "author": {
@@ -140,7 +141,7 @@
             "name": "¿Necesito cable?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Puedes vincular por Wi-Fi escaneando un código QR. El teléfono y el equipo deben estar en la misma red."
+              "text": "No. Puedes vincular por Wi-Fi escaneando un código QR. El teléfono y el Mac deben estar en la misma red."
             }
           },
           {
@@ -148,7 +149,7 @@
             "name": "¿Envía mis datos a internet?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Tu pantalla, tus capturas y lo que escribes se quedan entre tu equipo y tu teléfono. La app solo se conecta a internet para consultar en GitHub si hay una versión nueva, y esa consulta no incluye tus datos."
+              "text": "No. Tu pantalla, tus capturas y lo que escribes se quedan entre tu Mac y tu teléfono. La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano desde GitHub Releases."
             }
           }
         ]
@@ -162,7 +163,7 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="style.css?v=6" />
+    <link rel="stylesheet" href="style.css?v=7" />
   </head>
   <body>
     <!-- icon sprite: the menu icon is decorative; its label lives on the control -->
@@ -245,33 +246,17 @@
             </div>
           </div>
           <p class="d-lead" data-i18n="hero.lead">
-            Controla tu teléfono con mouse y teclado desde macOS, Windows o Linux.
+            Controla tu teléfono con mouse y teclado desde el Mac.
           </p>
           <div class="d-dl">
             <a
               class="d-btn d-btn--main"
               href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
-              data-dl
-              ><span data-i18n="dl.mac">Descargar para macOS</span></a
+              data-i18n="dl.mac"
+              >Descargar para macOS</a
             >
-            <a
-              class="d-btn d-btn--line"
-              href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
-              data-os="mac"
-              hidden
-              >macOS</a
-            >
-            <a
-              class="d-btn d-btn--line"
-              href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
-              data-os="win"
-              >Windows</a
-            >
-            <a
-              class="d-btn d-btn--line"
-              href="https://github.com/momotombodevs/masaya-mirror/releases/latest"
-              data-os="linux"
-              >Linux</a
+            <a class="d-btn d-btn--line" href="https://github.com/momotombodevs/masaya-mirror"
+              ><span data-i18n="hero.code">Código en GitHub</span></a
             >
           </div>
           <div class="d-mdl">
@@ -284,14 +269,9 @@
             <a class="d-btn d-btn--line" href="https://github.com/momotombodevs/masaya-mirror"
               ><span data-i18n="hero.code">Código en GitHub</span></a
             >
-            <div class="d-mdl__os">
-              <a href="https://github.com/momotombodevs/masaya-mirror/releases/latest">macOS</a>
-              <a href="https://github.com/momotombodevs/masaya-mirror/releases/latest">Windows</a>
-              <a href="https://github.com/momotombodevs/masaya-mirror/releases/latest">Linux</a>
-            </div>
           </div>
           <p class="d-hero-note" data-i18n="hero.note">
-            Para Android. <span>iOS próximamente.</span>
+            macOS 14 o superior con Apple Silicon. Para Android; <span>iOS próximamente.</span>
           </p>
         </div>
 
@@ -342,11 +322,11 @@
               <i></i>
             </li>
             <li class="d-call d-call--r" style="top: 80px">
-              <div><b data-i18n="call.shot">Captura</b><span>⌘⇧4</span></div>
+              <div><b data-i18n="call.shot">Captura</b><span>⇧⌘S</span></div>
               <i></i>
             </li>
             <li class="d-call d-call--r" style="top: 250px">
-              <div><b data-i18n="call.rec">Grabar o detener</b><span>⌘⇧5</span></div>
+              <div><b data-i18n="call.rec">Grabar o detener</b><span>⇧⌘R</span></div>
               <i></i>
             </li>
             <li class="d-call d-call--r" style="top: 420px">
@@ -369,8 +349,8 @@
         <ul class="d-chips">
           <li class="d-chip" data-i18n="call.qualityV">1920 px a 16 Mbps</li>
           <li class="d-chip" data-i18n="call.connV">USB o Wi-Fi con QR</li>
-          <li class="d-chip" data-i18n="chip.shot">⌘⇧4 captura</li>
-          <li class="d-chip" data-i18n="chip.rec">⌘⇧5 graba</li>
+          <li class="d-chip" data-i18n="chip.shot">⇧⌘S captura</li>
+          <li class="d-chip" data-i18n="chip.rec">⇧⌘R graba</li>
         </ul>
       </section>
 
@@ -396,8 +376,8 @@
           </li>
           <li class="d-perk">
             <div>
-              <b data-i18n="perk.os">Multiplataforma</b
-              ><span data-i18n="perk.osV">macOS, Windows y Linux</span>
+              <b data-i18n="perk.os">Nativa</b
+              ><span data-i18n="perk.osV">Hecha en Rust para el Mac</span>
             </div>
           </li>
         </ul>
@@ -460,16 +440,16 @@
                   />
                   <div class="d-hl__keys">
                     <span
-                      ><span class="d-cap">⌘⇧4</span><span data-i18n="ui.shot">captura</span></span
+                      ><span class="d-cap">⇧⌘S</span><span data-i18n="ui.shot">captura</span></span
                     >
-                    <span><span class="d-cap">⌘⇧5</span><span data-i18n="ui.rec">graba</span></span>
+                    <span><span class="d-cap">⇧⌘R</span><span data-i18n="ui.rec">graba</span></span>
                   </div>
                 </div>
               </div>
               <div class="d-hl__txt">
                 <h3 data-i18n="feat.capture">Captura y grabación</h3>
                 <p data-i18n="feat.captureV">
-                  Desde la barra o con atajos. Graba en video o en GIF, y elige si cada captura se
+                  Desde la barra o con atajos. Graba en MP4 o en GIF, y elige si cada captura se
                   muestra, se copia o se guarda.
                 </p>
               </div>
@@ -480,7 +460,15 @@
               <div>
                 <h3 data-i18n="spec.control">Control completo</h3>
                 <p data-i18n="spec.controlV">
-                  Toques, multitouch, arrastre, rueda y teclado con acentos.
+                  Toques, arrastre, rueda, trackpad y teclado con acentos.
+                </p>
+              </div>
+            </li>
+            <li class="d-spec">
+              <div>
+                <h3 data-i18n="spec.audio">Audio y portapapeles</h3>
+                <p data-i18n="spec.audioV">
+                  Oye el teléfono en el Mac y copia y pega texto entre los dos.
                 </p>
               </div>
             </li>
@@ -493,20 +481,24 @@
             <li class="d-spec">
               <div>
                 <h3 data-i18n="spec.quality">Calidad ajustable</h3>
-                <p data-i18n="spec.qualityV">Preajustes, resolución, velocidad de datos y códec.</p>
+                <p data-i18n="spec.qualityV">
+                  Preajustes, resolución, velocidad de datos y códec H.264 o H.265.
+                </p>
               </div>
             </li>
             <li class="d-spec">
               <div>
                 <h3 data-i18n="spec.theme">Claro y oscuro</h3>
-                <p data-i18n="spec.themeV">Sigue el tema del sistema. En español e inglés.</p>
+                <p data-i18n="spec.themeV">
+                  Sigue el tema del sistema. En español e inglés, cambiable en vivo.
+                </p>
               </div>
             </li>
             <li class="d-spec">
               <div>
                 <h3 data-i18n="spec.private">Privado</h3>
                 <p data-i18n="spec.privateV">
-                  Lo que ves y escribes se queda entre tu equipo y tu teléfono.
+                  Lo que ves y escribes se queda entre tu Mac y tu teléfono.
                 </p>
               </div>
             </li>
@@ -524,8 +516,8 @@
                 <div>
                   <h3 data-i18n="start.s1">Instala</h3>
                   <p data-i18n="start.s1V">
-                    Descarga el instalador de tu sistema. Aún no está firmado, así que la primera
-                    vez macOS y Windows te piden confirmar.
+                    Descarga Masaya para macOS. Aún no está firmada, así que la primera vez macOS te
+                    pide confirmar.
                   </p>
                 </div>
               </li>
@@ -544,8 +536,8 @@
                 <div>
                   <h3 data-i18n="start.s3">Conecta y abre</h3>
                   <p data-i18n="start.s3V">
-                    Por cable, o por Wi-Fi escaneando un QR. Haz doble clic en el dispositivo para
-                    abrir su ventana.
+                    Por cable, o por Wi-Fi escaneando un QR. Haz clic en el dispositivo para ver su
+                    pantalla en una ventana.
                   </p>
                 </div>
               </li>
@@ -585,9 +577,12 @@ List of devices attached
             </li>
             <li>
               <div>
-                <b data-i18n="req.os">macOS, Windows o Linux</b
+                <b data-i18n="req.os">Un Mac con Apple Silicon</b
                 ><span data-i18n="req.osV"
-                  >Apple Silicon e Intel en Mac, x64 en Windows, x64 y arm64 en Linux.</span
+                  >Con macOS 14 o superior. ¿Windows, Linux o Mac Intel? Su última versión es la
+                  <a href="https://github.com/momotombodevs/masaya-mirror/releases/tag/v0.3.3"
+                    >v0.3.3</a
+                  >, que ya no recibe correcciones.</span
                 >
               </div>
             </li>
@@ -606,19 +601,18 @@ List of devices attached
         <div class="d-wrap">
           <h2 class="d-h2" data-i18n="inst.title">La primera vez que lo abres</h2>
           <p class="d-sub" data-i18n="inst.sub">
-            Los instaladores aún no están firmados, así que el sistema pide confirmación una sola
-            vez.
+            La app aún no está firmada, así que macOS pide confirmación una sola vez.
           </p>
           <div class="d-install">
             <article class="d-os-card">
               <h3>macOS</h3>
               <ol>
-                <li data-i18n="inst.mac1">Abre el <b>.dmg</b> y arrastra Masaya a Aplicaciones.</li>
+                <li data-i18n="inst.mac1">Mueve Masaya a <b>Aplicaciones</b> y ábrela.</li>
                 <li data-i18n="inst.mac2">
-                  La primera vez, haz <b>clic derecho → Abrir</b> sobre la app.
+                  Si macOS la bloquea, ve a <b>Ajustes del Sistema → Privacidad y seguridad</b>.
                 </li>
                 <li data-i18n="inst.mac3">
-                  Confirma con <b>Abrir</b>. Después se abre sin preguntar.
+                  Pulsa <b>Abrir igualmente</b> y confirma. Después se abre sin preguntar.
                 </li>
               </ol>
               <div class="d-sys" aria-hidden="true">
@@ -626,25 +620,7 @@ List of devices attached
                 ><span data-i18n="inst.macDlgV">macOS no puede verificar al desarrollador.</span>
                 <div class="d-sys__btns">
                   <span data-i18n="inst.cancel">Cancelar</span
-                  ><span class="on" data-i18n="inst.open">Abrir</span>
-                </div>
-              </div>
-            </article>
-            <article class="d-os-card">
-              <h3>Windows</h3>
-              <ol>
-                <li data-i18n="inst.win1">Ejecuta el instalador <b>.exe</b>.</li>
-                <li data-i18n="inst.win2">
-                  Si aparece «Windows protegió su PC», pulsa <b>Más información</b>.
-                </li>
-                <li data-i18n="inst.win3">Pulsa <b>Ejecutar de todas formas</b>.</li>
-              </ol>
-              <div class="d-sys" aria-hidden="true">
-                <b data-i18n="inst.winDlg">Windows protegió su PC</b
-                ><span data-i18n="inst.winDlgV">Editor desconocido.</span>
-                <div class="d-sys__btns">
-                  <span class="on" data-i18n="inst.runAnyway">Ejecutar de todas formas</span
-                  ><span data-i18n="inst.dontRun">No ejecutar</span>
+                  ><span class="on" data-i18n="inst.open">Abrir igualmente</span>
                 </div>
               </div>
             </article>
@@ -663,24 +639,34 @@ List of devices attached
             <li class="d-key">
               <span data-i18n="keys.shot">Captura</span
               ><kbd class="d-caps"
-                ><kbd class="d-cap">⌘</kbd><kbd class="d-cap">⇧</kbd><kbd class="d-cap">4</kbd></kbd
+                ><kbd class="d-cap">⇧</kbd><kbd class="d-cap">⌘</kbd><kbd class="d-cap">S</kbd></kbd
               >
             </li>
             <li class="d-key">
               <span data-i18n="keys.rec">Grabar o detener</span
               ><kbd class="d-caps"
-                ><kbd class="d-cap">⌘</kbd><kbd class="d-cap">⇧</kbd><kbd class="d-cap">5</kbd></kbd
+                ><kbd class="d-cap">⇧</kbd><kbd class="d-cap">⌘</kbd><kbd class="d-cap">R</kbd></kbd
               >
             </li>
             <li class="d-key">
               <span data-i18n="keys.wifi">Conectar por Wi-Fi</span
               ><kbd class="d-caps"
-                ><kbd class="d-cap">⌘</kbd><kbd class="d-cap">⇧</kbd><kbd class="d-cap">W</kbd></kbd
+                ><kbd class="d-cap">⇧</kbd><kbd class="d-cap">⌘</kbd><kbd class="d-cap">W</kbd></kbd
               >
             </li>
             <li class="d-key">
               <span data-i18n="keys.settings">Ajustes</span
               ><kbd class="d-caps"><kbd class="d-cap">⌘</kbd><kbd class="d-cap">,</kbd></kbd>
+            </li>
+            <li class="d-key">
+              <span data-i18n="keys.rotate">Girar la pantalla</span
+              ><kbd class="d-caps"><kbd class="d-cap">⌘</kbd><kbd class="d-cap">→</kbd></kbd>
+            </li>
+            <li class="d-key">
+              <span data-i18n="keys.onTop">Mantener encima</span
+              ><kbd class="d-caps"
+                ><kbd class="d-cap">⇧</kbd><kbd class="d-cap">⌘</kbd><kbd class="d-cap">T</kbd></kbd
+              >
             </li>
             <li class="d-key">
               <span data-i18n="keys.back">«Atrás» en el teléfono</span
@@ -689,7 +675,9 @@ List of devices attached
               >
             </li>
           </ul>
-          <p class="d-os" data-i18n="keys.note">En Windows y Linux, ⌘ es Ctrl y ⇧ es Shift.</p>
+          <p class="d-os" data-i18n="keys.note">
+            Con el foco en el video, las demás teclas van al teléfono, y Esc es «Atrás».
+          </p>
         </div>
       </section>
 
@@ -724,7 +712,7 @@ List of devices attached
                 <tr>
                   <th scope="row" data-i18n="vs.quality">Calidad</th>
                   <td class="us">
-                    <span data-i18n="vs.qualityUs">Ajustable, hasta 2560 px</span>
+                    <span data-i18n="vs.qualityUs">Ajustable, hasta 3840 px</span>
                   </td>
                   <td>
                     <span data-i18n="vs.qualityThem">Limitada; HD en Pro</span>
@@ -782,16 +770,16 @@ List of devices attached
             <details>
               <summary data-i18n="faq.q4">¿Necesito cable?</summary>
               <p data-i18n="faq.a4">
-                No. Puedes vincular por Wi-Fi escaneando un código QR. El teléfono y el equipo deben
+                No. Puedes vincular por Wi-Fi escaneando un código QR. El teléfono y el Mac deben
                 estar en la misma red.
               </p>
             </details>
             <details>
               <summary data-i18n="faq.q5">¿Envía mis datos a internet?</summary>
               <p data-i18n="faq.a5">
-                No. Tu pantalla, tus capturas y lo que escribes se quedan entre tu equipo y tu
-                teléfono. La app solo se conecta a internet para consultar en GitHub si hay una
-                versión nueva, y esa consulta no incluye tus datos.
+                No. Tu pantalla, tus capturas y lo que escribes se quedan entre tu Mac y tu
+                teléfono. La app no se conecta a internet por su cuenta; las actualizaciones se
+                descargan a mano desde GitHub Releases.
               </p>
             </details>
           </div>
@@ -847,6 +835,6 @@ List of devices attached
       </div>
     </footer>
 
-    <script src="site.js?v=6" defer></script>
+    <script src="site.js?v=7" defer></script>
   </body>
 </html>

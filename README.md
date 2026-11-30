@@ -12,19 +12,20 @@ Chromium ni Node. Pensada para QA, sin instalar scrcpy.
 
 - **Lista de dispositivos** con su estado (conectado, sin autorizar, desconectado) y qué hacer en cada caso;
   se actualiza sola.
-- **Espejo** del teléfono con video H.264 decodificado por hardware (VideoToolbox).
+- **Espejo** del teléfono en su propia ventana, varios a la vez, con video H.264 o H.265 decodificado por
+  hardware (VideoToolbox).
 - **Wi-Fi por QR:** «Conectar por Wi-Fi…» muestra un QR que el teléfono escanea en «Depuración
   inalámbrica»; la app lo vincula y lo conecta. Los teléfonos por Wi-Fi se pueden desconectar desde la
   lista.
 - **Control con mouse y teclado:** toques, arrastre, rueda y trackpad, teclado (incluye acentos y símbolos),
   clic derecho como «Atrás» y clic central como «Inicio».
-
-- **Captura, grabación (MP4 o GIF), portapapeles compartido, instalar APK y audio** del teléfono.
+- **Captura** (`⇧⌘S`) **y grabación** (`⇧⌘R`) en MP4 o GIF.
+- **Audio** del teléfono, **portapapeles compartido** e **instalar APK** arrastrando el archivo.
 - **Ajustes** (`⌘,`): calidad de imagen, H.264 o H.265, idioma en vivo, opciones del teléfono y
   diagnóstico para reportar problemas.
 
-La `.app` firmada y las actualizaciones llegan en la fase siguiente
-([plan de la etapa 2](docs/plans/etapa-2-nsh.md)).
+La `.app` firmada y las actualizaciones llegan en la fase F6
+([plan de la etapa 2](docs/plans/etapa-2-nsh.md)); ver [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Requisitos
 
@@ -61,16 +62,15 @@ Los comandos de CI, tal cual (el core corre en Linux y la app en macOS):
 | `cargo test -p masaya-nsh --locked`                                 | Tests de la app (solo macOS)            |
 | `cargo build --release --locked -p masaya-nsh`                      | Binario optimizado en `target/release/` |
 
-La `.app` firmada y notarizada llega en la fase F5; ver [docs/RELEASING.md](docs/RELEASING.md).
-
 ## Cómo está organizado
 
 ```
 crates/
   masaya-core/   adb y protocolo scrcpy, sin dependencias de interfaz (compila en cualquier sistema)
   masaya-nsh/    la app de macOS: pantallas NSH, vista nativa del espejo y entrada de mouse y teclado
+build/           icon.png, la fuente del icono de la app
 resources/       scrcpy-server.jar que se copia al teléfono
-scripts/         setup-scrcpy.sh
+scripts/         setup-scrcpy.sh, y check-version.sh y workspace-version.sh para publicar versiones
 docs/            sitio web (inicio y privacidad), arquitectura, decisiones (ADR), planes y publicación
 ```
 

@@ -50,3 +50,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p masaya-nsh --all-targets --locked -- -D warnings
       - run: cargo test -p masaya-nsh --locked
+      - run: cargo build --release --locked -p masaya-nsh

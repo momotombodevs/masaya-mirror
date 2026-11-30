@@ -3,9 +3,9 @@
 Masaya se distribuye como app nativa de macOS (14 o superior, Apple Silicon). La última versión Electron,
 para macOS, Windows y Linux, es la **v0.3.3**; ya no se publican versiones para Windows, Linux ni Mac Intel.
 
-> **Estado:** la `.app` firmada y notarizada, el DMG, la GitHub Release y las actualizaciones automáticas
-> llegan en la fase F5 ([plan de la etapa 2](plans/etapa-2-nsh.md)). Hasta entonces no se publica nada
-> automáticamente.
+> **Estado:** el workflow **Release** produce hoy un tarball **sin firmar** con el binario, para pruebas.
+> La `.app` firmada y notarizada, el DMG, la GitHub Release y las actualizaciones llegan en la fase F6
+> ([plan de la etapa 2](plans/etapa-2-nsh.md)). Hasta entonces no se publica nada automáticamente.
 
 ## Versión
 
@@ -13,6 +13,7 @@ La versión vive en `[workspace.package]` de `Cargo.toml` (por ejemplo `0.4.0`, 
 heredan los dos crates.
 
 1. En tu rama, sube `version` en `Cargo.toml` y ejecuta `cargo build` para que `Cargo.lock` se actualice.
+   En [CHANGELOG.md](../CHANGELOG.md), cambia «sin publicar» por la fecha de la versión.
 2. Abre el PR de `develop` hacia `main`. El job **Version is new** de `.github/workflows/rust.yml`
    (`scripts/check-version.sh origin/main`) falla si la versión no es mayor que la de `main` o si ya existe
    el tag `v<versión>`, y también si no puede consultar los tags.
@@ -54,7 +55,7 @@ debe cerrar la app).
 
 ## Icono
 
-`build/icon.png` (1024×1024) es la fuente del icono; F5 lo convertirá a `.icns` para la `.app`.
+`build/icon.png` (1024×1024) es la fuente del icono; F6 lo convertirá a `.icns` para la `.app`.
 
 ## scrcpy-server
 
@@ -72,4 +73,4 @@ debe cerrar la app).
 
 El bundle id de la app nativa (`dev.momotombo.app.masayamirror`) es distinto del de Electron
 (`com.masaya.app`), así que no hay actualización directa: macOS volverá a pedir los permisos. Cómo se avisa a
-los usuarios de v0.3.3 se decide en F5.
+los usuarios de v0.3.3 se decide en F6.

@@ -1,8 +1,8 @@
 # ADR-0004: Reescribir Masaya como app nativa en Rust con NSH
 
-**Estado:** Aceptada (2026-11-07). La prueba manual de la ventana con ratón y teclado reales salió bien.
+**Estado:** Aceptada (2026-11-07); implementada en F1–F4; la app Electron se eliminó.
 **Fecha:** 2026-11-07
-**Reemplaza a:** [ADR-0003](0003-migracion-a-tauri.md)
+**Reemplaza a:** ADR-0003 (migración a Tauri, descartada y retirada del repositorio)
 
 ## Contexto
 
@@ -21,8 +21,8 @@ o nos quedamos en Electron.
   sincronizar el portapapeles.
 - El mismo input sintético en las dos: 12 arrastres por escenario de un 35 % del alto en 1,5 s
   a 125 movimientos/s, mantenidos 200 ms. Cada ensayo empieza con la pantalla quieta (800 ms sin
-  paquetes). En Electron lo envía CDP; en NSH, `MASAYA_BENCH` por el camino real del input. Solo se
-  salta el despacho de eventos de AppKit.
+  paquetes). En Electron lo envía CDP; en NSH, un modo de benchmark de la app (retirado en F5) por el
+  camino real del input. Solo se salta el despacho de eventos de AppKit.
 - Antes de cada run se abre Ajustes de cero en el teléfono. Un vigilante anota cada segundo la app
   que está delante y descarta el run si no fue siempre Ajustes. Además se aborta si hay otra
   instancia de Masaya o un servidor scrcpy ajeno. Dos runs por app y escenario, en orden alterno.
@@ -63,8 +63,7 @@ mantienen en 114–120 fps. Las cifras de arriba son con la corrección.
 
 ## Lo que no se midió
 
-- Ratón, trackpad y teclado reales, y la sensación al usarlo. Es la prueba manual pendiente
-  (`cargo run -p masaya-nsh`).
+- Ratón, trackpad y teclado reales, y la sensación al usarlo. Se probó a mano después (ver la decisión).
 - La latencia hasta el fotón (input físico → pantalla). Haría falta una cámara.
 - El escenario de rueda: en esta pantalla de Ajustes casi no desplaza en ninguna de las dos apps
   (~10–20 fps), así que no compara nada.
@@ -74,12 +73,13 @@ mantienen en 114–120 fps. Las cifras de arriba son con la corrección.
 
 **GO para la etapa 2.** La prueba manual con ratón, teclado, acentos y Escape reales no mostró problemas. Con el
 mismo stream, NSH iguala la latencia y la fluidez de Electron y usa unas 6 veces menos memoria y unas
-4 veces menos CPU mientras se usa. Electron se mantiene como app publicada hasta terminar la migración.
+4 veces menos CPU mientras se usa. Electron siguió como app publicada hasta terminar la migración; su última versión es la v0.3.3.
 
 ## Consecuencias
 
 - Hay que portar ~13.000 líneas de interfaz de React a NSH: ventana completa del mirror,
-  capturas y grabación, Wi-Fi, ajustes e i18n, empaquetado y firma. Después se elimina Electron.
+  capturas y grabación, Wi-Fi, ajustes e i18n, empaquetado y firma. Hecho en F1–F4, salvo el
+  empaquetado y la firma (F6); Electron ya se eliminó.
 - Solo macOS 14+ en Apple Silicon hasta que NSH madure en Windows y Linux. Es aceptado.
 - Para video, NSH depende de APIs de AVFoundation, que no son portables. Cada sistema necesitará su
   propia vista nativa.

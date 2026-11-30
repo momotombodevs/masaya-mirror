@@ -6,7 +6,7 @@
     <title>Política de privacidad — Masaya</title>
     <meta
       name="description"
-      content="Masaya no recopila ni envía datos personales. Todo se procesa en tu equipo."
+      content="Masaya no recopila ni envía datos personales. Todo se procesa en tu Mac."
     />
     <meta name="theme-color" content="#18181b" />
     <meta name="color-scheme" content="dark" />
@@ -20,7 +20,7 @@
       content="https://momotombodevs.github.io/masaya-mirror/og-image.png"
     />
     <meta name="twitter:card" content="summary_large_image" />
-    <link rel="stylesheet" href="style.css?v=6" />
+    <link rel="stylesheet" href="style.css?v=7" />
   </head>
   <body>
     <svg width="0" height="0" class="d-sprite" aria-hidden="true">
@@ -80,19 +80,20 @@
 
     <main class="d-wrap d-prose" id="contenido">
       <h1>Política de privacidad</h1>
-      <p class="d-stamp">Última actualización: 19 de octubre de 2026.</p>
+      <p class="d-stamp">Última actualización: 30 de noviembre de 2026.</p>
 
       <h2>Resumen</h2>
       <p>
-        Masaya es una aplicación de escritorio que funciona en tu equipo. No recopila, almacena en
+        Masaya es una app nativa de macOS que funciona en tu Mac. No recopila, almacena en
         servidores ni comparte datos personales, y no incluye analítica ni telemetría.
       </p>
 
       <h2>Qué se procesa y dónde</h2>
       <ul>
         <li>
-          <strong>Pantalla del dispositivo:</strong> el video viaja del teléfono a tu equipo por USB
-          o por tu red local, y se muestra en la ventana de Masaya. No sale de tu red.
+          <strong>Pantalla y audio del dispositivo:</strong> el video y, si lo activas, el audio
+          viajan del teléfono a tu Mac por USB o por tu red local, y se muestran y reproducen en
+          Masaya. No salen de tu red.
         </li>
         <li>
           <strong>Capturas y grabaciones:</strong> se guardan solo en la carpeta que elijas. La app
@@ -103,8 +104,14 @@
           controlarlo y no se registra.
         </li>
         <li>
-          <strong>Ajustes:</strong> idioma, calidad, carpeta de guardado y similares se guardan
-          localmente en tu equipo.
+          <strong>Portapapeles:</strong> si activas el portapapeles compartido, el texto que copias
+          pasa entre tu Mac y el teléfono conectado. La app no lo registra.
+        </li>
+        <li>
+          <strong>Ajustes y registros:</strong> idioma, calidad, carpeta de guardado y similares se
+          guardan localmente en tu Mac. El registro de la app (<code>~/Library/Logs/Masaya</code>)
+          también se queda en tu Mac; el informe de diagnóstico solo se copia cuando lo pides, y tú
+          decides si lo compartes.
         </li>
         <li>
           <strong>APK:</strong> los archivos que instalas se envían directamente al dispositivo.
@@ -114,16 +121,14 @@
       <h2>Conexiones de red</h2>
       <p>
         La app no tiene servidores propios y no envía tus datos a ninguna parte. La conexión por
-        Wi-Fi usa tu red local (descubrimiento mDNS y <code>adb</code>) entre tu equipo y tu
+        Wi-Fi usa tu red local (descubrimiento mDNS y <code>adb</code>) entre tu Mac y tu
         teléfono. Si necesitas descargar <code>adb</code>, la app abre en tu navegador la página
         oficial de Android (developer.android.com); esa descarga ocurre entre tú y ese sitio.
       </p>
       <p>
-        La única conexión a internet que hace la propia app es la búsqueda de actualizaciones: en
-        macOS, Windows y AppImage consulta las versiones publicadas en GitHub Releases. Es una
-        petición de lectura que no incluye tus archivos, tu pantalla ni información personal;
-        GitHub, como cualquier sitio web, puede registrar la dirección IP de la petición según su
-        propia política.
+        La app no se conecta a internet por su cuenta; las actualizaciones se descargan a mano
+        desde GitHub Releases. GitHub, como cualquier sitio web, puede registrar la dirección IP de
+        esa descarga según su propia política.
       </p>
 
       <h2>Contenido en tu pantalla</h2>
