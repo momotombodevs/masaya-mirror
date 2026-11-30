@@ -122,10 +122,19 @@ impl Writer for GifWriter {
                 (image.clone(), Some(timing))
             })
             .collect();
-        let gif = encode("com.compuserve.gif", Some(&forever), &frames)
+        let mut gif = encode("com.compuserve.gif", Some(&forever), &frames)
             .map_err(|error| error.to_string())?;
+        mark_as_gif89a(&mut gif);
         std::fs::write(&self.path, gif).map_err(|error| error.to_string())?;
         Ok(Some(self.path.clone()))
+    }
+}
+
+/// ImageIO writes a `GIF87a` header even with the loop and delay extensions, which only
+/// GIF89a defines; strict viewers then show the first frame alone.
+fn mark_as_gif89a(gif: &mut [u8]) {
+    if gif.starts_with(b"GIF87a") {
+        gif[3..6].copy_from_slice(b"89a");
     }
 }
 
@@ -146,7 +155,7 @@ mod tests {
         let written = writer.finish().unwrap().unwrap();
         let bytes = std::fs::read(&written).unwrap();
         std::fs::remove_file(&written).unwrap();
-        assert!(bytes.starts_with(b"GIF8"));
+        assert!(bytes.starts_with(b"GIF89a"));
         let looping = bytes
             .windows(16)
             .any(|window| window.starts_with(b"NETSCAPE2.0") && window[11..] == [3, 1, 0, 0, 0]);
