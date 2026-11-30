@@ -98,7 +98,6 @@ mod tests {
     fn a_text_from_the_phone_is_not_sent_back() {
         let mut sync = ClipboardSync::default();
         assert_eq!(sync.from_phone("hola".into()).as_deref(), Some("hola"));
-        // The window becomes key with that text on the Mac: the phone has it already.
         assert_eq!(sync.to_phone("hola".into()), None);
         assert_eq!(sync.to_phone("otro".into()), Some(set("otro")));
     }
@@ -107,7 +106,6 @@ mod tests {
     fn a_text_from_the_mac_is_not_written_back() {
         let mut sync = ClipboardSync::default();
         assert_eq!(sync.to_phone("mac".into()), Some(set("mac")));
-        // scrcpy reports the phone's new clipboard: the Mac has it already.
         assert_eq!(sync.from_phone("mac".into()), None);
         assert_eq!(sync.to_phone("mac".into()), None);
     }

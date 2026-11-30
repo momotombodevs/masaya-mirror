@@ -150,7 +150,6 @@ pub fn mirror_screen(
             })
         });
     };
-    // A message that stays until the work it describes is done.
     let hold_status = move |message: &str| {
         announce_for_accessibility(message.to_owned());
         status.update(|status| {
@@ -164,7 +163,6 @@ pub fn mirror_screen(
         clear: Rc::new(move || status.update(StatusMessage::clear)),
     });
     {
-        // A recording belongs to the session it started in: a drop or a new start ends it.
         let recordings = recordings.clone();
         effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
     }
@@ -174,7 +172,6 @@ pub fn mirror_screen(
         installing: installing.get(),
         recording: recording.get(),
     });
-    // One install at a time, from the open dialog or a file dropped on the video.
     let install: Rc<dyn Fn(PathBuf)> = {
         let serial = serial.clone();
         Rc::new(move |path: PathBuf| {

@@ -389,7 +389,6 @@ mod tests {
         assert_eq!(snapshot.config, [1]);
         let pts: Vec<u64> = snapshot.frames.iter().map(|frame| frame.pts).collect();
         assert_eq!(pts, [2, 3]);
-        // The phone rotated: the old frames do not decode with the new configuration.
         registry.configure("a", &[2]);
         assert!(registry.snapshot("a").is_none());
     }
