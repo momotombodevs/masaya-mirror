@@ -176,9 +176,15 @@ struct Kill {
 
 impl Kill {
     async fn run(self) {
-        let command = self.scid.kill_command();
-        let _ = tokio::time::timeout(KILL_TIMEOUT, self.adb.shell(&self.serial, &command)).await;
+        kill_server(&self.adb, &self.serial, self.scid).await;
     }
+}
+
+/// Kills the server of session `scid` on the phone `serial`, if it still runs. Best effort: the
+/// phone may be gone, so it gives up after a couple of seconds.
+pub async fn kill_server(adb: &AdbServer, serial: &str, scid: Scid) {
+    let command = scid.kill_command();
+    let _ = tokio::time::timeout(KILL_TIMEOUT, adb.shell(serial, &command)).await;
 }
 
 impl Server {
@@ -203,6 +209,8 @@ impl Drop for Server {
 
 pub struct ScrcpySession {
     pub video: VideoInfo,
+    /// The id of this session's server on the phone.
+    pub scid: Scid,
     pub audio: Option<AudioInfo>,
     video_reader: Option<PacketReader>,
     audio_reader: Option<PacketReader>,
@@ -277,6 +285,7 @@ impl ScrcpySession {
         {
             Ok(connected) => Ok(Self {
                 video: connected.video,
+                scid,
                 audio: connected.audio,
                 video_reader: Some(connected.video_reader),
                 audio_reader: connected.audio_reader,
@@ -611,6 +620,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(session.video.codec, VideoCodecId::H264);
+        assert_eq!(session.scid, SCID);
         assert_eq!((session.video.width, session.video.height), (1080, 2400));
         assert_eq!(session.video.device_name.as_deref(), Some("Pixel 8"));
         assert!(session.audio.is_none());
