@@ -106,7 +106,7 @@ impl AdbCli {
     }
 
     /// mDNS lets adb find phones without typing an address. Some adb builds or networks lack it.
-    pub async fn check_mdns(&self) -> Result<(), AdbError> {
+    pub(crate) async fn check_mdns(&self) -> Result<(), AdbError> {
         let out = self.run(&["mdns", "check"], NETWORK_TIMEOUT).await?;
         let lower = out.to_lowercase();
         if lower.contains("mdns daemon version")
@@ -119,7 +119,7 @@ impl AdbCli {
         }
     }
 
-    pub async fn list_mdns_services(&self) -> Result<Vec<MdnsService>, AdbError> {
+    pub(crate) async fn list_mdns_services(&self) -> Result<Vec<MdnsService>, AdbError> {
         let out = self.run(&["mdns", "services"], NETWORK_TIMEOUT).await?;
         Ok(parse_mdns_services(&out))
     }

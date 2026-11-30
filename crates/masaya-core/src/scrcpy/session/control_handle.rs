@@ -7,7 +7,7 @@ use tokio::sync::mpsc;
 use crate::scrcpy::control::{ControlMessage, EncodeError};
 
 /// Control messages queued beyond which pointer moves are dropped instead of queued.
-pub const MAX_PENDING_CONTROLS: usize = 64;
+pub(crate) const MAX_PENDING_CONTROLS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendOutcome {

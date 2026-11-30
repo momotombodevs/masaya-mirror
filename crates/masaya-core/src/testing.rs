@@ -14,10 +14,10 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::scrcpy::ControlMessage;
 
 /// A fresh, empty directory under the system's temporary folder, removed when dropped.
-pub struct ScratchDir(PathBuf);
+pub(crate) struct ScratchDir(PathBuf);
 
 impl ScratchDir {
-    pub fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let path = std::env::temp_dir().join(format!(
             "masaya-{label}-{}-{}",
@@ -28,11 +28,11 @@ impl ScratchDir {
         Self(path)
     }
 
-    pub fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.0
     }
 
-    pub fn file(&self, name: &str, contents: &str, executable: bool) -> PathBuf {
+    pub(crate) fn file(&self, name: &str, contents: &str, executable: bool) -> PathBuf {
         let path = self.0.join(name);
         std::fs::write(&path, contents).unwrap();
         #[cfg(unix)]
@@ -50,7 +50,7 @@ impl Drop for ScratchDir {
     }
 }
 
-pub fn touch(action: u8) -> ControlMessage {
+pub(crate) fn touch(action: u8) -> ControlMessage {
     ControlMessage::Touch {
         action,
         pointer_id: -1,
@@ -97,32 +97,32 @@ struct Recorded {
     closed_sockets: Vec<String>,
 }
 
-pub struct MockAdbBuilder {
+pub(crate) struct MockAdbBuilder {
     script: Script,
 }
 
-pub struct MockAdb {
+pub(crate) struct MockAdb {
     address: String,
     recorded: Arc<Mutex<Recorded>>,
 }
 
 impl MockAdb {
     #[allow(clippy::new_ret_no_self)]
-    pub fn new() -> MockAdbBuilder {
+    pub(crate) fn new() -> MockAdbBuilder {
         MockAdbBuilder {
             script: Script::default(),
         }
     }
 
-    pub fn address(&self) -> String {
+    pub(crate) fn address(&self) -> String {
         self.address.clone()
     }
 
-    pub fn pushed(&self) -> Vec<(String, Vec<u8>)> {
+    pub(crate) fn pushed(&self) -> Vec<(String, Vec<u8>)> {
         self.recorded.lock().unwrap().pushed.clone()
     }
 
-    pub fn received(&self, socket: &str) -> Vec<u8> {
+    pub(crate) fn received(&self, socket: &str) -> Vec<u8> {
         self.recorded
             .lock()
             .unwrap()
@@ -133,21 +133,21 @@ impl MockAdb {
     }
 
     /// Connections to abstract sockets whose client shut down its writing side or closed.
-    pub fn closed_sockets(&self) -> Vec<String> {
+    pub(crate) fn closed_sockets(&self) -> Vec<String> {
         self.recorded.lock().unwrap().closed_sockets.clone()
     }
 
     /// Commands that were still running when their client hung up.
-    pub fn closed_shells(&self) -> Vec<String> {
+    pub(crate) fn closed_shells(&self) -> Vec<String> {
         self.recorded.lock().unwrap().closed_shells.clone()
     }
 
-    pub fn requests(&self) -> Vec<String> {
+    pub(crate) fn requests(&self) -> Vec<String> {
         self.recorded.lock().unwrap().requests.clone()
     }
 
     /// Waits until at least `len` bytes arrived on `socket` (or fails after two seconds).
-    pub async fn wait_for_received(&self, socket: &str, len: usize) {
+    pub(crate) async fn wait_for_received(&self, socket: &str, len: usize) {
         for _ in 0..200 {
             if self.received(socket).len() >= len {
                 return;
@@ -162,7 +162,7 @@ impl MockAdb {
 }
 
 impl MockAdbBuilder {
-    pub fn shell(mut self, command: &str, output: &str) -> Self {
+    pub(crate) fn shell(mut self, command: &str, output: &str) -> Self {
         self.script
             .shells
             .insert(command.to_owned(), output.as_bytes().to_vec());
@@ -170,7 +170,7 @@ impl MockAdbBuilder {
     }
 
     /// A command that keeps running after printing `banner`, until the client closes it.
-    pub fn running_shell(mut self, command: &str, banner: &str) -> Self {
+    pub(crate) fn running_shell(mut self, command: &str, banner: &str) -> Self {
         self.script
             .running_shells
             .insert(command.to_owned(), (banner.as_bytes().to_vec(), None));
@@ -178,7 +178,12 @@ impl MockAdbBuilder {
     }
 
     /// A command that prints `banner`, runs for `lifetime` and then ends by itself.
-    pub fn shell_ending_after(mut self, command: &str, banner: &str, lifetime: Duration) -> Self {
+    pub(crate) fn shell_ending_after(
+        mut self,
+        command: &str,
+        banner: &str,
+        lifetime: Duration,
+    ) -> Self {
         self.script.running_shells.insert(
             command.to_owned(),
             (banner.as_bytes().to_vec(), Some(lifetime)),
@@ -187,7 +192,7 @@ impl MockAdbBuilder {
     }
 
     /// Adds one connection to `name`; call it again for the next connection.
-    pub fn abstract_socket(self, name: &str, greeting: &[u8]) -> Self {
+    pub(crate) fn abstract_socket(self, name: &str, greeting: &[u8]) -> Self {
         self.script
             .sockets
             .lock()
@@ -200,7 +205,7 @@ impl MockAdbBuilder {
 
     /// The first connection to `name` gets its greeting past the first byte only once every
     /// scripted connection to `name` is open (see `Script::accept_all_first`).
-    pub fn accept_all_before_sending(self, name: &str) -> Self {
+    pub(crate) fn accept_all_before_sending(self, name: &str) -> Self {
         self.script
             .accept_all_first
             .lock()
@@ -210,7 +215,7 @@ impl MockAdbBuilder {
     }
 
     /// Refuses the first `count` connections to `name`, as when the server is still starting.
-    pub fn refuse_first(self, name: &str, count: u32) -> Self {
+    pub(crate) fn refuse_first(self, name: &str, count: u32) -> Self {
         self.script
             .refusals
             .lock()
@@ -219,7 +224,7 @@ impl MockAdbBuilder {
         self
     }
 
-    pub async fn start(self) -> MockAdb {
+    pub(crate) async fn start(self) -> MockAdb {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let script = Arc::new(self.script);
