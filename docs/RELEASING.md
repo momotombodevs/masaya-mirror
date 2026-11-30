@@ -3,9 +3,9 @@
 Masaya se distribuye como app nativa de macOS (14 o superior, Apple Silicon). La última versión Electron,
 para macOS, Windows y Linux, es la **v0.3.3**; ya no se publican versiones para Windows, Linux ni Mac Intel.
 
-> **Estado:** la `.app` firmada y notarizada, el DMG, la GitHub Release y las actualizaciones automáticas
-> llegan en la fase F5 ([plan de la etapa 2](plans/etapa-2-nsh.md)). Hasta entonces no se publica nada
-> automáticamente.
+> **Estado:** el workflow **Release** produce hoy un tarball **sin firmar** con el binario, para pruebas.
+> La `.app` firmada y notarizada, el DMG, la GitHub Release y las actualizaciones llegan en la fase F6
+> ([plan de la etapa 2](plans/etapa-2-nsh.md)). Hasta entonces no se publica nada automáticamente.
 
 ## Versión
 
@@ -54,7 +54,7 @@ debe cerrar la app).
 
 ## Icono
 
-`build/icon.png` (1024×1024) es la fuente del icono; F5 lo convertirá a `.icns` para la `.app`.
+`build/icon.png` (1024×1024) es la fuente del icono; F6 lo convertirá a `.icns` para la `.app`.
 
 ## scrcpy-server
 
@@ -72,4 +72,4 @@ debe cerrar la app).
 
 El bundle id de la app nativa (`dev.momotombo.app.masayamirror`) es distinto del de Electron
 (`com.masaya.app`), así que no hay actualización directa: macOS volverá a pedir los permisos. Cómo se avisa a
-los usuarios de v0.3.3 se decide en F5.
+los usuarios de v0.3.3 se decide en F6.

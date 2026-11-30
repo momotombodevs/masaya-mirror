@@ -43,7 +43,7 @@ control. En el PR cuenta qué teléfono, versión de Android y conexión (USB o 
 
 ## Ramas
 
-- Trabaja en una rama propia desde `develop` (`feat/…`, `fix/…`, `docs/…`).
+- Trabaja en una rama propia desde `develop`: `feature/…`, `bugfix/…`, `chore/…` o `docs/…`.
 - Abre el PR hacia **`develop`**.
 - `develop` → `main` es solo para publicar versiones: el PR debe subir `version` en
   `[workspace.package]` de `Cargo.toml`. El proceso está en [docs/RELEASING.md](docs/RELEASING.md).
@@ -57,15 +57,13 @@ en imperativo, como el resto del historial:
 fix(mirror): accept negative pointer coordinates so a drag off the edge still lifts the finger
 feat(device): show phones by their marketing name
 docs(landing): add Masaya Mirror as alternateName in the app's JSON-LD
-ci(release): upload only the Windows installer, not the unpacked exes
+ci(release): package the binary and scrcpy-server in one tarball
 ```
 
 Tipos habituales: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`. El alcance
 (`mirror`, `device`, `settings`, `landing`…) es opcional.
 
 ## Licencia
-
-<!-- TODO: el proyecto aún no tiene licencia elegida; actualizar esta sección cuando se agregue LICENSE. -->
 
 Masaya todavía no tiene una licencia publicada. Hasta que la tenga, abre un issue antes de invertir
 tiempo en un cambio grande.
