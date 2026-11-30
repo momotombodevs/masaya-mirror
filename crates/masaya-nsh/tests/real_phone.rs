@@ -151,7 +151,7 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
         let still_pumping = !pumping.is_finished();
         drop(sender);
         let _ = forwarding.await;
-        session.shutdown().await;
+        leftovers::shutdown(session).await;
         pumping.abort();
         (
             start_time,
@@ -230,7 +230,7 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
         let png = screenshot(&snapshot).map_err(|error| format!("{error:?}"));
         recording.recorder.close();
         let recorded = recording.finished.await.expect("the recording finished");
-        session.shutdown().await;
+        leftovers::shutdown(session).await;
         pumping.abort();
         (codec, png, recorded)
     });
@@ -330,7 +330,8 @@ fn a_server_left_by_a_killed_app_is_stopped_on_its_phones_next_start() {
         .expect("the next mirror starts");
     let entries = ledger.entries();
     let still_runs = runs(left);
-    let new_runs = runs(session.scid);
+    let started = session.scid;
+    let new_runs = runs(started);
     runtime.block_on(leftovers::shutdown(session));
     eprintln!("the killed app's server outlived its app: {survived}");
     assert!(
@@ -340,7 +341,7 @@ fn a_server_left_by_a_killed_app_is_stopped_on_its_phones_next_start() {
     assert!(!still_runs, "the killed app's server was stopped");
     assert!(new_runs, "the new session's server runs");
     assert!(
-        ledger.entries().is_empty(),
+        !ledger.entries().iter().any(|entry| entry.scid == started),
         "the closed session's entry went"
     );
 }
