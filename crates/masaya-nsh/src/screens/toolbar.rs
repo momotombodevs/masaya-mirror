@@ -24,6 +24,8 @@ pub enum ToolbarAction {
     FullScreen,
     /// Picks an APK and installs it on the phone.
     InstallApk,
+    /// Takes a screenshot.
+    Capture,
 }
 
 /// What the window is busy with, which some buttons show.
@@ -45,6 +47,7 @@ mod icons {
     pub const BACK: &str = r#"<path d="M15 5l-7 7 7 7"/>"#;
     pub const HOME: &str = r#"<circle cx="12" cy="12" r="7"/>"#;
     pub const RECENTS: &str = r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#;
+    pub const CAPTURE: &str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#;
     pub const INSTALL_APK: &str = r#"<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>"#;
 }
 
@@ -71,6 +74,7 @@ fn command_of(action: ToolbarAction) -> Option<Command> {
         ToolbarAction::Phone(action) => Some(Command::Phone(action)),
         ToolbarAction::FullScreen => Some(Command::FullScreen),
         ToolbarAction::InstallApk => None,
+        ToolbarAction::Capture => Some(Command::Capture),
     }
 }
 
@@ -232,6 +236,13 @@ pub fn mirror_toolbar(
                     on_action.clone(),
                 ))
                 .child(icon_button(
+                    Key::ToolbarCapture,
+                    icons::CAPTURE,
+                    enabled,
+                    ToolbarAction::Capture,
+                    on_action.clone(),
+                ))
+                .child(icon_button(
                     Key::ToolbarFullScreen,
                     icons::FULL_SCREEN,
                     enabled,
@@ -310,6 +321,10 @@ mod tests {
             tooltip_text("Instalar APK", ToolbarAction::InstallApk),
             "Instalar APK"
         );
+        assert_eq!(
+            tooltip_text("Capturar pantalla", ToolbarAction::Capture),
+            "Capturar pantalla  ⇧⌘S"
+        );
     }
 
     #[test]
@@ -323,6 +338,7 @@ mod tests {
             icons::BACK,
             icons::HOME,
             icons::RECENTS,
+            icons::CAPTURE,
             icons::INSTALL_APK,
         ] {
             let markup = icon_markup(shapes);

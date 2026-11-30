@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod control;
+pub mod gop;
 pub mod h264;
 pub mod pump;
 pub mod server;

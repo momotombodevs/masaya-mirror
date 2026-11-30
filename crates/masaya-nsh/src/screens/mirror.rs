@@ -21,6 +21,7 @@ use crate::copy;
 use crate::i18n::{self, Key, t};
 use crate::mirror::{actions, sink};
 use crate::reconnect::Reconnect;
+use crate::screens::capture::Captures;
 use crate::screens::controller::{Mirror, Opener};
 use crate::screens::live_settings;
 use crate::screens::toolbar::{Busy, ToolbarAction, mirror_toolbar, navigation_bar};
@@ -155,6 +156,7 @@ pub fn mirror_screen(
             status.show(message);
         });
     };
+    let captures = Captures::new(Rc::new(show_status));
     let installing = signal(false);
     let busy = computed(move || Busy {
         installing: installing.get(),
@@ -212,6 +214,7 @@ pub fn mirror_screen(
             });
         }
     };
+    let overlay = captures.overlay();
     let on_action: Rc<dyn Fn(ToolbarAction)> = Rc::new(move |action| match action {
         ToolbarAction::Phone(action) => {
             // The same ordered channel as the video's input: a press never overtakes a touch.
@@ -226,6 +229,12 @@ pub fn mirror_screen(
         }
         ToolbarAction::FullScreen => toggle_full_screen(),
         ToolbarAction::InstallApk => pick_apk(),
+        ToolbarAction::Capture => {
+            if let Some(key) = state.with_untracked(MirrorView::key) {
+                let then = settings.with_untracked(|settings| settings.capture_action);
+                captures.take(key, then);
+            }
+        }
     });
     {
         // The menu's actions on this window's phone go where the toolbar's do.
@@ -236,6 +245,7 @@ pub fn mirror_screen(
                 match event {
                     WindowEvent::FullScreen(on) => full_screen.set(on),
                     WindowEvent::Phone(action) => on_action(ToolbarAction::Phone(action)),
+                    WindowEvent::Capture => on_action(ToolbarAction::Capture),
                 }
             }
         });
@@ -341,6 +351,7 @@ pub fn mirror_screen(
             move || !full_screen.get() && settings.with(|settings| settings.navigation_bar),
             move || navigation_bar(running_now, on_action.clone()),
         ))
+        .child(overlay)
 }
 
 /// Over the video's last frame while the stream comes back: what happened, which attempt runs,

@@ -63,6 +63,8 @@ pub enum Command {
     Refresh,
     /// Acts on the phone of the key mirror window.
     Phone(PhoneAction),
+    /// Takes a screenshot of the key mirror window.
+    Capture,
     Toggle(Toggle),
     /// Shows the device list's window.
     ShowDevices,
@@ -71,7 +73,7 @@ pub enum Command {
 impl Command {
     /// It acts on the key mirror window: disabled while the list (or nothing) is key.
     pub fn mirror_only(self) -> bool {
-        matches!(self, Self::Phone(_))
+        matches!(self, Self::Phone(_) | Self::Capture)
     }
 }
 
@@ -245,6 +247,9 @@ pub fn menu_bar() -> Vec<Menu> {
                 // ⇧⌘P: ⌘P is printing in every Mac app.
                 device_key(Key::MenuPower, DeviceKey::Power, cmd_shift('p')),
                 Separator,
+                // ⇧⌘S and ⇧⌘R: Electron's ⇧⌘4 and ⇧⌘5 are the system's own screenshots.
+                item(Key::MenuCapture, Command::Capture, cmd_shift('s')),
+                Separator,
                 // Escape is Back on the video; Home and Recents have the navigation bar.
                 device_key(Key::MenuBack, DeviceKey::Back, None),
                 device_key(Key::MenuHome, DeviceKey::Home, None),
@@ -348,6 +353,7 @@ mod tests {
             Command::Phone(PhoneAction::Key(DeviceKey::Power)),
             Command::Phone(PhoneAction::Rotate),
             Command::FullScreen,
+            Command::Capture,
         ] {
             assert!(shortcut_of(command).is_some(), "{command:?}");
         }
@@ -407,14 +413,15 @@ mod tests {
         assert_eq!(shortcut_of(Command::Close), cmd('w'));
         assert_eq!(shortcut_of(Command::ShowDevices), cmd('0'));
         assert_eq!(shortcut_of(Command::Quit), cmd('q'));
+        assert_eq!(shortcut_of(Command::Capture).unwrap().label(), "⇧⌘S");
     }
 
     #[test]
-    fn only_the_phone_actions_need_a_mirror_window() {
+    fn only_the_phone_actions_and_captures_need_a_mirror_window() {
         for (title, command, _) in items() {
             assert_eq!(
                 command.mirror_only(),
-                matches!(command, Command::Phone(_)),
+                matches!(command, Command::Phone(_) | Command::Capture),
                 "{title:?}"
             );
         }

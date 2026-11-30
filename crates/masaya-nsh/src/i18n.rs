@@ -85,11 +85,23 @@ pub enum Key {
     ApkNotFound,
     ApkInstalling,
     ApkInstalled,
+    ToolbarCapture,
+    MenuCapture,
+    CaptureNotReady,
+    CaptureFailed,
+    CaptureTitle,
+    Cancel,
+    Copy,
+    SaveEllipsis,
+    Copied,
+    SaveScreenshotTitle,
+    SaveCancelled,
+    ScreenshotSaved,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 71] = [
+    pub const ALL: [Key; 83] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -161,6 +173,18 @@ impl Key {
         Key::ApkNotFound,
         Key::ApkInstalling,
         Key::ApkInstalled,
+        Key::ToolbarCapture,
+        Key::MenuCapture,
+        Key::CaptureNotReady,
+        Key::CaptureFailed,
+        Key::CaptureTitle,
+        Key::Cancel,
+        Key::Copy,
+        Key::SaveEllipsis,
+        Key::Copied,
+        Key::SaveScreenshotTitle,
+        Key::SaveCancelled,
+        Key::ScreenshotSaved,
     ];
 }
 
@@ -335,6 +359,30 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::ApkInstalling, En) => "Installing…",
         (Key::ApkInstalled, Es) => "APK instalado",
         (Key::ApkInstalled, En) => "APK installed",
+        (Key::ToolbarCapture, Es) => "Capturar pantalla",
+        (Key::ToolbarCapture, En) => "Take screenshot",
+        (Key::MenuCapture, Es) => "Capturar pantalla",
+        (Key::MenuCapture, En) => "Take Screenshot",
+        (Key::CaptureNotReady, Es) => "Aún no hay imagen",
+        (Key::CaptureNotReady, En) => "No image yet",
+        (Key::CaptureFailed, Es) => "No se pudo tomar la captura",
+        (Key::CaptureFailed, En) => "Could not take the screenshot",
+        (Key::CaptureTitle, Es) => "Captura",
+        (Key::CaptureTitle, En) => "Screenshot",
+        (Key::Cancel, Es) => "Cancelar",
+        (Key::Cancel, En) => "Cancel",
+        (Key::Copy, Es) => "Copiar",
+        (Key::Copy, En) => "Copy",
+        (Key::SaveEllipsis, Es) => "Guardar…",
+        (Key::SaveEllipsis, En) => "Save…",
+        (Key::Copied, Es) => "Copiado al portapapeles",
+        (Key::Copied, En) => "Copied to clipboard",
+        (Key::SaveScreenshotTitle, Es) => "Guardar captura",
+        (Key::SaveScreenshotTitle, En) => "Save screenshot",
+        (Key::SaveCancelled, Es) => "Guardado cancelado",
+        (Key::SaveCancelled, En) => "Save cancelled",
+        (Key::ScreenshotSaved, Es) => "Captura guardada",
+        (Key::ScreenshotSaved, En) => "Screenshot saved",
     }
 }
 
@@ -606,7 +654,19 @@ mod tests {
             Key::ApkOnlyApk => Key::ApkNotFound,
             Key::ApkNotFound => Key::ApkInstalling,
             Key::ApkInstalling => Key::ApkInstalled,
-            Key::ApkInstalled => return None,
+            Key::ApkInstalled => Key::ToolbarCapture,
+            Key::ToolbarCapture => Key::MenuCapture,
+            Key::MenuCapture => Key::CaptureNotReady,
+            Key::CaptureNotReady => Key::CaptureFailed,
+            Key::CaptureFailed => Key::CaptureTitle,
+            Key::CaptureTitle => Key::Cancel,
+            Key::Cancel => Key::Copy,
+            Key::Copy => Key::SaveEllipsis,
+            Key::SaveEllipsis => Key::Copied,
+            Key::Copied => Key::SaveScreenshotTitle,
+            Key::SaveScreenshotTitle => Key::SaveCancelled,
+            Key::SaveCancelled => Key::ScreenshotSaved,
+            Key::ScreenshotSaved => return None,
         })
     }
 

@@ -53,6 +53,8 @@ pub enum WindowEvent {
     FullScreen(bool),
     /// The menu asked for this on the window's phone (the window is key).
     Phone(PhoneAction),
+    /// The menu asked for a screenshot (the window is key).
+    Capture,
 }
 
 #[derive(Default)]

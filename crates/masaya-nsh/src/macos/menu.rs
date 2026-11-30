@@ -104,6 +104,11 @@ fn run(mtm: MainThreadMarker, command: Command) {
             }
             None => log::debug!("menu: {action:?} with no mirror window key"),
         },
+        Command::Capture => {
+            if let Some((serial, generation, mirrors)) = windows::key_mirror(mtm) {
+                mirrors.send(&serial, generation, WindowEvent::Capture);
+            }
+        }
         Command::Toggle(toggle) => {
             log::info!("menu: toggling {toggle:?}");
             // Saving writes the file: off the main thread.
@@ -147,6 +152,7 @@ fn standard_action(command: Command) -> Option<Sel> {
         Command::FullScreen
         | Command::Refresh
         | Command::Phone(_)
+        | Command::Capture
         | Command::Toggle(_)
         | Command::ShowDevices => {
             return None;

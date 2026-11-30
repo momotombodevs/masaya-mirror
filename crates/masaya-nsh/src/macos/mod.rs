@@ -1,8 +1,10 @@
 //! macOS-only pieces: the native views the app registers and the mirror windows.
 
+pub mod frames;
 pub mod input_view;
 pub mod menu;
 pub mod mirror_view;
+pub mod sample;
 pub mod windows;
 
 use std::rc::Rc;

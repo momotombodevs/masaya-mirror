@@ -8,7 +8,6 @@
 //! first file dropped on the video.
 
 use std::ffi::c_void;
-use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -30,32 +29,15 @@ use objc2_core_foundation::{
     CFArray, CFDictionary, CFMutableDictionary, CFRetained, kCFBooleanTrue,
 };
 use objc2_core_media::{
-    CMBlockBuffer, CMFormatDescription, CMSampleBuffer,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionGetDimensions,
-    kCMBlockBufferAssureMemoryNowFlag, kCMSampleAttachmentKey_DisplayImmediately,
+    CMFormatDescription, CMSampleBuffer, CMVideoFormatDescriptionGetDimensions,
+    kCMSampleAttachmentKey_DisplayImmediately,
 };
 use serde_json::{Value, json};
-use thiserror::Error;
 
+use super::sample::{SampleError, format_description, sample_buffer};
 use crate::metrics;
-use crate::mirror::h264::{self, H264Error, ParameterSets};
+use crate::mirror::h264;
 use crate::mirror::sink::{self, FrameSink};
-
-#[derive(Debug, Error)]
-enum DecodeError {
-    #[error(transparent)]
-    H264(#[from] H264Error),
-    #[error("{call} failed with status {status}")]
-    CoreMedia { call: &'static str, status: i32 },
-}
-
-fn check(call: &'static str, status: i32) -> Result<(), DecodeError> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(DecodeError::CoreMedia { call, status })
-    }
-}
 
 /// The layer's renderer, used from the pump's thread.
 ///
@@ -208,7 +190,7 @@ impl FrameSink for LayerSink {
         }
     }
 
-    fn frame(&self, data: &[u8], keyframe: bool) {
+    fn frame(&self, data: &[u8], keyframe: bool, _pts: u64) {
         let mut decoder = self.decoder();
         if decoder.waiting_for_keyframe && !keyframe {
             decoder.stats.dropped += 1;
@@ -219,12 +201,14 @@ impl FrameSink for LayerSink {
             return;
         };
         let mut avcc = std::mem::take(&mut decoder.avcc);
+        // The phone's timing would add latency: the samples go untimed, shown as they come.
         let result = h264::to_avcc(data, &mut avcc)
-            .map_err(DecodeError::from)
-            .and_then(|()| sample_buffer(&avcc, &format));
+            .map_err(SampleError::from)
+            .and_then(|()| sample_buffer(&avcc, &format, None));
         decoder.avcc = avcc;
         match result {
-            Ok((sample, marked)) => {
+            Ok(sample) => {
+                let marked = display_immediately(&sample);
                 if !marked {
                     decoder.stats.unmarked += 1;
                     if worth_logging(decoder.stats.unmarked) {
@@ -270,105 +254,6 @@ impl FrameSink for LayerSink {
             }
         }
     }
-}
-
-/// The format description of an H.264 stream, from its SPS and PPS.
-fn format_description(config: &[u8]) -> Result<CFRetained<CMFormatDescription>, DecodeError> {
-    let sets = ParameterSets::from_config(config)?;
-    let pointers = [NonNull::from(&sets.sps[0]), NonNull::from(&sets.pps[0])];
-    let sizes = [sets.sps.len(), sets.pps.len()];
-    let mut out: *const CMFormatDescription = ptr::null();
-    // SAFETY: two parameter sets, both non-empty (`from_config` checks), outliving the call;
-    // `out` is written on success.
-    let status = unsafe {
-        CMVideoFormatDescriptionCreateFromH264ParameterSets(
-            None,
-            pointers.len(),
-            NonNull::from(&pointers[0]),
-            NonNull::from(&sizes[0]),
-            4,
-            NonNull::from(&mut out),
-        )
-    };
-    check(
-        "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    )?;
-    let out = NonNull::new(out.cast_mut()).ok_or(DecodeError::CoreMedia {
-        call: "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference it returned.
-    Ok(unsafe { CFRetained::from_raw(out) })
-}
-
-/// One AVCC frame as a sample buffer the layer shows as soon as it is decoded.
-/// One AVCC frame as a sample buffer, and whether it could be marked to show at once.
-fn sample_buffer(
-    avcc: &[u8],
-    format: &CMFormatDescription,
-) -> Result<(CFRetained<CMSampleBuffer>, bool), DecodeError> {
-    // The block buffer allocates and owns a copy, so `avcc` can be reused at once.
-    let mut block: *mut CMBlockBuffer = ptr::null_mut();
-    // SAFETY: no memory block given, so CoreMedia allocates `avcc.len()` bytes; `block` is
-    // written on success.
-    let status = unsafe {
-        CMBlockBuffer::create_with_memory_block(
-            None,
-            ptr::null_mut(),
-            avcc.len(),
-            None,
-            ptr::null(),
-            0,
-            avcc.len(),
-            kCMBlockBufferAssureMemoryNowFlag,
-            NonNull::from(&mut block),
-        )
-    };
-    check("CMBlockBufferCreateWithMemoryBlock", status)?;
-    let block = NonNull::new(block).ok_or(DecodeError::CoreMedia {
-        call: "CMBlockBufferCreateWithMemoryBlock",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    let block = unsafe { CFRetained::from_raw(block) };
-    // SAFETY: the block holds exactly `avcc.len()` bytes; `avcc` is non-empty (`to_avcc` checks).
-    let status = unsafe {
-        CMBlockBuffer::replace_data_bytes(
-            NonNull::from(&avcc[0]).cast::<c_void>(),
-            &block,
-            0,
-            avcc.len(),
-        )
-    };
-    check("CMBlockBufferReplaceDataBytes", status)?;
-
-    let size = avcc.len();
-    let mut sample: *mut CMSampleBuffer = ptr::null_mut();
-    // SAFETY: one sample of `size` bytes with no timing (it is shown immediately, below);
-    // `sample` is written on success.
-    let status = unsafe {
-        CMSampleBuffer::create_ready(
-            None,
-            Some(&block),
-            Some(format),
-            1,
-            0,
-            ptr::null(),
-            1,
-            &size,
-            NonNull::from(&mut sample),
-        )
-    };
-    check("CMSampleBufferCreateReady", status)?;
-    let sample = NonNull::new(sample).ok_or(DecodeError::CoreMedia {
-        call: "CMSampleBufferCreateReady",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    let sample = unsafe { CFRetained::from_raw(sample) };
-    let marked = display_immediately(&sample);
-    Ok((sample, marked))
 }
 
 /// Marks the sample to be shown as soon as it is decoded: the phone's own timing would add
@@ -653,7 +538,7 @@ mod tests {
     #[test]
     fn frames_wait_for_a_configuration_and_then_a_keyframe() {
         let sink = sink();
-        sink.frame(&annexb(&[IDR]), true); // no configuration yet
+        sink.frame(&annexb(&[IDR]), true, 0); // no configuration yet
         assert_eq!(sink.stats().dropped, 1);
 
         sink.configure(&annexb(&[SPS, PPS]));
@@ -663,11 +548,11 @@ mod tests {
             (64, 64)
         );
 
-        sink.frame(&annexb(&[DELTA]), false); // before the keyframe: undecodable
+        sink.frame(&annexb(&[DELTA]), false, 0); // before the keyframe: undecodable
         assert_eq!(sink.stats().dropped, 2);
         assert_eq!(sink.stats().enqueued, 0);
 
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 1);
     }
 
@@ -675,15 +560,15 @@ mod tests {
     fn a_new_configuration_waits_for_the_next_keyframe_again() {
         let sink = sink();
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 1);
 
         // The phone rotated: a new configuration, then deltas until its keyframe.
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&annexb(&[DELTA]), false);
+        sink.frame(&annexb(&[DELTA]), false, 0);
         assert_eq!(sink.stats().enqueued, 1);
         assert_eq!(sink.stats().dropped, 1);
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 2);
         assert_eq!(sink.stats().configurations, 2);
     }
@@ -706,7 +591,7 @@ mod tests {
         sink.configure(&annexb(&[PPS])); // no SPS
         assert_eq!(sink.stats().configurations, 0);
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&[0x65, 1, 2], true); // no start code
+        sink.frame(&[0x65, 1, 2], true, 0); // no start code
         assert_eq!(sink.stats().invalid, 1);
         assert!(worth_logging(1) && worth_logging(2) && !worth_logging(3) && worth_logging(64));
     }

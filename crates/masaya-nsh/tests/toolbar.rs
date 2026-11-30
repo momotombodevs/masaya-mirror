@@ -77,11 +77,12 @@ fn label(key: Key) -> String {
     format!("label:{}", t(key))
 }
 
-const BUTTONS: [Key; 9] = [
+const BUTTONS: [Key; 10] = [
     Key::ToolbarVolumeUp,
     Key::ToolbarVolumeDown,
     Key::ToolbarPower,
     Key::ToolbarRotate,
+    Key::ToolbarCapture,
     Key::ToolbarFullScreen,
     Key::ToolbarInstallApk,
     Key::NavigationBack,
@@ -122,6 +123,7 @@ fn each_button_asks_for_its_own_action() {
             phone_key(DeviceKey::VolumeDown),
             phone_key(DeviceKey::Power),
             ToolbarAction::Phone(PhoneAction::Rotate),
+            ToolbarAction::Capture,
             ToolbarAction::FullScreen,
             ToolbarAction::InstallApk,
             phone_key(DeviceKey::Back),

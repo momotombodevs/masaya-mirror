@@ -10,6 +10,7 @@ pub mod layout;
 pub mod logging;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod media;
 pub mod menu;
 pub mod metrics;
 pub mod mirror;
