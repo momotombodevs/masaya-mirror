@@ -13,11 +13,14 @@ Chromium ni Node. Pensada para QA, sin instalar scrcpy.
 - **Lista de dispositivos** con su estado (conectado, sin autorizar, desconectado) y qué hacer en cada caso;
   se actualiza sola.
 - **Espejo** del teléfono con video H.264 decodificado por hardware (VideoToolbox).
+- **Wi-Fi por QR:** «Conectar por Wi-Fi…» muestra un QR que el teléfono escanea en «Depuración
+  inalámbrica»; la app lo vincula y lo conecta. Los teléfonos por Wi-Fi se pueden desconectar desde la
+  lista.
 - **Control con mouse y teclado:** toques, arrastre, rueda y trackpad, teclado (incluye acentos y símbolos),
   clic derecho como «Atrás» y clic central como «Inicio».
 
 La app se está portando por fases desde la versión Electron: ventanas por dispositivo, captura, grabación,
-APK, portapapeles, audio, Wi-Fi por QR y Ajustes llegan en las fases siguientes
+APK, portapapeles, audio y Ajustes llegan en las fases siguientes
 ([plan de la etapa 2](docs/plans/etapa-2-nsh.md)).
 
 ## Requisitos

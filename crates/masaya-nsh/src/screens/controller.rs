@@ -22,6 +22,7 @@ use crate::i18n::{Key, t};
 use crate::mirror::control::{self, InputBatch};
 use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
+use crate::settings::SettingsHub;
 use crate::state::MirrorView;
 use crate::{bench, metrics};
 
@@ -48,6 +49,10 @@ pub trait Session: Send + 'static {
     fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
     /// The audio's player, when the phone sends audio. Once.
     fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        None
+    }
+    /// The texts the phone copies, until the session ends. Once.
+    fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
         None
     }
     /// Closes the sockets, which stops the server on the phone.
@@ -102,9 +107,20 @@ impl Session for ScrcpySession {
         )))
     }
 
+    fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
+        self.take_clipboard()
+    }
+
     fn close(self) {
         ScrcpySession::close(self);
     }
+}
+
+/// What the phone copies and the guard that keeps it from coming back
+/// ([`crate::clipboard`]).
+pub(crate) struct PhoneClipboard {
+    texts: UnboundedReceiver<String>,
+    guard: sink::SharedClipboard,
 }
 
 /// Opens a session for a phone's serial.
@@ -171,8 +187,8 @@ impl<S: Session> Running<S> {
     }
 
     /// Keeps an opened session: its input channel and task, its audio, and its key in the
-    /// registry.
-    fn begin(&mut self, key: &str, mut session: S) {
+    /// registry. Gives back the phone's clipboard texts and their guard, when the clipboard syncs.
+    fn begin(&mut self, key: &str, mut session: S) -> Option<PhoneClipboard> {
         // One channel and one task for the input: the phone gets every message in the order
         // it was sent.
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
@@ -186,8 +202,17 @@ impl<S: Session> Running<S> {
         self.audio = session
             .take_audio_stream()
             .map(|audio| background(audio).abort_handle());
+        let clipboard = session.take_phone_clipboard().and_then(|texts| {
+            let syncs = SettingsHub::global().with_settings(|settings| settings.clipboard_sync);
+            syncs.then(|| {
+                let guard = sink::SharedClipboard::default();
+                self.registry.set_clipboard(key, guard.clone());
+                PhoneClipboard { texts, guard }
+            })
+        });
         self.session = Some(session);
         self.key = Some(key.to_owned());
+        clipboard
     }
 }
 
@@ -302,7 +327,10 @@ impl<S: Session> Mirror<S> {
                     Ok(Ok(session)) => {
                         let key = sink::new_key(&this.serial);
                         let (width, height) = session.video_size();
-                        this.running.borrow_mut().begin(&key, session);
+                        let clipboard = this.running.borrow_mut().begin(&key, session);
+                        if let Some(clipboard) = clipboard {
+                            this.copy_from_phone(clipboard, generation);
+                        }
                         MirrorView::Running { key, width, height }
                     }
                     Ok(Err(message)) => {
@@ -333,6 +361,33 @@ impl<S: Session> Mirror<S> {
                     this.reconnect.borrow_mut().cancel();
                     this.state
                         .set(MirrorView::Failed(t(Key::MirrorNoVideo).to_owned()));
+                }
+            })
+        });
+    }
+
+    /// Puts what the phone copies on the Mac's clipboard, unless it came from there, until the
+    /// session of `generation` ends. Only the newest of the texts waiting counts, so a phone
+    /// copying fast never piles them up here.
+    fn copy_from_phone(self: &Rc<Self>, clipboard: PhoneClipboard, generation: u64) {
+        let PhoneClipboard { mut texts, guard } = clipboard;
+        let this = self.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                while let Some(mut text) = texts.recv().await {
+                    while let Ok(newer) = texts.try_recv() {
+                        text = newer;
+                    }
+                    if this.running.borrow().generation != generation {
+                        return;
+                    }
+                    let text = guard
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .from_phone(text);
+                    if let Some(text) = text {
+                        set_clipboard(text);
+                    }
                 }
             })
         });
@@ -499,6 +554,8 @@ mod tests {
         audio_stops: Arc<AtomicUsize>,
         /// The phone sends no audio (Android 10, or the setting is off).
         silent: bool,
+        /// Copies on the phone of each session opened, in order.
+        copies: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<String>>>,
     }
 
     impl Script {
@@ -536,6 +593,7 @@ mod tests {
     struct Fake {
         script: Arc<Script>,
         stream: Option<oneshot::Receiver<Option<String>>>,
+        copies: Option<UnboundedReceiver<String>>,
     }
 
     impl Session for Fake {
@@ -570,6 +628,10 @@ mod tests {
             Some(Box::pin(async move { stream.await.unwrap_or(None) }))
         }
 
+        fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
+            self.copies.take()
+        }
+
         fn close(self) {
             self.script.closes.fetch_add(1, Ordering::SeqCst);
         }
@@ -586,9 +648,12 @@ mod tests {
                 }
                 let (end, stream) = oneshot::channel();
                 script.ends.lock().unwrap().push(end);
+                let (copy, copies) = tokio::sync::mpsc::unbounded_channel();
+                script.copies.lock().unwrap().push(copy);
                 Ok(Fake {
                     script: script.clone(),
                     stream: Some(stream),
+                    copies: Some(copies),
                 })
             })
         })
@@ -670,6 +735,7 @@ mod tests {
         running.session = Some(Fake {
             script: script.clone(),
             stream: None,
+            copies: None,
         });
         running.key = Some("A1#1".into());
         registry.open("A1#1");
@@ -700,6 +766,30 @@ mod tests {
         drop(running);
         assert_eq!(script.closes(), 1);
         assert!(registry.is_open("A1#1"));
+    }
+
+    #[test]
+    fn what_the_phone_copies_reaches_the_mac_and_is_not_sent_back() {
+        let script = Script::new(&[true]);
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        let copy = script.copies.lock().unwrap()[0].clone();
+        copy.send("del teléfono".to_owned()).unwrap();
+        for _ in 0..100 {
+            if app.screen().clipboard().is_some() {
+                break;
+            }
+            app.idle(Duration::from_millis(20)).unwrap();
+        }
+        assert_eq!(app.screen().clipboard(), Some("del teléfono"));
+        let key = script.keys.lock().unwrap()[0].clone();
+        let guard = sink::registry()
+            .clipboard(&key)
+            .expect("the clipboard syncs");
+        assert_eq!(
+            guard.lock().unwrap().to_phone("del teléfono".to_owned()),
+            None
+        );
     }
 
     #[test]

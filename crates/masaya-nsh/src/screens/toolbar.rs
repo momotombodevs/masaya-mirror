@@ -22,6 +22,20 @@ pub enum ToolbarAction {
     Phone(PhoneAction),
     /// Enters or leaves full screen.
     FullScreen,
+    /// Picks an APK and installs it on the phone.
+    InstallApk,
+    Capture,
+    /// Starts or stops recording.
+    Record,
+}
+
+/// What the window is busy with, which some buttons show.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Busy {
+    /// An APK is being installed: one at a time.
+    pub installing: bool,
+    /// The video is being recorded: the record button stops it.
+    pub recording: bool,
 }
 
 /// The icons, ported from the Electron app's `icons.tsx`: 24×24 strokes in the text's color.
@@ -36,6 +50,10 @@ mod icons {
     pub const BACK: &str = r#"<path d="M15 5l-7 7 7 7"/>"#;
     pub const HOME: &str = r#"<circle cx="12" cy="12" r="7"/>"#;
     pub const RECENTS: &str = r#"<rect x="6" y="6" width="12" height="12" rx="2"/>"#;
+    pub const CAPTURE: &str = r#"<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>"#;
+    pub const RECORD: &str = r#"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>"#;
+    pub const RECORDING: &str = r##"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="#ef4444" stroke="#ef4444"/>"##;
+    pub const INSTALL_APK: &str = r#"<path d="M12 3v12m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>"#;
 }
 
 /// The SVG document of an icon made of `shapes`.
@@ -55,17 +73,20 @@ fn icon(shapes: &'static str) -> impl IntoElement {
 /// Below this width the toolbar leaves the phone's name out: the window's title shows it.
 const NAME_MIN_WIDTH: f32 = 340.0;
 
-/// What the menu item of `action` is, for its shortcut.
-fn command_of(action: ToolbarAction) -> Command {
+/// What the menu item of `action` is, for its shortcut; `None` without one.
+fn command_of(action: ToolbarAction) -> Option<Command> {
     match action {
-        ToolbarAction::Phone(action) => Command::Phone(action),
-        ToolbarAction::FullScreen => Command::FullScreen,
+        ToolbarAction::Phone(action) => Some(Command::Phone(action)),
+        ToolbarAction::FullScreen => Some(Command::FullScreen),
+        ToolbarAction::InstallApk => None,
+        ToolbarAction::Capture => Some(Command::Capture),
+        ToolbarAction::Record => Some(Command::Record),
     }
 }
 
 /// A button's tooltip: its label, and its menu shortcut when it has one ("Subir volumen  ⌘↑").
 pub fn tooltip_text(label: &str, action: ToolbarAction) -> String {
-    match shortcut_of(command_of(action)) {
+    match command_of(action).and_then(shortcut_of) {
         Some(shortcut) => format!("{label}  {}", shortcut.label()),
         None => label.to_owned(),
     }
@@ -97,6 +118,18 @@ fn icon_button(
     action: ToolbarAction,
     on_action: Rc<dyn Fn(ToolbarAction)>,
 ) -> impl IntoElement {
+    toggle_button(label, shapes, false, enabled, action, on_action)
+}
+
+/// [`icon_button`] that is on while `selected`, as screen readers say.
+fn toggle_button(
+    label: Key,
+    shapes: &'static str,
+    selected: bool,
+    enabled: Memo<bool>,
+    action: ToolbarAction,
+    on_action: Rc<dyn Fn(ToolbarAction)>,
+) -> impl IntoElement {
     let label = t(label);
     let on_press = move || on_action(action);
     view()
@@ -105,6 +138,7 @@ fn icon_button(
         .child(
             button()
                 .accessibility_label(label)
+                .selected(selected)
                 .disabled(move || !enabled.get())
                 .on_press(on_press)
                 .w(px(32.0))
@@ -128,14 +162,17 @@ fn divider() -> impl IntoElement {
 }
 
 /// The bar at the top: the phone's name, `status` (a passing message, empty for none) beside it,
-/// and the device buttons, enabled while `enabled` (the video shows).
+/// and the device buttons, enabled while `enabled` (the video shows) and what `busy` shows
+/// allows.
 pub fn mirror_toolbar(
     label: String,
     status: impl Fn() -> String + 'static,
     enabled: Memo<bool>,
+    busy: Memo<Busy>,
     on_action: Rc<dyn Fn(ToolbarAction)>,
 ) -> impl IntoElement {
     let key = |key: DeviceKey| ToolbarAction::Phone(PhoneAction::Key(key));
+    let can_install = computed(move || enabled.get() && !busy.get().installing);
     let name = label.clone();
     view()
         .role(AccessibilityRole::Toolbar)
@@ -218,10 +255,45 @@ pub fn mirror_toolbar(
                     on_action.clone(),
                 ))
                 .child(icon_button(
+                    Key::ToolbarCapture,
+                    icons::CAPTURE,
+                    enabled,
+                    ToolbarAction::Capture,
+                    on_action.clone(),
+                ))
+                .child({
+                    let on_action = on_action.clone();
+                    let recording = computed(move || busy.get().recording);
+                    dynamic(move || {
+                        let (label, shapes) = if recording.get() {
+                            (Key::ToolbarStopRecording, icons::RECORDING)
+                        } else {
+                            (Key::ToolbarRecord, icons::RECORD)
+                        };
+                        toggle_button(
+                            label,
+                            shapes,
+                            recording.get(),
+                            enabled,
+                            ToolbarAction::Record,
+                            on_action.clone(),
+                        )
+                        .into_element()
+                    })
+                })
+                .child(icon_button(
                     Key::ToolbarFullScreen,
                     icons::FULL_SCREEN,
                     enabled,
                     ToolbarAction::FullScreen,
+                    on_action.clone(),
+                ))
+                .child(divider())
+                .child(icon_button(
+                    Key::ToolbarInstallApk,
+                    icons::INSTALL_APK,
+                    can_install,
+                    ToolbarAction::InstallApk,
                     on_action.clone(),
                 )),
         )
@@ -284,6 +356,15 @@ mod tests {
         // No shortcut: just the label.
         let home = ToolbarAction::Phone(PhoneAction::Key(DeviceKey::Home));
         assert_eq!(tooltip_text("Inicio", home), "Inicio");
+        assert_eq!(
+            tooltip_text("Instalar APK", ToolbarAction::InstallApk),
+            "Instalar APK"
+        );
+        assert_eq!(
+            tooltip_text("Capturar pantalla", ToolbarAction::Capture),
+            "Capturar pantalla  ⇧⌘S"
+        );
+        assert_eq!(tooltip_text("Grabar", ToolbarAction::Record), "Grabar  ⇧⌘R");
     }
 
     #[test]
@@ -297,6 +378,10 @@ mod tests {
             icons::BACK,
             icons::HOME,
             icons::RECENTS,
+            icons::CAPTURE,
+            icons::RECORD,
+            icons::RECORDING,
+            icons::INSTALL_APK,
         ] {
             let markup = icon_markup(shapes);
             assert!(markup.starts_with("<svg ") && markup.ends_with("</svg>"));

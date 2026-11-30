@@ -11,22 +11,31 @@
 //!   text they compose. Marked (in-progress) text is not shown: the phone gets the final text.
 //! - Losing the keyboard (another view, or the window going to the back) lifts the finger and
 //!   releases every key held on the phone.
+//! - Clipboard sync ([`crate::clipboard`]): the Mac's text goes to the phone when the session
+//!   starts, when the window becomes key, and in the same batch just before a paste key.
+//! - A file dropped on the video goes to the screen (the first one, to install it as an APK).
+//! - With input off (a dialog over the video) it takes no clicks, keys or files, and hands the
+//!   keyboard to NSH's root.
 //! - Modifier keys alone send nothing, as in the renderer: each key carries the meta state.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use masaya_core::scrcpy::ControlMessage;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
+use objc2::runtime::ProtocolObject;
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSEvent, NSResponder, NSTextInputClient, NSView, NSWindow, NSWindowDidResignKeyNotification,
+    NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent, NSPasteboard,
+    NSPasteboardTypeFileURL, NSPasteboardTypeString, NSResponder, NSTextInputClient, NSView,
+    NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSNotification,
-    NSNotificationCenter, NSPoint, NSRange, NSRangePointer, NSRect, NSString, NSUInteger,
+    NSNotificationCenter, NSPoint, NSRange, NSRangePointer, NSRect, NSString, NSUInteger, NSURL,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -37,17 +46,24 @@ use objc2_core_graphics::CGColor;
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3D};
 
 use super::mirror_view::unpack_size;
+use crate::clipboard::{self, MacText};
 use crate::input::events::{Geometry, InputEvent, InputTranslator, KeyDown};
 use crate::input::indicators::{Indicators, RELEASE};
 use crate::mirror::control::InputBatch;
+use crate::mirror::sink::SharedClipboard;
 
 /// The click circle's size, in points (the renderer's `h-10 w-10`).
 const INDICATOR_DIAMETER: f64 = 40.0;
 use crate::input::mapping::{VideoSize, ViewSize};
 
+/// Hears the file dropped on the video.
+type DropListener = Box<dyn Fn(PathBuf)>;
+
 pub struct Ivars {
     translator: RefCell<InputTranslator>,
     input: RefCell<Option<UnboundedSender<InputBatch>>>,
+    /// The session's clipboard guard, while it syncs the clipboard.
+    clipboard: RefCell<Option<SharedClipboard>>,
     video_size: Arc<AtomicU64>,
     marked: Cell<bool>,
     /// The window whose losing focus releases the keys.
@@ -59,6 +75,8 @@ pub struct Ivars {
     reduce_motion: Cell<bool>,
     /// The circle's layer, over the video, made on first use.
     indicator_layer: RefCell<Option<Retained<CALayer>>>,
+    on_drop: RefCell<Option<DropListener>>,
+    input_enabled: Cell<bool>,
 }
 
 define_class!(
@@ -74,7 +92,7 @@ define_class!(
     impl MirrorNSView {
         #[unsafe(method(acceptsFirstResponder))]
         fn accepts_first_responder(&self) -> bool {
-            true
+            self.ivars().input_enabled.get()
         }
 
         #[unsafe(method(acceptsFirstMouse:))]
@@ -84,6 +102,9 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            if !self.ivars().input_enabled.get() {
+                return;
+            }
             // NSH's root holds the keyboard; the phone's view takes it on the first click.
             if let Some(window) = self.window() {
                 window.makeFirstResponder(Some(self.as_responder()));
@@ -147,6 +168,9 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
+            if !self.ivars().input_enabled.get() {
+                return;
+            }
             let characters = characters(event);
             let decision = self.ivars().translator.borrow_mut().key_down(
                 event.keyCode(),
@@ -188,20 +212,8 @@ define_class!(
             // Leaving the window (the video went: the stream failed or ended) while holding the
             // keyboard: NSH's root (the content view's first subview) takes it back, or no view
             // would get the keys of the screen that replaces the video.
-            if window.is_none()
-                && let Some(current) = self.window()
-                && current
-                    .firstResponder()
-                    .is_some_and(|responder| std::ptr::eq(&*responder, self.as_responder()))
-            {
-                log::debug!("mirror view: handing the keyboard back to the root");
-                let root = current
-                    .contentView()
-                    .and_then(|content| content.subviews().firstObject());
-                match root {
-                    Some(root) => current.makeFirstResponder(Some(&root)),
-                    None => current.makeFirstResponder(None),
-                };
+            if window.is_none() {
+                self.hand_keyboard_to_root();
             }
         }
 
@@ -210,7 +222,9 @@ define_class!(
             self.observe_window();
             // The window is this phone's alone: its keys (Escape is Back) go to the phone as soon
             // as the video shows.
-            if let Some(window) = self.window() {
+            if let Some(window) = self.window()
+                && self.ivars().input_enabled.get()
+            {
                 window.makeFirstResponder(Some(self.as_responder()));
             }
         }
@@ -218,6 +232,38 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.release_all();
+        }
+
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            self.offer_clipboard();
+        }
+    }
+
+    // SAFETY: AppKit calls these on the main thread, with the documented argument types.
+    unsafe impl NSDraggingDestination for MirrorNSView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            if self.ivars().input_enabled.get() && dropped_file(sender).is_some() {
+                NSDragOperation::Copy
+            } else {
+                NSDragOperation::None
+            }
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> Bool {
+            let Some(path) = dropped_file(sender).filter(|_| self.ivars().input_enabled.get())
+            else {
+                return Bool::NO;
+            };
+            match self.ivars().on_drop.borrow().as_ref() {
+                Some(on_drop) => {
+                    on_drop(path);
+                    Bool::YES
+                }
+                None => Bool::NO,
+            }
         }
     }
 
@@ -313,6 +359,30 @@ fn characters(event: &NSEvent) -> String {
         .unwrap_or_default()
 }
 
+/// The text on the Mac's clipboard and the types its item carries.
+fn mac_text() -> Option<MacText> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: a constant AppKit defines.
+    let text = pasteboard.stringForType(unsafe { NSPasteboardTypeString })?;
+    let types = pasteboard
+        .types()
+        .map(|types| types.iter().map(|kind| kind.to_string()).collect())
+        .unwrap_or_default();
+    Some(MacText {
+        text: text.to_string(),
+        types,
+    })
+}
+
+/// The path of the first file being dragged, if a file is.
+fn dropped_file(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Option<PathBuf> {
+    let pasteboard = sender.draggingPasteboard();
+    // SAFETY: a constant AppKit defines.
+    let url = pasteboard.stringForType(unsafe { NSPasteboardTypeFileURL })?;
+    let path = NSURL::URLWithString(&url)?.filePathURL()?.path()?;
+    Some(PathBuf::from(path.to_string()))
+}
+
 /// The text of an `NSString` or `NSAttributedString`, as the input system hands either.
 fn text_of(string: &AnyObject) -> String {
     if let Some(attributed) = string.downcast_ref::<NSAttributedString>() {
@@ -329,6 +399,7 @@ impl MirrorNSView {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             translator: RefCell::new(InputTranslator::default()),
             input: RefCell::new(None),
+            clipboard: RefCell::new(None),
             video_size,
             marked: Cell::new(false),
             observed: RefCell::new(None),
@@ -336,19 +407,79 @@ impl MirrorNSView {
             show_clicks: Cell::new(false),
             reduce_motion: Cell::new(false),
             indicator_layer: RefCell::new(None),
+            on_drop: RefCell::new(None),
+            input_enabled: Cell::new(true),
         });
         // SAFETY: NSView's designated initializer.
-        unsafe { msg_send![super(this), init] }
+        let view: Retained<Self> = unsafe { msg_send![super(this), init] };
+        // SAFETY: a constant AppKit defines.
+        view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+        view
     }
 
-    /// Where input goes: the session's channel, or nowhere while there is none.
-    pub fn set_input(&self, input: Option<UnboundedSender<InputBatch>>) {
+    /// Input on or off. Off, whatever is held on the phone is released and NSH's root takes the
+    /// keyboard; on again, the video takes it back.
+    pub fn set_input_enabled(&self, on: bool) {
+        if self.ivars().input_enabled.replace(on) == on {
+            return;
+        }
+        if on {
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(Some(self.as_responder()));
+            }
+        } else {
+            self.release_all();
+            self.hand_keyboard_to_root();
+        }
+    }
+
+    /// Gives the keyboard to NSH's root (the content view's first subview) if this view holds
+    /// it: the screen's own keys (Escape, a dialog's buttons) need it.
+    fn hand_keyboard_to_root(&self) {
+        let Some(window) = self.window() else { return };
+        let holds_it = window
+            .firstResponder()
+            .is_some_and(|responder| std::ptr::eq(&*responder, self.as_responder()));
+        if !holds_it {
+            return;
+        }
+        log::debug!("mirror view: handing the keyboard back to the root");
+        let root = window
+            .contentView()
+            .and_then(|content| content.subviews().firstObject());
+        match root {
+            Some(root) => window.makeFirstResponder(Some(&root)),
+            None => window.makeFirstResponder(None),
+        };
+    }
+
+    /// Calls `on_drop` with the file dropped on the video.
+    pub fn on_file_dropped(&self, on_drop: impl Fn(PathBuf) + 'static) {
+        *self.ivars().on_drop.borrow_mut() = Some(Box::new(on_drop));
+    }
+
+    /// Where input goes: the session's channel, or nowhere while there is none; and the
+    /// session's clipboard guard when it syncs the clipboard, which gets the Mac's text at once.
+    pub fn set_input(
+        &self,
+        input: Option<UnboundedSender<InputBatch>>,
+        clipboard: Option<SharedClipboard>,
+    ) {
         if input.is_none() {
             // The session went: whatever is held on the phone is moot, but the translator
             // must not think a finger or a key is still down.
             let _ = self.ivars().translator.borrow_mut().release_all();
         }
         *self.ivars().input.borrow_mut() = input;
+        *self.ivars().clipboard.borrow_mut() = clipboard;
+        self.offer_clipboard();
+    }
+
+    /// Gives the phone the Mac's text, unless it has it already.
+    fn offer_clipboard(&self) {
+        let input = self.ivars().input.borrow();
+        let Some(input) = input.as_ref() else { return };
+        clipboard::offer(input, self.ivars().clipboard.borrow().as_ref(), mac_text);
     }
 
     /// Show clicks on or off (the `showClicks` setting).
@@ -467,6 +598,9 @@ impl MirrorNSView {
     }
 
     fn handle(&self, event: &InputEvent) {
+        if !self.ivars().input_enabled.get() {
+            return;
+        }
         // Without a video there is nowhere to map a touch; keys and text need none.
         let geometry = self.geometry().unwrap_or(Geometry {
             view: ViewSize {
@@ -492,36 +626,49 @@ impl MirrorNSView {
         self.send(messages);
     }
 
-    /// Queues `messages` for the session, in order. Never blocks the main thread.
+    /// Queues `messages` for the session, in order. Never blocks the main thread. A paste key
+    /// goes behind the Mac's text, in the same batch.
     fn send(&self, messages: Vec<ControlMessage>) {
-        if messages.is_empty() {
-            return;
-        }
         let input = self.ivars().input.borrow();
         let Some(input) = input.as_ref() else { return };
-        // One item per event; an error means the session ended, and the screen will say so.
-        let _ = input.send(messages);
+        clipboard::send(
+            input,
+            self.ivars().clipboard.borrow().as_ref(),
+            mac_text,
+            messages,
+        );
     }
 
-    /// Releases the keys when the window this view is in stops being the key window.
+    /// Releases the keys when the window this view is in stops being the key window, and
+    /// offers the phone the Mac's text when it becomes key again.
     fn observe_window(&self) {
         let center = NSNotificationCenter::defaultCenter();
-        let name = unsafe { NSWindowDidResignKeyNotification };
+        // SAFETY: constants AppKit defines.
+        let observed = unsafe {
+            [
+                (NSWindowDidResignKeyNotification, sel!(windowDidResignKey:)),
+                (NSWindowDidBecomeKeyNotification, sel!(windowDidBecomeKey:)),
+            ]
+        };
         if let Some(old) = self.ivars().observed.borrow_mut().take() {
-            // SAFETY: removes this view's registration for that window, made below.
-            unsafe { center.removeObserver_name_object(self, Some(name), Some(&old)) };
+            for (name, _) in observed {
+                // SAFETY: removes this view's registration for that window, made below.
+                unsafe { center.removeObserver_name_object(self, Some(name), Some(&old)) };
+            }
         }
         if let Some(window) = self.window() {
-            // SAFETY: `windowDidResignKey:` is a method of this class taking the notification;
-            // the registration is removed above when the window changes, and AppKit drops it
-            // when the view is deallocated (macOS 10.11+).
-            unsafe {
-                center.addObserver_selector_name_object(
-                    self,
-                    sel!(windowDidResignKey:),
-                    Some(name),
-                    Some(&window),
-                );
+            for (name, selector) in observed {
+                // SAFETY: both selectors are methods of this class taking the notification; the
+                // registrations are removed above when the window changes, and AppKit drops them
+                // when the view is deallocated (macOS 10.11+).
+                unsafe {
+                    center.addObserver_selector_name_object(
+                        self,
+                        selector,
+                        Some(name),
+                        Some(&window),
+                    );
+                }
             }
             *self.ivars().observed.borrow_mut() = Some(window);
         }
