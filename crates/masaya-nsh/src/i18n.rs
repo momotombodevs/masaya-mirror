@@ -73,6 +73,7 @@ pub enum Key {
     MenuAlwaysOnTop,
     MenuShowClicks,
     MenuNavigationBar,
+    MenuAudio,
     MenuView,
     MenuFullScreen,
     MenuWindow,
@@ -80,11 +81,55 @@ pub enum Key {
     MenuClose,
     MenuBringAllToFront,
     MenuExitFullScreen,
+    ToolbarInstallApk,
+    ApkOnlyApk,
+    ApkNotFound,
+    ApkInstalling,
+    ApkInstalled,
+    ToolbarCapture,
+    MenuCapture,
+    CaptureNotReady,
+    CaptureFailed,
+    CaptureTitle,
+    Cancel,
+    Copy,
+    SaveEllipsis,
+    Copied,
+    SaveScreenshotTitle,
+    SaveCancelled,
+    ScreenshotSaved,
+    ToolbarRecord,
+    ToolbarStopRecording,
+    MenuRecord,
+    Recording,
+    RecordingLimit,
+    SaveRecordingTitle,
+    VideoSaved,
+    RecordingSaveFailed,
+    MakingGif,
+    GifSaved,
+    RecordingEmpty,
+    ConnectWifi,
+    WifiTitle,
+    WifiIntro,
+    WifiShowQr,
+    WifiQrLabel,
+    WifiStep1,
+    WifiStep2,
+    WifiWaiting,
+    WifiCancelled,
+    WifiQrFailed,
+    Disconnect,
+    ConnectionEmulator,
+    AdbMissingTitle,
+    AdbDownload,
+    AdbChoose,
+    AdbChooseTitle,
 }
 
 impl Key {
     /// Every key, for tests that walk the whole catalog.
-    pub const ALL: [Key; 66] = [
+    pub const ALL: [Key; 111] = [
         Key::DevicesTitle,
         Key::Loading,
         Key::EmptyTitle,
@@ -144,6 +189,7 @@ impl Key {
         Key::MenuAlwaysOnTop,
         Key::MenuShowClicks,
         Key::MenuNavigationBar,
+        Key::MenuAudio,
         Key::MenuView,
         Key::MenuFullScreen,
         Key::MenuWindow,
@@ -151,6 +197,50 @@ impl Key {
         Key::MenuClose,
         Key::MenuBringAllToFront,
         Key::MenuExitFullScreen,
+        Key::ToolbarInstallApk,
+        Key::ApkOnlyApk,
+        Key::ApkNotFound,
+        Key::ApkInstalling,
+        Key::ApkInstalled,
+        Key::ToolbarCapture,
+        Key::MenuCapture,
+        Key::CaptureNotReady,
+        Key::CaptureFailed,
+        Key::CaptureTitle,
+        Key::Cancel,
+        Key::Copy,
+        Key::SaveEllipsis,
+        Key::Copied,
+        Key::SaveScreenshotTitle,
+        Key::SaveCancelled,
+        Key::ScreenshotSaved,
+        Key::ToolbarRecord,
+        Key::ToolbarStopRecording,
+        Key::MenuRecord,
+        Key::Recording,
+        Key::RecordingLimit,
+        Key::SaveRecordingTitle,
+        Key::VideoSaved,
+        Key::RecordingSaveFailed,
+        Key::MakingGif,
+        Key::GifSaved,
+        Key::RecordingEmpty,
+        Key::ConnectWifi,
+        Key::WifiTitle,
+        Key::WifiIntro,
+        Key::WifiShowQr,
+        Key::WifiQrLabel,
+        Key::WifiStep1,
+        Key::WifiStep2,
+        Key::WifiWaiting,
+        Key::WifiCancelled,
+        Key::WifiQrFailed,
+        Key::Disconnect,
+        Key::ConnectionEmulator,
+        Key::AdbMissingTitle,
+        Key::AdbDownload,
+        Key::AdbChoose,
+        Key::AdbChooseTitle,
     ];
 }
 
@@ -165,15 +255,15 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         // devices.none
         (Key::EmptyTitle, Es) => "Sin dispositivos",
         (Key::EmptyTitle, En) => "No devices",
-        (Key::EmptyHint, Es) => "Conecta un Android por USB y activa la depuración USB",
-        (Key::EmptyHint, En) => "Connect an Android phone over USB and turn on USB debugging",
+        (Key::EmptyHint, Es) => "Conecta un teléfono por USB o por Wi-Fi.",
+        (Key::EmptyHint, En) => "Connect a phone over USB or Wi-Fi.",
         (Key::Refresh, Es) => "Actualizar",
         (Key::Refresh, En) => "Refresh",
         (Key::AdbNotFound, Es) => {
-            "No encontramos adb. Instálalo con `brew install android-platform-tools` y pulsa Reintentar."
+            "Masaya usa adb (Android platform-tools) para hablar con el teléfono. Instálalo con `brew install android-platform-tools` o descárgalo, o elige el que ya tienes, y pulsa Reintentar."
         }
         (Key::AdbNotFound, En) => {
-            "adb not found. Install it with `brew install android-platform-tools` and press Try again."
+            "Masaya uses adb (Android platform-tools) to talk to your phone. Install it with `brew install android-platform-tools` or download it, or pick the one you already have, and press Try again."
         }
         // devices.loadFailed
         (Key::ListFailed, Es) => "No se pudo cargar la lista de dispositivos.",
@@ -300,6 +390,8 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         (Key::MenuShowClicks, En) => "Show Clicks",
         (Key::MenuNavigationBar, Es) => "Barra de navegación",
         (Key::MenuNavigationBar, En) => "Navigation Bar",
+        (Key::MenuAudio, Es) => "Audio del dispositivo",
+        (Key::MenuAudio, En) => "Device Audio",
         (Key::MenuView, Es) => "Ver",
         (Key::MenuView, En) => "View",
         (Key::MenuFullScreen, Es) => "Entrar en pantalla completa",
@@ -315,12 +407,116 @@ pub fn text(key: Key, locale: Locale) -> &'static str {
         // The View item while the key window is in full screen.
         (Key::MenuExitFullScreen, Es) => "Salir de pantalla completa",
         (Key::MenuExitFullScreen, En) => "Exit Full Screen",
+        (Key::ToolbarInstallApk, Es) => "Instalar APK",
+        (Key::ToolbarInstallApk, En) => "Install APK",
+        (Key::ApkOnlyApk, Es) => "Solo se pueden instalar archivos .apk.",
+        (Key::ApkOnlyApk, En) => "Only .apk files can be installed.",
+        (Key::ApkNotFound, Es) => "No se encontró el archivo.",
+        (Key::ApkNotFound, En) => "File not found.",
+        (Key::ApkInstalling, Es) => "Instalando…",
+        (Key::ApkInstalling, En) => "Installing…",
+        (Key::ApkInstalled, Es) => "APK instalado",
+        (Key::ApkInstalled, En) => "APK installed",
+        (Key::ToolbarCapture, Es) => "Capturar pantalla",
+        (Key::ToolbarCapture, En) => "Take screenshot",
+        (Key::MenuCapture, Es) => "Capturar pantalla",
+        (Key::MenuCapture, En) => "Take Screenshot",
+        (Key::CaptureNotReady, Es) => "Aún no hay imagen",
+        (Key::CaptureNotReady, En) => "No image yet",
+        (Key::CaptureFailed, Es) => "No se pudo tomar la captura",
+        (Key::CaptureFailed, En) => "Could not take the screenshot",
+        (Key::CaptureTitle, Es) => "Captura",
+        (Key::CaptureTitle, En) => "Screenshot",
+        (Key::Cancel, Es) => "Cancelar",
+        (Key::Cancel, En) => "Cancel",
+        (Key::Copy, Es) => "Copiar",
+        (Key::Copy, En) => "Copy",
+        (Key::SaveEllipsis, Es) => "Guardar…",
+        (Key::SaveEllipsis, En) => "Save…",
+        (Key::Copied, Es) => "Copiado al portapapeles",
+        (Key::Copied, En) => "Copied to clipboard",
+        (Key::SaveScreenshotTitle, Es) => "Guardar captura",
+        (Key::SaveScreenshotTitle, En) => "Save screenshot",
+        (Key::SaveCancelled, Es) => "Guardado cancelado",
+        (Key::SaveCancelled, En) => "Save cancelled",
+        (Key::ScreenshotSaved, Es) => "Captura guardada",
+        (Key::ScreenshotSaved, En) => "Screenshot saved",
+        (Key::ToolbarRecord, Es) => "Grabar",
+        (Key::ToolbarRecord, En) => "Record",
+        (Key::ToolbarStopRecording, Es) => "Detener grabación",
+        (Key::ToolbarStopRecording, En) => "Stop recording",
+        (Key::MenuRecord, Es) => "Grabar",
+        (Key::MenuRecord, En) => "Record",
+        (Key::Recording, Es) => "Grabando",
+        (Key::Recording, En) => "Recording",
+        (Key::RecordingLimit, Es) => "Límite de grabación alcanzado",
+        (Key::RecordingLimit, En) => "Recording limit reached",
+        (Key::SaveRecordingTitle, Es) => "Guardar grabación",
+        (Key::SaveRecordingTitle, En) => "Save recording",
+        (Key::VideoSaved, Es) => "Video guardado",
+        (Key::VideoSaved, En) => "Video saved",
+        (Key::RecordingSaveFailed, Es) => "No se pudo guardar la grabación",
+        (Key::RecordingSaveFailed, En) => "Could not save the recording",
+        (Key::MakingGif, Es) => "Creando GIF…",
+        (Key::MakingGif, En) => "Making GIF…",
+        (Key::GifSaved, Es) => "GIF guardado",
+        (Key::GifSaved, En) => "GIF saved",
+        (Key::RecordingEmpty, Es) => "No se grabó nada",
+        (Key::RecordingEmpty, En) => "Nothing was recorded",
+        (Key::ConnectWifi, Es) => "Conectar por Wi-Fi…",
+        (Key::ConnectWifi, En) => "Connect over Wi-Fi…",
+        (Key::WifiTitle, Es) => "Conectar por Wi-Fi",
+        (Key::WifiTitle, En) => "Connect over Wi-Fi",
+        (Key::WifiIntro, Es) => {
+            "Vincula el teléfono escaneando un código QR. El teléfono y este equipo deben estar en la misma red Wi-Fi."
+        }
+        (Key::WifiIntro, En) => {
+            "Pair the phone by scanning a QR code. The phone and this computer must be on the same Wi-Fi network."
+        }
+        (Key::WifiShowQr, Es) => "Mostrar código QR",
+        (Key::WifiShowQr, En) => "Show QR code",
+        (Key::WifiQrLabel, Es) => "Código QR para vincular el teléfono",
+        (Key::WifiQrLabel, En) => "QR code to pair the phone",
+        (Key::WifiStep1, Es) => {
+            "1. En el teléfono, abre «Opciones de desarrollador» → «Depuración inalámbrica»."
+        }
+        (Key::WifiStep1, En) => "1. On the phone, open Developer options → Wireless debugging.",
+        (Key::WifiStep2, Es) => {
+            "2. Toca «Vincular dispositivo con código QR» y escanea este código."
+        }
+        (Key::WifiStep2, En) => "2. Tap \"Pair device with QR code\" and scan this code.",
+        (Key::WifiWaiting, Es) => "Esperando al teléfono…",
+        (Key::WifiWaiting, En) => "Waiting for the phone…",
+        (Key::WifiCancelled, Es) => "Vinculación cancelada.",
+        (Key::WifiCancelled, En) => "Pairing cancelled.",
+        (Key::WifiQrFailed, Es) => "No se pudo crear el código QR.",
+        (Key::WifiQrFailed, En) => "Could not make the QR code.",
+        (Key::Disconnect, Es) => "Desconectar",
+        (Key::Disconnect, En) => "Disconnect",
+        (Key::ConnectionEmulator, Es) => "Emulador",
+        (Key::ConnectionEmulator, En) => "Emulator",
+        (Key::AdbMissingTitle, Es) => "Falta adb",
+        (Key::AdbMissingTitle, En) => "adb not found",
+        (Key::AdbDownload, Es) => "Descargar platform-tools",
+        (Key::AdbDownload, En) => "Download platform-tools",
+        (Key::AdbChoose, Es) => "Elegir adb…",
+        (Key::AdbChoose, En) => "Choose adb…",
+        (Key::AdbChooseTitle, Es) => "Elegir adb",
+        (Key::AdbChooseTitle, En) => "Choose adb",
     }
 }
 
 /// The text of `key` in the app's language.
 pub fn t(key: Key) -> &'static str {
     text(key, locale())
+}
+
+/// The label of the button that disconnects the Wi-Fi phone `name`.
+pub fn disconnect_label(name: &str, locale: Locale) -> String {
+    match locale {
+        Locale::Es => format!("Desconectar {name}"),
+        Locale::En => format!("Disconnect {name}"),
+    }
 }
 
 /// The screen reader's label of the video.
@@ -574,14 +770,59 @@ mod tests {
             Key::MenuRecents => Key::MenuAlwaysOnTop,
             Key::MenuAlwaysOnTop => Key::MenuShowClicks,
             Key::MenuShowClicks => Key::MenuNavigationBar,
-            Key::MenuNavigationBar => Key::MenuView,
+            Key::MenuNavigationBar => Key::MenuAudio,
+            Key::MenuAudio => Key::MenuView,
             Key::MenuView => Key::MenuFullScreen,
             Key::MenuFullScreen => Key::MenuWindow,
             Key::MenuWindow => Key::MenuMinimize,
             Key::MenuMinimize => Key::MenuClose,
             Key::MenuClose => Key::MenuBringAllToFront,
             Key::MenuBringAllToFront => Key::MenuExitFullScreen,
-            Key::MenuExitFullScreen => return None,
+            Key::MenuExitFullScreen => Key::ToolbarInstallApk,
+            Key::ToolbarInstallApk => Key::ApkOnlyApk,
+            Key::ApkOnlyApk => Key::ApkNotFound,
+            Key::ApkNotFound => Key::ApkInstalling,
+            Key::ApkInstalling => Key::ApkInstalled,
+            Key::ApkInstalled => Key::ToolbarCapture,
+            Key::ToolbarCapture => Key::MenuCapture,
+            Key::MenuCapture => Key::CaptureNotReady,
+            Key::CaptureNotReady => Key::CaptureFailed,
+            Key::CaptureFailed => Key::CaptureTitle,
+            Key::CaptureTitle => Key::Cancel,
+            Key::Cancel => Key::Copy,
+            Key::Copy => Key::SaveEllipsis,
+            Key::SaveEllipsis => Key::Copied,
+            Key::Copied => Key::SaveScreenshotTitle,
+            Key::SaveScreenshotTitle => Key::SaveCancelled,
+            Key::SaveCancelled => Key::ScreenshotSaved,
+            Key::ScreenshotSaved => Key::ToolbarRecord,
+            Key::ToolbarRecord => Key::ToolbarStopRecording,
+            Key::ToolbarStopRecording => Key::MenuRecord,
+            Key::MenuRecord => Key::Recording,
+            Key::Recording => Key::RecordingLimit,
+            Key::RecordingLimit => Key::SaveRecordingTitle,
+            Key::SaveRecordingTitle => Key::VideoSaved,
+            Key::VideoSaved => Key::RecordingSaveFailed,
+            Key::RecordingSaveFailed => Key::MakingGif,
+            Key::MakingGif => Key::GifSaved,
+            Key::GifSaved => Key::RecordingEmpty,
+            Key::RecordingEmpty => Key::ConnectWifi,
+            Key::ConnectWifi => Key::WifiTitle,
+            Key::WifiTitle => Key::WifiIntro,
+            Key::WifiIntro => Key::WifiShowQr,
+            Key::WifiShowQr => Key::WifiQrLabel,
+            Key::WifiQrLabel => Key::WifiStep1,
+            Key::WifiStep1 => Key::WifiStep2,
+            Key::WifiStep2 => Key::WifiWaiting,
+            Key::WifiWaiting => Key::WifiCancelled,
+            Key::WifiCancelled => Key::WifiQrFailed,
+            Key::WifiQrFailed => Key::Disconnect,
+            Key::Disconnect => Key::ConnectionEmulator,
+            Key::ConnectionEmulator => Key::AdbMissingTitle,
+            Key::AdbMissingTitle => Key::AdbDownload,
+            Key::AdbDownload => Key::AdbChoose,
+            Key::AdbChoose => Key::AdbChooseTitle,
+            Key::AdbChooseTitle => return None,
         })
     }
 
@@ -689,6 +930,14 @@ mod tests {
         assert_eq!(mirror_label("Pixel 8", Locale::En), "Pixel 8 screen");
         assert_eq!(open_label("Pixel 8", Locale::Es), "Abrir Pixel 8");
         assert_eq!(open_label("Pixel 8", Locale::En), "Open Pixel 8");
+        assert_eq!(
+            disconnect_label("Pixel 8", Locale::Es),
+            "Desconectar Pixel 8"
+        );
+        assert_eq!(
+            disconnect_label("Pixel 8", Locale::En),
+            "Disconnect Pixel 8"
+        );
         assert_eq!(devices_announcement(1, Locale::Es), "1 dispositivo");
         assert_eq!(devices_announcement(3, Locale::Es), "3 dispositivos");
         assert_eq!(devices_announcement(1, Locale::En), "1 device");

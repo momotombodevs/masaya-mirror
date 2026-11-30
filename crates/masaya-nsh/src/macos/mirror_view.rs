@@ -3,11 +3,11 @@
 //! it arrives. The layer keeps the video's aspect ratio (`resizeAspect`), the same letterbox
 //! `input::mapping` maps through.
 //!
-//! Props: `session` (the key the screen registered the session under). Events: `attached`
-//! (`{ session }`), once the view takes that session's frames.
+//! Props: `session` (the key the screen registered the session under), `inputEnabled` (off
+//! while a dialog covers the video). Events: `attached` (`{ session }`), once the view takes
+//! that session's frames; `fileDropped` (`{ path }`), the first file dropped on the video.
 
 use std::ffi::c_void;
-use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -29,32 +29,15 @@ use objc2_core_foundation::{
     CFArray, CFDictionary, CFMutableDictionary, CFRetained, kCFBooleanTrue,
 };
 use objc2_core_media::{
-    CMBlockBuffer, CMFormatDescription, CMSampleBuffer,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionGetDimensions,
-    kCMBlockBufferAssureMemoryNowFlag, kCMSampleAttachmentKey_DisplayImmediately,
+    CMFormatDescription, CMSampleBuffer, CMVideoFormatDescriptionGetDimensions,
+    kCMSampleAttachmentKey_DisplayImmediately,
 };
 use serde_json::{Value, json};
-use thiserror::Error;
 
+use super::sample::{SampleError, Timing, format_description, sample_buffer};
 use crate::metrics;
-use crate::mirror::h264::{self, H264Error, ParameterSets};
+use crate::mirror::h264;
 use crate::mirror::sink::{self, FrameSink};
-
-#[derive(Debug, Error)]
-enum DecodeError {
-    #[error(transparent)]
-    H264(#[from] H264Error),
-    #[error("{call} failed with status {status}")]
-    CoreMedia { call: &'static str, status: i32 },
-}
-
-fn check(call: &'static str, status: i32) -> Result<(), DecodeError> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(DecodeError::CoreMedia { call, status })
-    }
-}
 
 /// The layer's renderer, used from the pump's thread.
 ///
@@ -207,7 +190,7 @@ impl FrameSink for LayerSink {
         }
     }
 
-    fn frame(&self, data: &[u8], keyframe: bool) {
+    fn frame(&self, data: &[u8], keyframe: bool, _pts: u64) {
         let mut decoder = self.decoder();
         if decoder.waiting_for_keyframe && !keyframe {
             decoder.stats.dropped += 1;
@@ -219,11 +202,12 @@ impl FrameSink for LayerSink {
         };
         let mut avcc = std::mem::take(&mut decoder.avcc);
         let result = h264::to_avcc(data, &mut avcc)
-            .map_err(DecodeError::from)
-            .and_then(|()| sample_buffer(&avcc, &format));
+            .map_err(SampleError::from)
+            .and_then(|()| sample_buffer(&avcc, &format, Timing::Immediate));
         decoder.avcc = avcc;
         match result {
-            Ok((sample, marked)) => {
+            Ok(sample) => {
+                let marked = display_immediately(&sample);
                 if !marked {
                     decoder.stats.unmarked += 1;
                     if worth_logging(decoder.stats.unmarked) {
@@ -269,105 +253,6 @@ impl FrameSink for LayerSink {
             }
         }
     }
-}
-
-/// The format description of an H.264 stream, from its SPS and PPS.
-fn format_description(config: &[u8]) -> Result<CFRetained<CMFormatDescription>, DecodeError> {
-    let sets = ParameterSets::from_config(config)?;
-    let pointers = [NonNull::from(&sets.sps[0]), NonNull::from(&sets.pps[0])];
-    let sizes = [sets.sps.len(), sets.pps.len()];
-    let mut out: *const CMFormatDescription = ptr::null();
-    // SAFETY: two parameter sets, both non-empty (`from_config` checks), outliving the call;
-    // `out` is written on success.
-    let status = unsafe {
-        CMVideoFormatDescriptionCreateFromH264ParameterSets(
-            None,
-            pointers.len(),
-            NonNull::from(&pointers[0]),
-            NonNull::from(&sizes[0]),
-            4,
-            NonNull::from(&mut out),
-        )
-    };
-    check(
-        "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    )?;
-    let out = NonNull::new(out.cast_mut()).ok_or(DecodeError::CoreMedia {
-        call: "CMVideoFormatDescriptionCreateFromH264ParameterSets",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference it returned.
-    Ok(unsafe { CFRetained::from_raw(out) })
-}
-
-/// One AVCC frame as a sample buffer the layer shows as soon as it is decoded.
-/// One AVCC frame as a sample buffer, and whether it could be marked to show at once.
-fn sample_buffer(
-    avcc: &[u8],
-    format: &CMFormatDescription,
-) -> Result<(CFRetained<CMSampleBuffer>, bool), DecodeError> {
-    // The block buffer allocates and owns a copy, so `avcc` can be reused at once.
-    let mut block: *mut CMBlockBuffer = ptr::null_mut();
-    // SAFETY: no memory block given, so CoreMedia allocates `avcc.len()` bytes; `block` is
-    // written on success.
-    let status = unsafe {
-        CMBlockBuffer::create_with_memory_block(
-            None,
-            ptr::null_mut(),
-            avcc.len(),
-            None,
-            ptr::null(),
-            0,
-            avcc.len(),
-            kCMBlockBufferAssureMemoryNowFlag,
-            NonNull::from(&mut block),
-        )
-    };
-    check("CMBlockBufferCreateWithMemoryBlock", status)?;
-    let block = NonNull::new(block).ok_or(DecodeError::CoreMedia {
-        call: "CMBlockBufferCreateWithMemoryBlock",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    let block = unsafe { CFRetained::from_raw(block) };
-    // SAFETY: the block holds exactly `avcc.len()` bytes; `avcc` is non-empty (`to_avcc` checks).
-    let status = unsafe {
-        CMBlockBuffer::replace_data_bytes(
-            NonNull::from(&avcc[0]).cast::<c_void>(),
-            &block,
-            0,
-            avcc.len(),
-        )
-    };
-    check("CMBlockBufferReplaceDataBytes", status)?;
-
-    let size = avcc.len();
-    let mut sample: *mut CMSampleBuffer = ptr::null_mut();
-    // SAFETY: one sample of `size` bytes with no timing (it is shown immediately, below);
-    // `sample` is written on success.
-    let status = unsafe {
-        CMSampleBuffer::create_ready(
-            None,
-            Some(&block),
-            Some(format),
-            1,
-            0,
-            ptr::null(),
-            1,
-            &size,
-            NonNull::from(&mut sample),
-        )
-    };
-    check("CMSampleBufferCreateReady", status)?;
-    let sample = NonNull::new(sample).ok_or(DecodeError::CoreMedia {
-        call: "CMSampleBufferCreateReady",
-        status,
-    })?;
-    // SAFETY: a "Create" function: we own the reference.
-    let sample = unsafe { CFRetained::from_raw(sample) };
-    let marked = display_immediately(&sample);
-    Ok((sample, marked))
 }
 
 /// Marks the sample to be shown as soon as it is decoded: the phone's own timing would add
@@ -472,10 +357,10 @@ impl Drop for PresentProbe {
 /// windows are covered: after about 40 s behind other windows the control writer woke up only
 /// every ~100 ms, input reached the phone in bursts and it drew at ~50 fps instead of ~118.
 /// Chromium does the same for Electron.
-struct NoNap(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+pub(super) struct NoNap(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
 impl NoNap {
-    fn begin() -> Self {
+    pub(super) fn begin() -> Self {
         let info = NSProcessInfo::processInfo();
         Self(info.beginActivityWithOptions_reason(
             NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
@@ -531,6 +416,12 @@ impl MirrorView {
         }
         let view = MirrorNSView::new(mtm, sink.video_size());
         {
+            let context = context.clone();
+            view.on_file_dropped(move |path| {
+                context.emit("fileDropped", json!({ "path": path.to_string_lossy() }));
+            });
+        }
+        {
             // The listener runs on the pump's thread: the window is resized on the main one,
             // if the view is still in it.
             let weak = Arc::new(MainThreadBound::new(Weak::from_retained(&view), mtm));
@@ -564,7 +455,7 @@ impl MirrorView {
     }
 
     fn detach(&mut self) {
-        self.view.set_input(None);
+        self.view.set_input(None, None);
         if let Some(old) = self.session.take() {
             sink::registry().detach(&old, &self.sink);
         }
@@ -581,6 +472,10 @@ impl NativeComponent for MirrorView {
         match name {
             "showClicks" => return self.view.set_show_clicks(on()),
             "reduceMotion" => return self.view.set_reduce_motion(on()),
+            "inputEnabled" => {
+                let enabled = value.and_then(Value::as_bool).unwrap_or(true);
+                return self.view.set_input_enabled(enabled);
+            }
             "session" => {}
             _ => return,
         }
@@ -591,7 +486,10 @@ impl NativeComponent for MirrorView {
         self.detach();
         if let Some(key) = session {
             sink::registry().attach(&key, self.sink.clone());
-            self.view.set_input(sink::registry().input(&key));
+            self.view.set_input(
+                sink::registry().input(&key),
+                sink::registry().clipboard(&key),
+            );
             self.context.emit("attached", json!({ "session": key }));
             self.session = Some(key);
         }
@@ -643,7 +541,8 @@ mod tests {
     #[test]
     fn frames_wait_for_a_configuration_and_then_a_keyframe() {
         let sink = sink();
-        sink.frame(&annexb(&[IDR]), true); // no configuration yet
+        let keyframe_before_any_configuration = annexb(&[IDR]);
+        sink.frame(&keyframe_before_any_configuration, true, 0);
         assert_eq!(sink.stats().dropped, 1);
 
         sink.configure(&annexb(&[SPS, PPS]));
@@ -653,11 +552,12 @@ mod tests {
             (64, 64)
         );
 
-        sink.frame(&annexb(&[DELTA]), false); // before the keyframe: undecodable
+        let delta_before_the_keyframe = annexb(&[DELTA]);
+        sink.frame(&delta_before_the_keyframe, false, 0);
         assert_eq!(sink.stats().dropped, 2);
         assert_eq!(sink.stats().enqueued, 0);
 
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 1);
     }
 
@@ -665,15 +565,15 @@ mod tests {
     fn a_new_configuration_waits_for_the_next_keyframe_again() {
         let sink = sink();
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 1);
 
         // The phone rotated: a new configuration, then deltas until its keyframe.
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&annexb(&[DELTA]), false);
+        sink.frame(&annexb(&[DELTA]), false, 0);
         assert_eq!(sink.stats().enqueued, 1);
         assert_eq!(sink.stats().dropped, 1);
-        sink.frame(&annexb(&[IDR]), true);
+        sink.frame(&annexb(&[IDR]), true, 0);
         assert_eq!(sink.stats().enqueued, 2);
         assert_eq!(sink.stats().configurations, 2);
     }
@@ -693,10 +593,12 @@ mod tests {
     #[test]
     fn a_bad_configuration_or_frame_is_counted_not_fatal() {
         let sink = sink();
-        sink.configure(&annexb(&[PPS])); // no SPS
+        let pps_without_sps = annexb(&[PPS]);
+        sink.configure(&pps_without_sps);
         assert_eq!(sink.stats().configurations, 0);
         sink.configure(&annexb(&[SPS, PPS]));
-        sink.frame(&[0x65, 1, 2], true); // no start code
+        let without_a_start_code = [0x65, 1, 2];
+        sink.frame(&without_a_start_code, true, 0);
         assert_eq!(sink.stats().invalid, 1);
         assert!(worth_logging(1) && worth_logging(2) && !worth_logging(3) && worth_logging(64));
     }

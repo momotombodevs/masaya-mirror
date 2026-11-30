@@ -61,7 +61,7 @@ pub fn socket_name(scid: u32) -> String {
 /// connection to say it is really listening.
 pub fn server_args(scid: u32, options: &MirrorOptions) -> Vec<String> {
     let flag = |value: bool| if value { "true" } else { "false" };
-    vec![
+    let mut args = vec![
         format!("scid={scid:x}"),
         "log_level=info".to_owned(),
         "video=true".to_owned(),
@@ -76,7 +76,12 @@ pub fn server_args(scid: u32, options: &MirrorOptions) -> Vec<String> {
         "send_frame_meta=true".to_owned(),
         "send_codec_meta=true".to_owned(),
         format!("clipboard_autosync={}", flag(options.clipboard_sync)),
-    ]
+    ];
+    if options.audio_enabled {
+        // Uncompressed: no encoder or decoder delay, and nothing to decode on the computer.
+        args.push("audio_codec=raw".to_owned());
+    }
+    args
 }
 
 /// The shell command that starts the server, as the official client does: `CLASSPATH` in the
@@ -111,6 +116,7 @@ mod tests {
     #[test]
     fn launch_command_carries_the_version_and_every_option() {
         let command = launch_command(0xabcd, &MirrorOptions::default());
+        assert!(!command.contains("audio_codec"));
         assert!(command.starts_with(
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server 3.3.3 "
         ));
@@ -147,6 +153,7 @@ mod tests {
         let args = server_args(1, &options);
         assert!(args.contains(&"video_codec=h265".to_owned()));
         assert!(args.contains(&"audio=true".to_owned()));
+        assert!(args.contains(&"audio_codec=raw".to_owned()));
         assert!(args.contains(&"clipboard_autosync=false".to_owned()));
         assert!(args.contains(&"max_size=1280".to_owned()));
         assert!(args.contains(&"video_bit_rate=8000000".to_owned()));

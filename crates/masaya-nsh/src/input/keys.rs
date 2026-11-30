@@ -173,6 +173,16 @@ pub fn resolve(mac_key_code: u16, characters: &str, modifiers: Modifiers) -> Opt
     })
 }
 
+/// ⌘V alone, which the mirror takes before the menu: AppKit hands a ⌘ key to the menu bar
+/// first, and Edit > Paste has nothing to paste into on the video, so the key would die there.
+pub fn is_command_paste(unmodified: &str, flags: u64) -> bool {
+    let modifiers = Modifiers::from_flags(flags);
+    modifiers.command
+        && !modifiers.control
+        && !modifiers.option
+        && unmodified.eq_ignore_ascii_case("v")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +303,15 @@ mod tests {
             ..NONE
         };
         assert_eq!(resolve(0x7A, "\u{F704}", command), None);
+    }
+
+    #[test]
+    fn only_command_v_is_taken_before_the_menu() {
+        assert!(is_command_paste("v", NS_COMMAND));
+        assert!(is_command_paste("V", NS_COMMAND | NS_SHIFT));
+        assert!(!is_command_paste("v", 0));
+        assert!(!is_command_paste("v", NS_CONTROL));
+        assert!(!is_command_paste("v", NS_COMMAND | NS_OPTION));
+        assert!(!is_command_paste("c", NS_COMMAND));
     }
 }

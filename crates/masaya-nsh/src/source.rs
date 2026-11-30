@@ -2,10 +2,12 @@
 //! drive every state with a fake and the app uses adb and scrcpy.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use masaya_core::adb::pairing::{PairingCode, PairingTiming, pair_by_qr};
 use masaya_core::adb::{AdbCli, AdbServer, AndroidDevice};
 use masaya_core::scrcpy::{MirrorOptions, ScrcpySession, StartConfig, VideoCodec};
 use masaya_core::{AdbError, ErrorCode, Locale, Msg};
@@ -54,6 +56,19 @@ pub type MirrorResult = Result<ScrcpySession, String>;
 /// The future of a mirror start. `Send`: it runs off the engine thread.
 pub type MirrorFuture = Pin<Box<dyn Future<Output = MirrorResult> + Send>>;
 
+/// The future of an APK install: `Err` holds the text to show the user. `Send`: it runs off the
+/// engine thread.
+pub type InstallFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+/// What adb said, for the user, or why it failed.
+pub type MessageResult = Result<String, String>;
+
+/// The future of a network command (pair, disconnect). `Send`: it runs off the engine thread.
+pub type MessageFuture = Pin<Box<dyn Future<Output = MessageResult> + Send>>;
+
+/// The future of a check, `Err` with the text to show.
+pub type CheckFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
 pub trait DeviceSource: Send + Sync + 'static {
     /// Lists the phones. `start_server` is true on the first load and on a retry, when adb may
     /// not be running yet; the 2 s refreshes skip it.
@@ -62,16 +77,27 @@ pub trait DeviceSource: Send + Sync + 'static {
     /// Starts mirroring the phone `serial`: pushes and starts the scrcpy server, connects video
     /// and control.
     fn start_mirror(self: Arc<Self>, serial: String) -> MirrorFuture;
+
+    /// Installs (or reinstalls) the APK at `path` on the phone `serial`. `path` passed
+    /// [`crate::apk::check`].
+    fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture;
+
+    /// Waits for the phone that scans the QR of `code`, pairs with it and connects to it.
+    /// Dropping the future cancels the pairing.
+    fn pair_by_qr(self: Arc<Self>, code: PairingCode) -> MessageFuture;
+
+    /// Disconnects the Wi-Fi phone `id`.
+    fn disconnect(self: Arc<Self>, id: String) -> MessageFuture;
+
+    /// Uses the adb at `path` from now on, once it proves to be adb, and remembers it.
+    fn use_adb(self: Arc<Self>, path: PathBuf) -> CheckFuture;
 }
 
-/// What the app asks scrcpy for: the saved size and bit rate, as H.264 video only. The decoder
-/// only takes H.264 until H.265 lands (F4), so a saved `h265` is ignored here but kept on disk;
-/// audio and clipboard sync are not there yet either.
+/// What the app asks scrcpy for: the saved settings, with H.264 video, the only codec the decoder
+/// takes (a saved `h265` stays on disk).
 fn mirror_options(settings: &Settings) -> MirrorOptions {
     MirrorOptions {
         video_codec: VideoCodec::H264,
-        audio_enabled: false,
-        clipboard_sync: false,
         ..settings.mirror_options()
     }
 }
@@ -88,11 +114,11 @@ impl AdbSource {
         Self::with_settings(locale, SettingsHub::global().clone())
     }
 
+    /// With the adb the user picked, if they did.
     pub fn with_settings(locale: Locale, settings: SettingsHub) -> Self {
-        Self {
-            adb: AdbCli::new(locale),
-            settings,
-        }
+        let adb = AdbCli::new(locale);
+        adb.set_custom_path(settings.with_settings(|s| s.adb_path.clone().map(PathBuf::from)));
+        Self { adb, settings }
     }
 }
 
@@ -136,11 +162,76 @@ impl DeviceSource for AdbSource {
             .map_err(|error| error.user_message(locale))
         })
     }
+
+    fn install_apk(self: Arc<Self>, serial: String, path: PathBuf) -> InstallFuture {
+        Box::pin(async move {
+            let locale = self.adb.locale();
+            self.adb
+                .install_apk(&serial, &path)
+                .await
+                .map_err(|error| error.user_message(locale))
+        })
+    }
+
+    fn pair_by_qr(self: Arc<Self>, code: PairingCode) -> MessageFuture {
+        Box::pin(async move {
+            let locale = self.adb.locale();
+            pair_by_qr(&self.adb, &code, PairingTiming::default(), locale)
+                .await
+                .map(|paired| paired.message().to_owned())
+                .map_err(|error| error.user_message(locale))
+        })
+    }
+
+    fn disconnect(self: Arc<Self>, id: String) -> MessageFuture {
+        Box::pin(async move {
+            let locale = self.adb.locale();
+            self.adb
+                .disconnect(&id)
+                .await
+                .map_err(|error| error.user_message(locale))
+        })
+    }
+
+    fn use_adb(self: Arc<Self>, path: PathBuf) -> CheckFuture {
+        Box::pin(async move {
+            if !AdbCli::verify_executable(&path).await {
+                return Err(Msg::NotAdb.text(self.adb.locale()));
+            }
+            self.adb.set_custom_path(Some(path.clone()));
+            self.settings.update(|settings| {
+                settings.adb_path = Some(path.to_string_lossy().into_owned());
+            });
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_adb_the_user_picked_is_the_one_that_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("masaya-source-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let adb = dir.join("adb");
+        std::fs::write(&adb, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = SettingsHub::in_memory(Settings {
+            adb_path: Some(adb.to_string_lossy().into_owned()),
+            ..Settings::default()
+        });
+        let source = AdbSource::with_settings(Locale::Es, settings);
+        let found = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(source.adb.executable_path());
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(found, Some(adb));
+    }
 
     #[test]
     fn a_missing_adb_keeps_its_code() {
@@ -152,20 +243,20 @@ mod tests {
     }
 
     #[test]
-    fn the_mirror_uses_the_saved_size_and_bit_rate_as_h264_only() {
+    fn the_mirror_requests_h264_only() {
         let mut settings = Settings::default();
         settings.mirror.max_size = 1280;
         settings.mirror.video_bit_rate = 8_000_000;
         settings.mirror.video_codec = VideoCodec::H265;
         settings.audio = true;
-        settings.clipboard_sync = true;
+        settings.clipboard_sync = false;
         assert_eq!(
             mirror_options(&settings),
             MirrorOptions {
                 max_size: 1280,
                 video_bit_rate: 8_000_000,
                 video_codec: VideoCodec::H264,
-                audio_enabled: false,
+                audio_enabled: true,
                 clipboard_sync: false,
             }
         );
@@ -174,12 +265,12 @@ mod tests {
     }
 
     #[test]
-    fn defaults_ask_for_what_the_spike_asked_for() {
+    fn defaults_sync_the_clipboard_without_audio() {
         assert_eq!(
             mirror_options(&Settings::default()),
             MirrorOptions {
                 audio_enabled: false,
-                clipboard_sync: false,
+                clipboard_sync: true,
                 ..MirrorOptions::default()
             }
         );

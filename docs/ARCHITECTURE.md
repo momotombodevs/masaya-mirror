@@ -50,6 +50,27 @@ qué hacer si no se pueden abrir.
 `masaya_core::adb::path` busca `adb` en `ADB_PATH`, el SDK de Android (`ANDROID_HOME`, `ANDROID_SDK_ROOT`),
 las rutas habituales y el `PATH`.
 
+### Conectar por Wi-Fi
+
+`Dispositivo › Conectar por Wi-Fi…` (`⇧⌘W`) o el botón de la lista abren el panel de `screens/wifi.rs`
+sobre la lista. Al pulsar «Mostrar código QR»:
+
+1. `masaya_core::adb::pairing::PairingCode` crea un nombre `masaya-xxxxxx` y una contraseña de 12
+   caracteres con `arc4random_uniform`. La contraseña es el código de vinculación y nunca se escribe
+   en el log.
+2. `macos::qr` pide el QR de `WIFI:T:ADB;S:<nombre>;P:<contraseña>;;` a `CIQRCodeGenerator` de Core
+   Image y `qr::QrModules` lo dibuja como SVG, negro sobre blanco con cualquier tema.
+3. `pairing::pair_by_qr` comprueba `adb mdns check` y consulta `adb mdns services` cada 1,5 s,
+   hasta 120 s, buscando el servicio de vinculación con ese nombre. Luego ejecuta `adb pair`, espera
+   hasta 15 s el servicio de conexión del mismo host y ejecuta `adb connect`. Si el teléfono no lo
+   anuncia a tiempo, la vinculación queda hecha y el teléfono aparece solo en la lista.
+
+Cancelar o cerrar el panel aborta la tarea. Las filas con id `host:puerto` muestran «Wi-Fi» y un botón
+Desconectar (`adb disconnect`, que el core solo acepta para esos ids).
+
+Si falta adb, la lista ofrece descargar platform-tools, elegir un adb (se comprueba con `adb version`
+y se guarda en `adbPath` de `settings.json`) o reintentar. `AdbSource` usa ese adb al arrancar.
+
 ### Abrir un espejo
 
 1. `screens/mirror.rs` arranca la sesión: `masaya_core::scrcpy::session` sube `scrcpy-server.jar`
@@ -59,6 +80,17 @@ las rutas habituales y el `PATH`.
    de la sesión. Guarda la última configuración del códec, así una vista que llega tarde puede decodificar.
 3. La vista nativa `masaya.mirror` (`macos/mirror_view.rs`) registra su `FrameSink`; `mirror::h264` convierte
    Annex-B en AVCC y la capa lo decodifica y lo dibuja en cuanto llega, manteniendo la proporción.
+
+### Audio
+
+Con el ajuste `audio` activo, scrcpy envía PCM sin comprimir (`audio_codec=raw`: 48 kHz, 16 bits,
+estéreo): no hay retardo de codificador ni nada que decodificar, a cambio de ~1,5 Mbit/s junto a los 16 del
+video. Si el teléfono no puede dar audio (Android 10 o anterior, o falla la captura), el espejo sigue sin él.
+`mirror::audio::pump` lee los paquetes en un worker de tokio y `macos::audio_player` los reproduce en un hilo
+propio con `AVSampleBufferAudioRenderer` y `AVSampleBufferRenderSynchronizer`. `mirror::audio::Timeline` pone
+cada paquete justo detrás del anterior, unos 40 ms por delante del reloj (más si la red se atasca, y vuelve a bajar cuando se estabiliza), y descarta
+lo encolado si pasa de 250 ms. Los errores de audio se registran y nunca detienen el video; el audio se
+detiene con la sesión.
 
 Un paquete malformado del teléfono es un error, nunca un panic. Aun así, `release` usa `panic = "unwind"` para
 que un panic en una tarea no cierre la app.

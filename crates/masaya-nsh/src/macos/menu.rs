@@ -104,6 +104,16 @@ fn run(mtm: MainThreadMarker, command: Command) {
             }
             None => log::debug!("menu: {action:?} with no mirror window key"),
         },
+        Command::Capture | Command::Record => {
+            let event = if command == Command::Capture {
+                WindowEvent::Capture
+            } else {
+                WindowEvent::Record
+            };
+            if let Some((serial, generation, mirrors)) = windows::key_mirror(mtm) {
+                mirrors.send(&serial, generation, event);
+            }
+        }
         Command::Toggle(toggle) => {
             log::info!("menu: toggling {toggle:?}");
             // Saving writes the file: off the main thread.
@@ -123,6 +133,10 @@ fn run(mtm: MainThreadMarker, command: Command) {
         }
         Command::Refresh => OpenMirrors::global().request_refresh(),
         Command::ShowDevices => windows::show_devices(mtm),
+        Command::ConnectWifi => {
+            windows::show_devices(mtm);
+            OpenMirrors::global().request_wifi();
+        }
         _ => log::warn!("menu: {command:?} has no handler of the app"),
     }
 }
@@ -147,8 +161,11 @@ fn standard_action(command: Command) -> Option<Sel> {
         Command::FullScreen
         | Command::Refresh
         | Command::Phone(_)
+        | Command::Capture
+        | Command::Record
         | Command::Toggle(_)
-        | Command::ShowDevices => {
+        | Command::ShowDevices
+        | Command::ConnectWifi => {
             return None;
         }
     })

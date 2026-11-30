@@ -9,6 +9,7 @@
 use std::future::Future;
 
 use masaya_core::scrcpy::ControlMessage;
+use masaya_core::scrcpy::validate::Invalid;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// The messages of one event, sent as one item of the input channel.
@@ -23,7 +24,7 @@ where
 {
     while let Some(batch) = batches.recv().await {
         for message in batch {
-            if let Err(invalid) = message.validate() {
+            if let Err(invalid) = sendable(&message) {
                 log::warn!("mirror: input not sent ({invalid:?})");
                 continue;
             }
@@ -31,6 +32,15 @@ where
                 return;
             }
         }
+    }
+}
+
+/// The core's rules are for messages from outside the app, which may never set the clipboard.
+/// The app builds its own clipboard messages, and encoding checks their size.
+fn sendable(message: &ControlMessage) -> Result<(), Invalid> {
+    match message {
+        ControlMessage::SetClipboard { .. } => Ok(()),
+        other => other.validate(),
     }
 }
 
@@ -97,5 +107,25 @@ mod tests {
         })
         .await;
         assert_eq!(*sent.lock().unwrap(), [text("a")]);
+    }
+
+    #[tokio::test]
+    async fn the_apps_clipboard_reaches_the_phone_before_the_paste_key() {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let clipboard = ControlMessage::SetClipboard {
+            text: "hola".to_owned(),
+            paste: false,
+            sequence: 0,
+        };
+        tx.send(vec![clipboard.clone(), text("v")]).unwrap();
+        drop(tx);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let record = sent.clone();
+        forward_in_order(rx, move |message| {
+            record.lock().unwrap().push(message);
+            async { true }
+        })
+        .await;
+        assert_eq!(*sent.lock().unwrap(), [clipboard, text("v")]);
     }
 }

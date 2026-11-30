@@ -1,8 +1,15 @@
 //! macOS-only pieces: the native views the app registers and the mirror windows.
 
+pub mod audio_player;
+pub mod frames;
+pub mod gif;
 pub mod input_view;
 pub mod menu;
 pub mod mirror_view;
+pub mod mp4;
+pub mod qr;
+pub mod recorder;
+pub mod sample;
 pub mod windows;
 
 use std::rc::Rc;

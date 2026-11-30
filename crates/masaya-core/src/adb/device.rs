@@ -140,12 +140,9 @@ fn parse_mdns_kind(service: &str) -> Option<MdnsKind> {
     }
 }
 
-/// `host:port` with a numeric port, and not a bracketed IPv6 literal.
+/// `host:port` that adb can take as an argument: no IPv6 literal, no leading `-`.
 fn is_ipv4_or_host_address(address: &str) -> bool {
-    !address.starts_with('[')
-        && address.rsplit_once(':').is_some_and(|(host, port)| {
-            !host.is_empty() && !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    super::pairing::is_wifi_device_id(address)
 }
 
 /// Parses `adb mdns services`, keeping only wireless-debugging entries with an IPv4/host address.

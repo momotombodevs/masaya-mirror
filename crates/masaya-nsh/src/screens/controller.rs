@@ -22,6 +22,7 @@ use crate::i18n::{Key, t};
 use crate::mirror::control::{self, InputBatch};
 use crate::mirror::{pump, sink};
 use crate::reconnect::{Next, Reconnect};
+use crate::settings::SettingsHub;
 use crate::state::MirrorView;
 use crate::{bench, metrics};
 
@@ -30,6 +31,9 @@ pub const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5
 
 /// How a stream ends: `None` when the phone closed it cleanly, else why it broke.
 pub type StreamFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+
+/// The audio's player, until the stream ends. Its errors are logged; they never end the mirror.
+pub type AudioFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// A mirror session: scrcpy's, or a scripted one in tests.
 pub trait Session: Send + 'static {
@@ -43,6 +47,14 @@ pub trait Session: Send + 'static {
     }
     /// The video's pump: hands each packet to the view of `key` until the stream ends. Once.
     fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
+    /// The audio's player, when the phone sends audio. Once.
+    fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        None
+    }
+    /// The texts the phone copies, until the session ends. Once.
+    fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
+        None
+    }
     /// Closes the sockets, which stops the server on the phone.
     fn close(self);
 }
@@ -81,9 +93,34 @@ impl Session for ScrcpySession {
         }))
     }
 
+    #[cfg(target_os = "macos")]
+    fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+        let codec = self.audio?.codec;
+        let reader = self.take_audio()?;
+        if codec != masaya_core::scrcpy::stream::AudioCodec::Raw {
+            log::warn!("mirror: the phone sends {codec:?} audio, only raw PCM plays");
+            return Some(Box::pin(crate::mirror::audio::drain(reader)));
+        }
+        Some(Box::pin(crate::mirror::audio::pump(
+            reader,
+            crate::macos::audio_player::AudioPlayer::start(),
+        )))
+    }
+
+    fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
+        self.take_clipboard()
+    }
+
     fn close(self) {
         ScrcpySession::close(self);
     }
+}
+
+/// What the phone copies and the guard that keeps it from coming back
+/// ([`crate::clipboard`]).
+pub(crate) struct PhoneClipboard {
+    texts: UnboundedReceiver<String>,
+    guard: sink::SharedClipboard,
 }
 
 /// Opens a session for a phone's serial.
@@ -96,6 +133,7 @@ pub(crate) struct Running<S: Session = ScrcpySession> {
     starting: Option<AbortHandle>,
     session: Option<S>,
     pump: Option<AbortHandle>,
+    audio: Option<AbortHandle>,
     /// The task that sends the view's input to the phone, in order.
     input: Option<AbortHandle>,
     key: Option<String>,
@@ -115,6 +153,7 @@ impl<S: Session> Running<S> {
             starting: None,
             session: None,
             pump: None,
+            audio: None,
             input: None,
             key: None,
             attached: false,
@@ -127,9 +166,14 @@ impl<S: Session> Running<S> {
     pub(crate) fn stop(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.attached = false;
-        for task in [self.starting.take(), self.pump.take(), self.input.take()]
-            .into_iter()
-            .flatten()
+        for task in [
+            self.starting.take(),
+            self.pump.take(),
+            self.audio.take(),
+            self.input.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }
@@ -142,8 +186,9 @@ impl<S: Session> Running<S> {
         }
     }
 
-    /// Keeps an opened session: its input channel and task, and its key in the registry.
-    fn begin(&mut self, key: &str, session: S) {
+    /// Keeps an opened session: its input channel and task, its audio, and its key in the
+    /// registry. Gives back the phone's clipboard texts and their guard, when the clipboard syncs.
+    fn begin(&mut self, key: &str, mut session: S) -> Option<PhoneClipboard> {
         // One channel and one task for the input: the phone gets every message in the order
         // it was sent.
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
@@ -154,8 +199,20 @@ impl<S: Session> Running<S> {
         }
         self.starting = None;
         self.input = Some(session.forward_input(batches));
+        self.audio = session
+            .take_audio_stream()
+            .map(|audio| background(audio).abort_handle());
+        let clipboard = session.take_phone_clipboard().and_then(|texts| {
+            let syncs = SettingsHub::global().with_settings(|settings| settings.clipboard_sync);
+            syncs.then(|| {
+                let guard = sink::SharedClipboard::default();
+                self.registry.set_clipboard(key, guard.clone());
+                PhoneClipboard { texts, guard }
+            })
+        });
         self.session = Some(session);
         self.key = Some(key.to_owned());
+        clipboard
     }
 }
 
@@ -270,7 +327,10 @@ impl<S: Session> Mirror<S> {
                     Ok(Ok(session)) => {
                         let key = sink::new_key(&this.serial);
                         let (width, height) = session.video_size();
-                        this.running.borrow_mut().begin(&key, session);
+                        let clipboard = this.running.borrow_mut().begin(&key, session);
+                        if let Some(clipboard) = clipboard {
+                            this.copy_from_phone(clipboard, generation);
+                        }
                         MirrorView::Running { key, width, height }
                     }
                     Ok(Err(message)) => {
@@ -301,6 +361,33 @@ impl<S: Session> Mirror<S> {
                     this.reconnect.borrow_mut().cancel();
                     this.state
                         .set(MirrorView::Failed(t(Key::MirrorNoVideo).to_owned()));
+                }
+            })
+        });
+    }
+
+    /// Puts what the phone copies on the Mac's clipboard, unless it came from there, until the
+    /// session of `generation` ends. Only the newest of the texts waiting counts, so a phone
+    /// copying fast never piles them up here.
+    fn copy_from_phone(self: &Rc<Self>, clipboard: PhoneClipboard, generation: u64) {
+        let PhoneClipboard { mut texts, guard } = clipboard;
+        let this = self.clone();
+        self.owner.run(|| {
+            spawn(async move {
+                while let Some(mut text) = texts.recv().await {
+                    while let Ok(newer) = texts.try_recv() {
+                        text = newer;
+                    }
+                    if this.running.borrow().generation != generation {
+                        return;
+                    }
+                    let text = guard
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .from_phone(text);
+                    if let Some(text) = text {
+                        set_clipboard(text);
+                    }
                 }
             })
         });
@@ -462,6 +549,13 @@ mod tests {
         ends: Mutex<Vec<oneshot::Sender<Option<String>>>>,
         /// The keys the screen ran under.
         keys: Mutex<Vec<String>>,
+        /// Audio players started, and stopped.
+        audio_starts: AtomicUsize,
+        audio_stops: Arc<AtomicUsize>,
+        /// The phone sends no audio (Android 10, or the setting is off).
+        silent: bool,
+        /// Copies on the phone of each session opened, in order.
+        copies: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<String>>>,
     }
 
     impl Script {
@@ -480,6 +574,13 @@ mod tests {
                 .unwrap();
         }
 
+        fn audio(&self) -> (usize, usize) {
+            (
+                self.audio_starts.load(Ordering::SeqCst),
+                self.audio_stops.load(Ordering::SeqCst),
+            )
+        }
+
         fn opens(&self) -> usize {
             self.opens.load(Ordering::SeqCst)
         }
@@ -492,6 +593,7 @@ mod tests {
     struct Fake {
         script: Arc<Script>,
         stream: Option<oneshot::Receiver<Option<String>>>,
+        copies: Option<UnboundedReceiver<String>>,
     }
 
     impl Session for Fake {
@@ -503,9 +605,31 @@ mod tests {
             background(async move { while batches.recv().await.is_some() {} }).abort_handle()
         }
 
+        fn take_audio_stream(&mut self) -> Option<AudioFuture> {
+            if self.script.silent {
+                return None;
+            }
+            struct Player(Arc<AtomicUsize>);
+            impl Drop for Player {
+                fn drop(&mut self) {
+                    self.0.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            self.script.audio_starts.fetch_add(1, Ordering::SeqCst);
+            let player = Player(self.script.audio_stops.clone());
+            Some(Box::pin(async move {
+                let _player = player;
+                std::future::pending::<()>().await;
+            }))
+        }
+
         fn take_stream(&mut self, _key: String) -> Option<StreamFuture> {
             let stream = self.stream.take()?;
             Some(Box::pin(async move { stream.await.unwrap_or(None) }))
+        }
+
+        fn take_phone_clipboard(&mut self) -> Option<UnboundedReceiver<String>> {
+            self.copies.take()
         }
 
         fn close(self) {
@@ -524,9 +648,12 @@ mod tests {
                 }
                 let (end, stream) = oneshot::channel();
                 script.ends.lock().unwrap().push(end);
+                let (copy, copies) = tokio::sync::mpsc::unbounded_channel();
+                script.copies.lock().unwrap().push(copy);
                 Ok(Fake {
                     script: script.clone(),
                     stream: Some(stream),
+                    copies: Some(copies),
                 })
             })
         })
@@ -608,6 +735,7 @@ mod tests {
         running.session = Some(Fake {
             script: script.clone(),
             stream: None,
+            copies: None,
         });
         running.key = Some("A1#1".into());
         registry.open("A1#1");
@@ -641,6 +769,30 @@ mod tests {
     }
 
     #[test]
+    fn what_the_phone_copies_reaches_the_mac_and_is_not_sent_back() {
+        let script = Script::new(&[true]);
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        let copy = script.copies.lock().unwrap()[0].clone();
+        copy.send("del teléfono".to_owned()).unwrap();
+        for _ in 0..100 {
+            if app.screen().clipboard().is_some() {
+                break;
+            }
+            app.idle(Duration::from_millis(20)).unwrap();
+        }
+        assert_eq!(app.screen().clipboard(), Some("del teléfono"));
+        let key = script.keys.lock().unwrap()[0].clone();
+        let guard = sink::registry()
+            .clipboard(&key)
+            .expect("the clipboard syncs");
+        assert_eq!(
+            guard.lock().unwrap().to_phone("del teléfono".to_owned()),
+            None
+        );
+    }
+
+    #[test]
     fn a_drop_reconnects_and_the_video_comes_back() {
         let script = Script::new(&[true, false, true]);
         let (mut app, _guard) = start(&script);
@@ -657,6 +809,45 @@ mod tests {
         assert_eq!(keys.len(), 2);
         assert!(!sink::registry().is_open(&keys[0]));
         assert!(sink::registry().is_open(&keys[1]));
+    }
+
+    #[test]
+    fn the_audio_stops_with_its_session_and_never_outlives_the_window() {
+        let script = Script::new(&[true, true]);
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        assert_eq!(script.audio(), (1, 0));
+        script.drop_stream();
+        app.wait_for("reconectando 1/3").unwrap();
+        app.wait_for_within(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(script.audio(), (2, 1));
+        app.press(CLOSE).unwrap();
+        app.wait_for_gone(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        for _ in 0..50 {
+            if script.audio() == (2, 2) {
+                break;
+            }
+            app.idle(Duration::from_millis(20)).unwrap();
+        }
+        assert_eq!(script.audio(), (2, 2));
+    }
+
+    #[test]
+    fn a_phone_without_audio_mirrors_and_closes_as_usual() {
+        let script = Arc::new(Script {
+            answers: Mutex::new([true].into_iter().collect()),
+            silent: true,
+            ..Script::default()
+        });
+        let (mut app, _guard) = start(&script);
+        app.wait_for(&kind_text(MirrorKind::Running)).unwrap();
+        app.press(CLOSE).unwrap();
+        app.wait_for_gone(&kind_text(MirrorKind::Running), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(script.audio(), (0, 0));
+        assert_eq!(script.closes(), 1);
     }
 
     #[test]

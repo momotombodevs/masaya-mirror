@@ -37,9 +37,9 @@ impl FrameSink for Counting {
         self.packets.fetch_add(1, Ordering::Relaxed);
         self.inner.configure(config);
     }
-    fn frame(&self, data: &[u8], keyframe: bool) {
+    fn frame(&self, data: &[u8], keyframe: bool, pts: u64) {
         self.packets.fetch_add(1, Ordering::Relaxed);
-        self.inner.frame(data, keyframe);
+        self.inner.frame(data, keyframe, pts);
     }
 }
 

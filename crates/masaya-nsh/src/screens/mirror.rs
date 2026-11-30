@@ -3,23 +3,29 @@
 //! start or a reconnect. What it does over time (open, attach, reconnect) is the controller's
 //! ([`super::controller`]).
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use masaya_core::Msg;
 use masaya_core::scrcpy::ScrcpySession;
 use nsh_base::{button, theme};
 use nsh_core::desktop::WindowLevel;
 use nsh_core::element::desktop::{set_level, toggle_full_screen};
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 use serde_json::json;
 
+use crate::apk;
 use crate::copy;
 use crate::i18n::{self, Key, t};
 use crate::mirror::{actions, sink};
 use crate::reconnect::Reconnect;
+use crate::screens::capture::Captures;
 use crate::screens::controller::{Mirror, Opener};
 use crate::screens::live_settings;
-use crate::screens::toolbar::{ToolbarAction, mirror_toolbar, navigation_bar};
+use crate::screens::recording::{Recordings, Status};
+use crate::screens::toolbar::{Busy, ToolbarAction, mirror_toolbar, navigation_bar};
 use crate::settings::SettingsHub;
 use crate::source::{AdbSource, DeviceSource};
 use crate::state::{MirrorKind, MirrorView};
@@ -71,6 +77,7 @@ pub fn mirror_screen(
     mirrors: OpenMirrors,
     generation: u64,
 ) -> impl IntoElement {
+    let installer = source.clone();
     let opener: Opener<ScrcpySession> = Rc::new(move |serial| source.clone().start_mirror(serial));
     let mirror = Mirror::new(opener, serial.clone(), &label, Reconnect::default());
     let state = mirror.state();
@@ -98,17 +105,6 @@ pub fn mirror_screen(
         }
     });
     let video_label = copy::mirror_label(&label);
-    {
-        // With the video showing (or frozen while reconnecting), its view has the keyboard and
-        // Escape goes to the phone; the check keeps Escape from closing the window if NSH's
-        // root has it then.
-        let on_close = on_close.clone();
-        on_key("escape", move |_| {
-            if !kind.get_untracked().shows_video() {
-                on_close();
-            }
-        });
-    }
 
     let settings = live_settings(SettingsHub::global());
     // In full screen only the phone shows: no toolbar, no navigation bar (as Electron's).
@@ -143,6 +139,96 @@ pub fn mirror_screen(
             })
         });
     };
+    let hold_status = move |message: &str| {
+        announce_for_accessibility(message.to_owned());
+        status.update(|status| {
+            status.show(message);
+        });
+    };
+    let captures = Captures::new(Rc::new(show_status));
+    let previewing = captures.previewing();
+    {
+        // With the video showing (or frozen while reconnecting), its view has the keyboard and
+        // Escape goes to the phone; the check keeps Escape from closing the window if NSH's
+        // root has it then. A screenshot's preview takes the keyboard from the video, and
+        // Escape closes it.
+        let (on_close, captures) = (on_close.clone(), captures.clone());
+        on_key("escape", move |_| {
+            if previewing.get_untracked() {
+                captures.close_preview();
+            } else if !kind.get_untracked().shows_video() {
+                on_close();
+            }
+        });
+    }
+    let recordings = Recordings::new(Status {
+        show: Rc::new(show_status),
+        hold: Rc::new(hold_status),
+        clear: Rc::new(move || status.update(StatusMessage::clear)),
+    });
+    {
+        let recordings = recordings.clone();
+        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
+    }
+    let recording = recordings.is_recording();
+    let installing = signal(false);
+    let busy = computed(move || Busy {
+        installing: installing.get(),
+        recording: recording.get(),
+    });
+    let install: Rc<dyn Fn(PathBuf)> = {
+        let serial = serial.clone();
+        Rc::new(move |path: PathBuf| {
+            if installing.get_untracked() {
+                return;
+            }
+            if let Err(refused) = apk::check(&path) {
+                show_status(t(refused.message()));
+                return;
+            }
+            installing.set(true);
+            hold_status(t(Key::ApkInstalling));
+            let task = installer.clone().install_apk(serial.clone(), path);
+            owner.run(|| {
+                spawn(async move {
+                    let message = match background(task).await {
+                        Ok(Ok(())) => t(Key::ApkInstalled).to_owned(),
+                        Ok(Err(message)) => message,
+                        Err(error) => {
+                            log::error!("apk install task failed: {error}");
+                            Msg::InstallFailed.text(i18n::locale())
+                        }
+                    };
+                    installing.set(false);
+                    show_status(&message);
+                })
+            });
+        })
+    };
+    let pick_apk = {
+        let install = install.clone();
+        move || {
+            let install = install.clone();
+            owner.run(|| {
+                spawn(async move {
+                    let dialog = OpenDialog::files()
+                        .filter(FileFilter::new("APK", ["apk"]))
+                        .title(t(Key::ToolbarInstallApk))
+                        .button_label(t(Key::ToolbarInstallApk));
+                    match pick_paths(dialog).await {
+                        Ok(Some(paths)) => {
+                            if let Some(path) = paths.into_iter().next() {
+                                install(path);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => log::warn!("apk: the open dialog did not show: {error}"),
+                    }
+                })
+            });
+        }
+    };
+    let overlay = captures.overlay();
     let on_action: Rc<dyn Fn(ToolbarAction)> = Rc::new(move |action| match action {
         ToolbarAction::Phone(action) => {
             // The same ordered channel as the video's input: a press never overtakes a touch.
@@ -156,6 +242,17 @@ pub fn mirror_screen(
             }
         }
         ToolbarAction::FullScreen => toggle_full_screen(),
+        ToolbarAction::InstallApk => pick_apk(),
+        ToolbarAction::Capture => {
+            if let Some(key) = state.with_untracked(MirrorView::key) {
+                let then = settings.with_untracked(|settings| settings.capture_action);
+                captures.take(key, then);
+            }
+        }
+        ToolbarAction::Record => {
+            let format = settings.with_untracked(|settings| settings.recording_format);
+            recordings.toggle(state.with_untracked(MirrorView::key), format);
+        }
     });
     {
         // The menu's actions on this window's phone go where the toolbar's do.
@@ -166,6 +263,8 @@ pub fn mirror_screen(
                 match event {
                     WindowEvent::FullScreen(on) => full_screen.set(on),
                     WindowEvent::Phone(action) => on_action(ToolbarAction::Phone(action)),
+                    WindowEvent::Capture => on_action(ToolbarAction::Capture),
+                    WindowEvent::Record => on_action(ToolbarAction::Record),
                 }
             }
         });
@@ -184,6 +283,7 @@ pub fn mirror_screen(
                         label.clone(),
                         move || status.with(StatusMessage::text),
                         running_now,
+                        busy,
                         on_action.clone(),
                     )
                 },
@@ -229,21 +329,29 @@ pub fn mirror_screen(
                 MirrorKind::Running | MirrorKind::Reconnecting => {
                     let attach = mirror.clone();
                     let on_close = on_close.clone();
+                    let install = install.clone();
                     view()
                         .flex_1()
                         .child(
                             native(MIRROR_COMPONENT)
                                 .prop("session", move || json!(state.with(MirrorView::key)))
                                 .prop("showClicks", move || json!(show_clicks.get()))
+                                .prop("inputEnabled", move || json!(!previewing.get()))
                                 // Reactive: NSH's environment updates it when the system's
                                 // Reduce Motion changes.
                                 .prop("reduceMotion", move || json!(reduce_motion()))
-                                .on_native_event(move |event: &NativeEvent| {
-                                    if &*event.name == "attached"
-                                        && let Some(key) = event.data["session"].as_str()
-                                    {
-                                        attach.attached(key);
+                                .on_native_event(move |event: &NativeEvent| match &*event.name {
+                                    "attached" => {
+                                        if let Some(key) = event.data["session"].as_str() {
+                                            attach.attached(key);
+                                        }
                                     }
+                                    "fileDropped" => {
+                                        if let Some(path) = event.data["path"].as_str() {
+                                            install(PathBuf::from(path));
+                                        }
+                                    }
+                                    _ => {}
                                 })
                                 .role(AccessibilityRole::Group)
                                 .label(video_label.clone())
@@ -263,6 +371,7 @@ pub fn mirror_screen(
             move || !full_screen.get() && settings.with(|settings| settings.navigation_bar),
             move || navigation_bar(running_now, on_action.clone()),
         ))
+        .child(overlay)
 }
 
 /// Over the video's last frame while the stream comes back: what happened, which attempt runs,

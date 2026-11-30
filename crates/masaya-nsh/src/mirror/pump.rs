@@ -6,13 +6,25 @@ use masaya_core::scrcpy::stream::MediaPacket;
 
 use crate::metrics;
 
+use super::gop::Frame;
 use super::sink::Registry;
 
 /// Hands one packet to the view of `key`.
-pub fn deliver(registry: &Registry, key: &str, packet: &MediaPacket) {
+pub fn deliver(registry: &Registry, key: &str, packet: MediaPacket) {
     match packet {
-        MediaPacket::Configuration { data } => registry.configure(key, data),
-        MediaPacket::Data { keyframe, data, .. } => registry.frame(key, data, *keyframe),
+        MediaPacket::Configuration { data } => registry.configure(key, &data),
+        MediaPacket::Data {
+            keyframe,
+            pts,
+            data,
+        } => registry.frame(
+            key,
+            Frame {
+                data: data.into(),
+                keyframe,
+                pts,
+            },
+        ),
     }
 }
 
@@ -22,9 +34,10 @@ pub async fn pump(mut reader: PacketReader, registry: &Registry, key: &str) -> O
         match reader.next().await {
             Ok(Some(packet)) => {
                 let arrived = metrics::enabled().then(std::time::Instant::now);
-                deliver(registry, key, &packet);
+                let data = matches!(packet, MediaPacket::Data { .. });
+                deliver(registry, key, packet);
                 if let Some(arrived) = arrived
-                    && matches!(packet, MediaPacket::Data { .. })
+                    && data
                 {
                     metrics::packet(arrived, std::time::Instant::now());
                 }
@@ -49,7 +62,7 @@ mod tests {
         fn configure(&self, config: &[u8]) {
             self.0.lock().unwrap().push((true, config.len()));
         }
-        fn frame(&self, data: &[u8], _keyframe: bool) {
+        fn frame(&self, data: &[u8], _keyframe: bool, _pts: u64) {
             self.0.lock().unwrap().push((false, data.len()));
         }
     }
@@ -63,12 +76,12 @@ mod tests {
         deliver(
             &registry,
             "k",
-            &MediaPacket::Configuration { data: vec![0; 4] },
+            MediaPacket::Configuration { data: vec![0; 4] },
         );
         deliver(
             &registry,
             "k",
-            &MediaPacket::Data {
+            MediaPacket::Data {
                 keyframe: true,
                 pts: 1,
                 data: vec![0; 9],

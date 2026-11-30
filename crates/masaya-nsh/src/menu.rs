@@ -16,6 +16,8 @@ pub enum Toggle {
     AlwaysOnTop,
     ShowClicks,
     NavigationBar,
+    /// The phone's audio, from the next mirror that starts.
+    Audio,
 }
 
 impl Toggle {
@@ -24,6 +26,7 @@ impl Toggle {
             Self::AlwaysOnTop => settings.always_on_top,
             Self::ShowClicks => settings.show_clicks,
             Self::NavigationBar => settings.navigation_bar,
+            Self::Audio => settings.audio,
         }
     }
 
@@ -34,6 +37,7 @@ impl Toggle {
             Self::AlwaysOnTop => settings.always_on_top = value,
             Self::ShowClicks => settings.show_clicks = value,
             Self::NavigationBar => settings.navigation_bar = value,
+            Self::Audio => settings.audio = value,
         }
     }
 }
@@ -63,15 +67,21 @@ pub enum Command {
     Refresh,
     /// Acts on the phone of the key mirror window.
     Phone(PhoneAction),
+    /// Takes a screenshot of the key mirror window.
+    Capture,
+    /// Starts or stops recording the key mirror window.
+    Record,
     Toggle(Toggle),
     /// Shows the device list's window.
     ShowDevices,
+    /// Shows the device list with its Wi-Fi panel.
+    ConnectWifi,
 }
 
 impl Command {
     /// It acts on the key mirror window: disabled while the list (or nothing) is key.
     pub fn mirror_only(self) -> bool {
-        matches!(self, Self::Phone(_))
+        matches!(self, Self::Phone(_) | Self::Capture | Self::Record)
     }
 }
 
@@ -228,6 +238,7 @@ pub fn menu_bar() -> Vec<Menu> {
             title: Some(Key::MenuDevice),
             entries: vec![
                 item(Key::MenuRefresh, Command::Refresh, cmd('r')),
+                item(Key::ConnectWifi, Command::ConnectWifi, cmd_shift('w')),
                 Separator,
                 phone(Key::MenuRotate, PhoneAction::Rotate, cmd(RIGHT_ARROW)),
                 // scrcpy has one rotate (it turns the screen 90°): ⌘← does the same as ⌘→.
@@ -244,6 +255,10 @@ pub fn menu_bar() -> Vec<Menu> {
                 device_key(Key::MenuVolumeDown, DeviceKey::VolumeDown, cmd(DOWN_ARROW)),
                 // ⇧⌘P: ⌘P is printing in every Mac app.
                 device_key(Key::MenuPower, DeviceKey::Power, cmd_shift('p')),
+                Separator,
+                // ⇧⌘S and ⇧⌘R: ⇧⌘4 and ⇧⌘5 are macOS's own screenshot shortcuts.
+                item(Key::MenuCapture, Command::Capture, cmd_shift('s')),
+                item(Key::MenuRecord, Command::Record, cmd_shift('r')),
                 Separator,
                 // Escape is Back on the video; Home and Recents have the navigation bar.
                 device_key(Key::MenuBack, DeviceKey::Back, None),
@@ -265,6 +280,7 @@ pub fn menu_bar() -> Vec<Menu> {
                     Command::Toggle(Toggle::NavigationBar),
                     None,
                 ),
+                item(Key::MenuAudio, Command::Toggle(Toggle::Audio), None),
             ],
             windows: false,
         },
@@ -348,6 +364,8 @@ mod tests {
             Command::Phone(PhoneAction::Key(DeviceKey::Power)),
             Command::Phone(PhoneAction::Rotate),
             Command::FullScreen,
+            Command::Capture,
+            Command::Record,
         ] {
             assert!(shortcut_of(command).is_some(), "{command:?}");
         }
@@ -406,15 +424,21 @@ mod tests {
         assert_eq!(shortcut_of(Command::FullScreen), cmd_control('f'));
         assert_eq!(shortcut_of(Command::Close), cmd('w'));
         assert_eq!(shortcut_of(Command::ShowDevices), cmd('0'));
+        assert_eq!(shortcut_of(Command::ConnectWifi), cmd_shift('w'));
         assert_eq!(shortcut_of(Command::Quit), cmd('q'));
+        assert_eq!(shortcut_of(Command::Capture).unwrap().label(), "⇧⌘S");
+        assert_eq!(shortcut_of(Command::Record).unwrap().label(), "⇧⌘R");
     }
 
     #[test]
-    fn only_the_phone_actions_need_a_mirror_window() {
+    fn only_the_phone_actions_captures_and_recordings_need_a_mirror_window() {
         for (title, command, _) in items() {
             assert_eq!(
                 command.mirror_only(),
-                matches!(command, Command::Phone(_)),
+                matches!(
+                    command,
+                    Command::Phone(_) | Command::Capture | Command::Record
+                ),
                 "{title:?}"
             );
         }
@@ -429,6 +453,7 @@ mod tests {
             Toggle::AlwaysOnTop,
             Toggle::ShowClicks,
             Toggle::NavigationBar,
+            Toggle::Audio,
         ] {
             let before = settings.clone();
             let was = toggle.is_on(&settings);
