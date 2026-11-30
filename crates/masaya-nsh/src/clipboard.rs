@@ -53,7 +53,7 @@ fn crosses(text: &str) -> bool {
 
 impl ClipboardSync {
     /// The phone copied `text`: what to put on the Mac's clipboard, unless it came from there.
-    pub fn from_phone(&mut self, text: String) -> Option<String> {
+    pub(crate) fn phone_copied(&mut self, text: String) -> Option<String> {
         if !crosses(&text) || self.last.as_deref() == Some(text.as_str()) {
             return None;
         }
@@ -63,7 +63,7 @@ impl ClipboardSync {
 
     /// The Mac's clipboard holds `text`: the message that gives it to the phone, unless the phone
     /// already has it.
-    pub fn to_phone(&mut self, text: String) -> Option<ControlMessage> {
+    pub(crate) fn mac_copied(&mut self, text: String) -> Option<ControlMessage> {
         if !crosses(&text) || self.last.as_deref() == Some(text.as_str()) {
             return None;
         }
@@ -77,7 +77,7 @@ impl ClipboardSync {
 
     /// The user pressed ⌘V: the message that gives the phone `text` and has it paste, even when it
     /// has the text already.
-    pub fn paste_on_phone(&mut self, text: String) -> Option<ControlMessage> {
+    pub(crate) fn paste_on_phone(&mut self, text: String) -> Option<ControlMessage> {
         if !crosses(&text) {
             return None;
         }
@@ -90,7 +90,7 @@ impl ClipboardSync {
     }
 
     /// A text given to the phone may not have arrived: the next one goes again.
-    pub fn forget(&mut self) {
+    pub(crate) fn forget(&mut self) {
         self.last = None;
     }
 }
@@ -120,7 +120,7 @@ pub fn offer(
     let Some(mac) = mac().filter(|mac| shareable(&mac.types)) else {
         return;
     };
-    if let Some(message) = guard.lock_ok().to_phone(mac.text) {
+    if let Some(message) = guard.lock_ok().mac_copied(mac.text) {
         deliver(input, Some(guard), vec![message]);
     }
 }
@@ -147,7 +147,7 @@ pub fn send(
             }
         } else if pastes(&messages)
             && let Some(mac) = mac()
-            && let Some(message) = guard.lock_ok().to_phone(mac.text)
+            && let Some(message) = guard.lock_ok().mac_copied(mac.text)
         {
             messages.insert(0, message);
         }
@@ -183,7 +183,7 @@ fn is_command_v(message: &ControlMessage) -> bool {
 }
 
 /// Whether `messages` press Ctrl+V on the phone: its clipboard must be the Mac's first.
-pub fn pastes(messages: &[ControlMessage]) -> bool {
+pub(crate) fn pastes(messages: &[ControlMessage]) -> bool {
     messages
         .iter()
         .any(|message| is_v_down_with(message, meta::ANY_CTRL))
@@ -213,23 +213,23 @@ mod tests {
     #[test]
     fn a_text_never_bounces_back_to_where_it_came_from() {
         let mut sync = ClipboardSync::default();
-        assert_eq!(sync.from_phone("hola".into()).as_deref(), Some("hola"));
-        assert_eq!(sync.to_phone("hola".into()), None);
-        assert_eq!(sync.to_phone("mac".into()), Some(set("mac")));
-        assert_eq!(sync.from_phone("mac".into()), None);
-        assert_eq!(sync.to_phone("mac".into()), None);
+        assert_eq!(sync.phone_copied("hola".into()).as_deref(), Some("hola"));
+        assert_eq!(sync.mac_copied("hola".into()), None);
+        assert_eq!(sync.mac_copied("mac".into()), Some(set("mac")));
+        assert_eq!(sync.phone_copied("mac".into()), None);
+        assert_eq!(sync.mac_copied("mac".into()), None);
     }
 
     #[test]
     fn empty_and_oversized_text_never_crosses() {
         let mut sync = ClipboardSync::default();
-        assert_eq!(sync.to_phone(String::new()), None);
-        assert_eq!(sync.from_phone(String::new()), None);
+        assert_eq!(sync.mac_copied(String::new()), None);
+        assert_eq!(sync.phone_copied(String::new()), None);
         let big = "a".repeat(MAX_CLIPBOARD_BYTES + 1);
-        assert_eq!(sync.to_phone(big.clone()), None);
-        assert_eq!(sync.from_phone(big), None);
+        assert_eq!(sync.mac_copied(big.clone()), None);
+        assert_eq!(sync.phone_copied(big), None);
         let largest = "a".repeat(MAX_CLIPBOARD_BYTES);
-        assert!(sync.to_phone(largest).is_some());
+        assert!(sync.mac_copied(largest).is_some());
     }
 
     #[test]
@@ -325,9 +325,9 @@ mod tests {
         let guard = SharedClipboard::default();
         drop(sent);
         send(&input, Some(&guard), || mac("hola", &[]), paste_v());
-        assert_eq!(guard.lock_ok().to_phone("hola".into()), Some(set("hola")));
+        assert_eq!(guard.lock_ok().mac_copied("hola".into()), Some(set("hola")));
         assert_eq!(
-            guard.lock_ok().to_phone("hola".into()),
+            guard.lock_ok().mac_copied("hola".into()),
             None,
             "sent this time"
         );

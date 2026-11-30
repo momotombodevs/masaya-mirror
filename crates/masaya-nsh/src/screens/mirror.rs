@@ -33,7 +33,7 @@ use crate::windows::{MirrorRequest, OpenMirrors, PhoneRef, WindowEvent};
 /// The window a mirror screen is the root of, as its [`MirrorRequest`] asked for it. Flat: NSH
 /// props are plain values.
 #[derive(Clone, PartialEq, Props)]
-pub struct MirrorWindowProps {
+pub(crate) struct MirrorWindowProps {
     pub serial: String,
     pub label: String,
     pub generation: u64,
@@ -55,7 +55,7 @@ impl From<MirrorRequest> for MirrorWindowProps {
 
 /// A mirror window's root: its phone, through adb.
 #[component]
-pub fn MirrorWindow(props: MirrorWindowProps) -> impl IntoElement {
+pub(crate) fn MirrorWindow(props: MirrorWindowProps) -> impl IntoElement {
     let source: Arc<dyn DeviceSource> = Arc::new(AdbSource::default());
     let MirrorWindowProps {
         serial,
@@ -70,7 +70,7 @@ pub fn MirrorWindow(props: MirrorWindowProps) -> impl IntoElement {
 }
 
 /// The native view that shows the video (registered by `main.rs` on macOS).
-pub const MIRROR_COMPONENT: &str = "masaya.mirror";
+pub(crate) const MIRROR_COMPONENT: &str = "masaya.mirror";
 
 /// The mirror of `window`'s phone (its label names it to the screen reader), in the window
 /// `mirrors` made under `window`'s generation: the screen hears that window's events (full

@@ -15,11 +15,11 @@ use crate::source::{DeviceSource, DevicesResult, LoadError};
 use crate::state::{DevicesModel, DevicesView};
 
 /// How often the list asks adb again.
-pub const REFRESH_EVERY: Duration = Duration::from_secs(2);
+pub(crate) const REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 /// What the screens read and the retry they ask for. Cheap to clone.
 #[derive(Clone)]
-pub struct DevicesStore {
+pub(crate) struct DevicesStore {
     view: Signal<DevicesView>,
     model: Rc<RefCell<DevicesModel>>,
     retry: Rc<RetryState>,
@@ -35,7 +35,7 @@ struct RetryState {
 impl DevicesStore {
     /// Starts loading under the current owner, again every `refresh_every`: the task, and an adb
     /// call it is waiting for, stop when the owner goes.
-    pub fn start(source: Arc<dyn DeviceSource>, refresh_every: Duration) -> Self {
+    pub(crate) fn start(source: Arc<dyn DeviceSource>, refresh_every: Duration) -> Self {
         let store = Self {
             view: signal(DevicesView::Loading),
             model: Rc::new(RefCell::new(DevicesModel::default())),
@@ -85,12 +85,12 @@ impl DevicesStore {
         store
     }
 
-    pub fn view(&self) -> Signal<DevicesView> {
+    pub(crate) fn view(&self) -> Signal<DevicesView> {
         self.view
     }
 
     /// Loads again now, starting adb. Shows loading only when there is no list to keep showing.
-    pub fn retry(&self) {
+    pub(crate) fn retry(&self) {
         self.model.borrow_mut().retry();
         self.view.set(self.model.borrow().view.clone());
         self.retry

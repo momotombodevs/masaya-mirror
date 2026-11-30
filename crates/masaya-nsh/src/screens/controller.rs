@@ -30,13 +30,13 @@ use crate::state::MirrorView;
 const ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How a stream ends: `None` when the phone closed it cleanly, else why it broke.
-pub type StreamFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
+type StreamFuture = Pin<Box<dyn Future<Output = Option<String>> + Send>>;
 
 /// The audio's player, until the stream ends. Its errors are logged; they never end the mirror.
-pub type AudioFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+type AudioFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// A mirror session: scrcpy's, or a scripted one in tests.
-pub trait Session: Send + 'static {
+pub(crate) trait Session: Send + 'static {
     /// The video's size when the session opened.
     fn video_size(&self) -> (u32, u32);
     /// Starts the task that sends `batches` to the phone, in order. Called on an engine task.
@@ -115,14 +115,14 @@ impl Session for ScrcpySession {
 
 /// What the phone copies and the guard that keeps it from coming back
 /// ([`crate::clipboard`]).
-pub(crate) struct PhoneClipboard {
+struct PhoneClipboard {
     texts: UnboundedReceiver<String>,
     guard: sink::SharedClipboard,
 }
 
 /// Opens a session for a phone's serial.
-pub type OpenFuture<S> = Pin<Box<dyn Future<Output = Result<S, String>> + Send>>;
-pub type Opener<S> = Rc<dyn Fn(String) -> OpenFuture<S>>;
+type OpenFuture<S> = Pin<Box<dyn Future<Output = Result<S, String>> + Send>>;
+pub(crate) type Opener<S> = Rc<dyn Fn(String) -> OpenFuture<S>>;
 
 /// What the screen owns while it shows: closed and aborted when it goes or starts again.
 pub(crate) struct Running<S: Session = ScrcpySession> {
@@ -372,7 +372,7 @@ impl<S: Session> Mirror<S> {
                     if this.running.borrow().generation != generation {
                         return;
                     }
-                    let text = guard.lock_ok().from_phone(text);
+                    let text = guard.lock_ok().phone_copied(text);
                     if let Some(text) = text {
                         set_clipboard(text);
                     }
@@ -770,7 +770,7 @@ mod tests {
             .clipboard(&key)
             .expect("the clipboard syncs");
         assert_eq!(
-            guard.lock().unwrap().to_phone("del teléfono".to_owned()),
+            guard.lock().unwrap().mac_copied("del teléfono".to_owned()),
             None
         );
     }

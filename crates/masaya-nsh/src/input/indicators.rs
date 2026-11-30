@@ -8,11 +8,11 @@
 use std::time::Duration;
 
 /// How long a released circle stays (fading out) before it goes.
-pub const RELEASE: Duration = Duration::from_millis(350);
+pub(crate) const RELEASE: Duration = Duration::from_millis(350);
 
 /// A circle to draw, in the view's coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Indicator {
+pub(crate) struct Indicator {
     pub x: f64,
     pub y: f64,
     /// Touching: drawn solid. Released: fading out and growing.
@@ -20,7 +20,7 @@ pub struct Indicator {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Indicators {
+pub(crate) struct Indicators {
     current: Option<Indicator>,
     /// Bumped by every press and release.
     token: u64,
@@ -28,21 +28,21 @@ pub struct Indicators {
 
 impl Indicators {
     /// The left button went down: the finger touches at (`x`, `y`).
-    pub fn press(&mut self, x: f64, y: f64) {
+    pub(crate) fn press(&mut self, x: f64, y: f64) {
         self.token = self.token.wrapping_add(1);
         self.current = Some(Indicator { x, y, down: true });
     }
 
     /// The right button (Back): shown as a tap, with no drag to follow. Remove it with
     /// [`Self::expire`] and the token returned once [`RELEASE`] passed.
-    pub fn tap(&mut self, x: f64, y: f64) -> u64 {
+    pub(crate) fn tap(&mut self, x: f64, y: f64) -> u64 {
         self.token = self.token.wrapping_add(1);
         self.current = Some(Indicator { x, y, down: false });
         self.token
     }
 
     /// The finger moved while touching.
-    pub fn drag(&mut self, x: f64, y: f64) {
+    pub(crate) fn drag(&mut self, x: f64, y: f64) {
         if let Some(current) = self.current.as_mut().filter(|current| current.down) {
             current.x = x;
             current.y = y;
@@ -51,7 +51,7 @@ impl Indicators {
 
     /// The finger lifted at (`x`, `y`): the circle fades. Remove it with [`Self::expire`] and the
     /// token returned once [`RELEASE`] passed.
-    pub fn release(&mut self, x: f64, y: f64) -> u64 {
+    pub(crate) fn release(&mut self, x: f64, y: f64) -> u64 {
         self.token = self.token.wrapping_add(1);
         self.current = Some(Indicator { x, y, down: false });
         self.token
@@ -59,7 +59,7 @@ impl Indicators {
 
     /// The release of `token` is over: its circle goes, unless the finger touched again since.
     /// Whether it went.
-    pub fn expire(&mut self, token: u64) -> bool {
+    pub(crate) fn expire(&mut self, token: u64) -> bool {
         if token != self.token || self.current.is_none_or(|current| current.down) {
             return false;
         }
@@ -68,12 +68,12 @@ impl Indicators {
     }
 
     /// Show clicks was turned off, or the view went: nothing to draw.
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.token = self.token.wrapping_add(1);
         self.current = None;
     }
 
-    pub fn current(&self) -> Option<Indicator> {
+    pub(crate) fn current(&self) -> Option<Indicator> {
         self.current
     }
 }

@@ -10,7 +10,7 @@ use super::gop::Frame;
 use super::sink::{Registry, SessionKey};
 
 /// Hands one packet of a `codec` stream to the view of `key`.
-pub fn deliver(registry: &Registry, key: &SessionKey, codec: Codec, packet: MediaPacket) {
+pub(crate) fn deliver(registry: &Registry, key: &SessionKey, codec: Codec, packet: MediaPacket) {
     match packet {
         MediaPacket::Configuration { data } => {
             registry.configure(key, &CodecConfig { codec, data });

@@ -33,7 +33,7 @@ impl PartialEq for Shot {
 
 /// A window's screenshots: what is previewed, and whether a copy or save is running.
 #[derive(Clone)]
-pub struct Captures {
+pub(crate) struct Captures {
     preview: Signal<Option<Shot>>,
     busy: Signal<bool>,
     owner: Owner,
@@ -43,7 +43,7 @@ pub struct Captures {
 impl Captures {
     /// Under the current owner (call it while the screen's component runs); how each screenshot
     /// went shows on `status`.
-    pub fn new(status: StatusLine) -> Self {
+    pub(crate) fn new(status: StatusLine) -> Self {
         Self {
             preview: signal(None),
             busy: signal(false),
@@ -53,19 +53,19 @@ impl Captures {
     }
 
     /// Whether a screenshot is previewed: the video takes no input meanwhile.
-    pub fn previewing(&self) -> Memo<bool> {
+    pub(crate) fn previewing(&self) -> Memo<bool> {
         let preview = self.preview;
         computed(move || preview.with(Option::is_some))
     }
 
     /// Closes the preview without copying or saving.
-    pub fn close_preview(&self) {
+    pub(crate) fn close_preview(&self) {
         self.preview.set(None);
     }
 
     /// Takes a screenshot of the session of `key` and does `then` with it. One at a time: a
     /// second press while one is taken, saved or previewed does nothing.
-    pub fn take(&self, key: SessionKey, then: CaptureAction) {
+    pub(crate) fn take(&self, key: SessionKey, then: CaptureAction) {
         if self.busy.get_untracked() || self.preview.with_untracked(Option::is_some) {
             return;
         }
@@ -149,7 +149,7 @@ impl Captures {
     }
 
     /// The preview dialog over the window, while a screenshot is previewed.
-    pub fn overlay(&self) -> impl IntoElement + use<> {
+    pub(crate) fn overlay(&self) -> impl IntoElement + use<> {
         let this = self.clone();
         let preview = self.preview;
         when(
@@ -256,7 +256,7 @@ async fn save_png(png: Arc<Vec<u8>>) -> Result<String, String> {
 
 /// The save dialog for a `saved` file titled `title`, in the folder last saved to, proposing a
 /// stamped name. The folder picked is remembered (`saveDirectory`). `None` when cancelled.
-pub async fn ask_where(saved: Saved, title: Key) -> Option<PathBuf> {
+pub(crate) async fn ask_where(saved: Saved, title: Key) -> Option<PathBuf> {
     let extension = saved.extension();
     let mut dialog = SaveDialog::new()
         .file_name(saved.file_name(&stamp_now(frames::utc_offset())))

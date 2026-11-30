@@ -12,7 +12,7 @@ use masaya_core::scrcpy::ControlMessage;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 /// The messages of one event, sent as one item of the input channel.
-pub type InputBatch = Vec<ControlMessage>;
+pub(crate) type InputBatch = Vec<ControlMessage>;
 
 /// Hands each message to `send`, one at a time, until the channel closes or `send` answers
 /// `false` (the session is gone). A message the core would reject is skipped and logged.

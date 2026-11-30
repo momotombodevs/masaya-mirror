@@ -3,7 +3,7 @@
 
 /// The square grid of a QR code, row by row: `true` is a dark module.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct QrModules {
+pub(crate) struct QrModules {
     size: usize,
     dark: Vec<bool>,
 }
@@ -14,7 +14,12 @@ const QUIET_ZONE: usize = 4;
 impl QrModules {
     /// The grid of an 8-bit grayscale bitmap with one pixel per module: dark below half
     /// brightness. `None` unless the bitmap is square and `row_bytes` covers each row.
-    pub fn from_luma(width: usize, height: usize, row_bytes: usize, pixels: &[u8]) -> Option<Self> {
+    pub(crate) fn from_luma(
+        width: usize,
+        height: usize,
+        row_bytes: usize,
+        pixels: &[u8],
+    ) -> Option<Self> {
         if width == 0 || width != height || row_bytes < width || pixels.len() < row_bytes * height {
             return None;
         }
@@ -25,17 +30,18 @@ impl QrModules {
         Some(Self { size: width, dark })
     }
 
-    pub fn size(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn size(&self) -> usize {
         self.size
     }
 
-    pub fn is_dark(&self, x: usize, y: usize) -> bool {
+    pub(crate) fn is_dark(&self, x: usize, y: usize) -> bool {
         x < self.size && y < self.size && self.dark[y * self.size + x]
     }
 
     /// An SVG document of the code: one path of unit squares on a white field with its quiet
     /// zone, scaled by whoever shows it.
-    pub fn svg(&self) -> String {
+    pub(crate) fn svg(&self) -> String {
         let side = self.size + 2 * QUIET_ZONE;
         let mut path = String::new();
         for y in 0..self.size {

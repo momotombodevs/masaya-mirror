@@ -11,7 +11,7 @@ use nsh_testing::Headless;
 
 /// Points the app's settings at a temp file (never created unless a test saves) and fixes the
 /// language to Spanish, before anything reads either. Call it first in every test.
-pub fn isolate() {
+pub(crate) fn isolate() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let path = settings_path();
@@ -34,7 +34,7 @@ fn settings_path() -> PathBuf {
     dead_code,
     reason = "each test binary uses its own part of this module"
 )]
-pub fn wait_until(app: &mut Headless, condition: impl Fn(&Headless) -> bool) -> bool {
+pub(crate) fn wait_until(app: &mut Headless, condition: impl Fn(&Headless) -> bool) -> bool {
     for _ in 0..250 {
         if condition(app) {
             return true;

@@ -24,7 +24,7 @@ pub struct Geometry {
 
 impl Geometry {
     /// No video yet: there is nowhere to map a touch, and keys and text need nothing.
-    pub const fn none() -> Self {
+    pub(crate) const fn none() -> Self {
         Self {
             view: ViewSize {
                 width: 0.0,
@@ -80,7 +80,7 @@ pub enum InputEvent {
 
 /// What [`InputTranslator::key_down`] wants the view to do with a key press.
 #[derive(Debug, Clone, PartialEq)]
-pub enum KeyDown {
+pub(crate) enum KeyDown {
     /// Sent as these messages.
     Send(Vec<ControlMessage>),
     /// Text, or a key that may be part of a composition: hand the event to the input system
@@ -128,7 +128,7 @@ fn key(action: u8, key_code: u32, meta_state: u32, repeat: u32) -> ControlMessag
 }
 
 /// A key down and up: the right and middle buttons, and the toolbar's device keys.
-pub fn key_press(key_code: u32) -> Vec<ControlMessage> {
+pub(crate) fn key_press(key_code: u32) -> Vec<ControlMessage> {
     vec![
         key(key_action::DOWN, key_code, 0, 0),
         key(key_action::UP, key_code, 0, 0),
@@ -240,7 +240,7 @@ impl InputTranslator {
 
     /// A key went down. A key code is sent (and remembered, to release on blur); anything that
     /// types goes to the input system, which may compose it with the next key.
-    pub fn key_down(
+    pub(crate) fn key_down(
         &mut self,
         key_code: u16,
         characters: &str,
@@ -270,7 +270,12 @@ impl InputTranslator {
     }
 
     /// A key came up: releases what its press sent; a composed key sends nothing.
-    pub fn key_up(&mut self, key_code: u16, _characters: &str, _flags: u64) -> Vec<ControlMessage> {
+    pub(crate) fn key_up(
+        &mut self,
+        key_code: u16,
+        _characters: &str,
+        _flags: u64,
+    ) -> Vec<ControlMessage> {
         if self.composed.remove(&key_code) {
             return Vec::new();
         }
@@ -283,7 +288,7 @@ impl InputTranslator {
     /// The view lost the keyboard (the window went to the back, another view took focus): the
     /// key-ups and the mouse-up will never come, so a drag in progress lifts where the finger
     /// was and every key held on the phone is released.
-    pub fn release_all(&mut self) -> Vec<ControlMessage> {
+    pub(crate) fn release_all(&mut self) -> Vec<ControlMessage> {
         let mut messages: Vec<ControlMessage> = self
             .pressed
             .take()

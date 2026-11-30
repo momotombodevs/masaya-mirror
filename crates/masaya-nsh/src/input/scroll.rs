@@ -31,7 +31,7 @@ fn delta_to_notches(delta: f64, precise: bool) -> f32 {
 }
 
 /// Both axes: `(scroll_x, scroll_y)` for `ControlMessage::Scroll`.
-pub fn wheel_to_notches(delta_x: f64, delta_y: f64, precise: bool) -> (f32, f32) {
+pub(crate) fn wheel_to_notches(delta_x: f64, delta_y: f64, precise: bool) -> (f32, f32) {
     (
         delta_to_notches(delta_x, precise),
         delta_to_notches(delta_y, precise),

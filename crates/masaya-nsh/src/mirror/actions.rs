@@ -23,7 +23,7 @@ pub enum DeviceKey {
 
 impl DeviceKey {
     /// Its Android `KeyEvent` key code.
-    pub fn key_code(self) -> u32 {
+    pub(crate) fn key_code(self) -> u32 {
         match self {
             Self::Home => keycode::HOME,
             Self::Back => keycode::BACK,

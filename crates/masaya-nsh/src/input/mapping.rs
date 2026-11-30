@@ -27,17 +27,17 @@ pub struct VideoSize {
 /// The video's size, written by the stream (it changes when the phone rotates) and read by the
 /// view, on other threads.
 #[derive(Debug, Default)]
-pub struct SharedSize(AtomicU64);
+pub(crate) struct SharedSize(AtomicU64);
 
 impl SharedSize {
     /// Stores `size`; whether it differs from the one before.
-    pub fn set(&self, size: VideoSize) -> bool {
+    pub(crate) fn set(&self, size: VideoSize) -> bool {
         let packed = u64::from(size.width) << 32 | u64::from(size.height);
         self.0.swap(packed, Ordering::Relaxed) != packed
     }
 
     /// The size, `None` before the stream gave one.
-    pub fn get(&self) -> Option<VideoSize> {
+    pub(crate) fn get(&self) -> Option<VideoSize> {
         let packed = self.0.load(Ordering::Relaxed);
         let size = VideoSize {
             width: (packed >> 32) as u32,
@@ -89,7 +89,7 @@ fn content_rect(view: ViewSize, video: VideoSize) -> Option<Rect> {
 /// started on the video), points are not limited to the video, negative ones included, so a
 /// drag off the edge still ends where the finger left; they stay within
 /// ±[`MAX_POINTER_REACH`], so its up is always accepted. `None` while there is no content.
-pub fn map_point(
+pub(crate) fn map_point(
     point: (f64, f64),
     view: ViewSize,
     video: VideoSize,

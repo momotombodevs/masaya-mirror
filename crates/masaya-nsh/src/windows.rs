@@ -170,7 +170,7 @@ impl OpenMirrors {
     /// The screen of the window of `serial` made under `generation` hears its events on the
     /// receiver returned, until the window closes. A newer listen replaces it. A window that is
     /// not the open one of its phone (it closed, or a newer one opened) hears nothing.
-    pub fn listen(&self, serial: &str, generation: u64) -> UnboundedReceiver<WindowEvent> {
+    pub(crate) fn listen(&self, serial: &str, generation: u64) -> UnboundedReceiver<WindowEvent> {
         let (sender, receiver) = unbounded_channel();
         let mut state = self.state();
         if state.open.get(serial) == Some(&generation) {
@@ -182,7 +182,7 @@ impl OpenMirrors {
     }
 
     /// The video of the window of `serial` made under `generation` runs (`true`) or not.
-    pub fn set_running(&self, serial: &str, generation: u64, running: bool) {
+    pub(crate) fn set_running(&self, serial: &str, generation: u64, running: bool) {
         let mut state = self.state();
         if state.open.get(serial) != Some(&generation) {
             return;
@@ -195,7 +195,7 @@ impl OpenMirrors {
     }
 
     /// Whether the video of the window of `serial` made under `generation` runs.
-    pub fn is_running(&self, serial: &str, generation: u64) -> bool {
+    pub(crate) fn is_running(&self, serial: &str, generation: u64) -> bool {
         let state = self.state();
         state.open.get(serial) == Some(&generation) && state.running.contains(serial)
     }
@@ -212,7 +212,7 @@ impl OpenMirrors {
 
     /// Asks the host to close the window of `serial` made under `generation` (the screen's
     /// Close button, or Escape without video). Its close then reports [`Self::closed`].
-    pub fn close_window(&self, serial: &str, generation: u64) {
+    pub(crate) fn close_window(&self, serial: &str, generation: u64) {
         if self.state().open.get(serial) != Some(&generation) {
             return;
         }
@@ -221,7 +221,8 @@ impl OpenMirrors {
         }
     }
 
-    pub fn is_open(&self, serial: &str) -> bool {
+    #[cfg(test)]
+    pub(crate) fn is_open(&self, serial: &str) -> bool {
         self.state().open.contains_key(serial)
     }
 
@@ -231,7 +232,7 @@ impl OpenMirrors {
     }
 
     /// The open phones, each time they change.
-    pub fn subscribe(&self) -> watch::Receiver<BTreeSet<String>> {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<BTreeSet<String>> {
         self.serials.subscribe()
     }
 
@@ -242,7 +243,7 @@ impl OpenMirrors {
     }
 
     /// Each refresh asked for from now on.
-    pub fn refresh_requests(&self) -> watch::Receiver<u64> {
+    pub(crate) fn refresh_requests(&self) -> watch::Receiver<u64> {
         self.refreshes.subscribe()
     }
 
@@ -253,7 +254,7 @@ impl OpenMirrors {
     }
 
     /// Each Wi-Fi panel asked for from now on.
-    pub fn wifi_requests(&self) -> watch::Receiver<u64> {
+    pub(crate) fn wifi_requests(&self) -> watch::Receiver<u64> {
         self.wifi.subscribe()
     }
 

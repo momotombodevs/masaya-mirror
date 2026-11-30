@@ -18,7 +18,7 @@ use crate::source::DeviceSource;
 
 /// How the last pairing ended, under the panel's action.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome {
+enum Outcome {
     Done(String),
     Cancelled,
     Failed(String),
@@ -85,7 +85,7 @@ fn new_pairing() -> Option<(PairingCode, String)> {
 /// The panel, over whatever is under it. `on_paired` runs when a phone paired (the list
 /// refreshes); `on_close` when the user closes it (its Close button, or a press beside it). Closing
 /// it cancels a pairing in progress.
-pub fn wifi_panel(
+pub(crate) fn wifi_panel(
     source: Arc<dyn DeviceSource>,
     on_paired: Rc<dyn Fn()>,
     on_close: Rc<dyn Fn()>,

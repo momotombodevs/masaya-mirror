@@ -18,7 +18,7 @@ use crate::mirror::codec::CodecConfig;
 use crate::mirror::gop::Frame;
 
 /// Records the stream as a GIF at `path`.
-pub struct GifWriter {
+pub(crate) struct GifWriter {
     path: PathBuf,
     segment: Segment,
     decoder: Option<FrameDecoder>,
@@ -30,7 +30,7 @@ pub struct GifWriter {
 
 impl GifWriter {
     /// A recording to `path`, written when it finishes.
-    pub fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         Self {
             path,
             segment: Segment::new(u64::MAX),

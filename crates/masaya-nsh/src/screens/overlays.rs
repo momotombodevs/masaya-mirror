@@ -13,14 +13,14 @@ use crate::status::{STATUS_TIMEOUT, StatusMessage};
 /// A window's status line: a message for the user and the screen reader, shown in a pill over
 /// the video. Cheap to copy; made under the screen's owner, its timers live as long as it.
 #[derive(Clone, Copy)]
-pub struct StatusLine {
+pub(crate) struct StatusLine {
     message: Signal<StatusMessage>,
     owner: Owner,
 }
 
 impl StatusLine {
     /// Under the current owner (call it while the screen's component runs).
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             message: signal(StatusMessage::default()),
             owner: Owner::current(),
@@ -28,7 +28,7 @@ impl StatusLine {
     }
 
     /// Shows `message` for a while, unless another replaces it.
-    pub fn show(self, message: &str) {
+    pub(crate) fn show(self, message: &str) {
         announce_for_accessibility(message.to_owned());
         let mut token = 0;
         self.message.update(|status| token = status.show(message));
@@ -43,25 +43,25 @@ impl StatusLine {
     }
 
     /// Shows `message` until the next one.
-    pub fn hold(self, message: &str) {
+    pub(crate) fn hold(self, message: &str) {
         announce_for_accessibility(message.to_owned());
         self.message.update(|status| {
             status.show(message);
         });
     }
 
-    pub fn clear(self) {
+    pub(crate) fn clear(self) {
         self.message.update(StatusMessage::clear);
     }
 
     /// The message shown, empty for none.
-    pub fn text(self) -> String {
+    pub(crate) fn text(self) -> String {
         self.message.with(StatusMessage::text)
     }
 
     /// The pill at the top of the stage, over the video: it shows at any window width, where the
     /// toolbar's buttons leave no room.
-    pub fn pill(self) -> impl IntoElement {
+    pub(crate) fn pill(self) -> impl IntoElement {
         let message = move || self.text();
         view()
             .absolute()
@@ -95,7 +95,10 @@ impl StatusLine {
 
 /// Over the video's last frame while the stream comes back: what happened, which attempt runs,
 /// and a way to close the window instead of waiting.
-pub fn reconnecting_overlay(state: Signal<MirrorView>, on_close: Rc<dyn Fn()>) -> impl IntoElement {
+pub(crate) fn reconnecting_overlay(
+    state: Signal<MirrorView>,
+    on_close: Rc<dyn Fn()>,
+) -> impl IntoElement {
     ui::scrim()
         .items_center()
         .justify_center()

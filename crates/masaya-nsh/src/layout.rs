@@ -3,9 +3,9 @@
 //! tested; `macos/windows.rs` applies the result.
 
 /// Height of the toolbar at the top of the window's content.
-pub const TOOLBAR_HEIGHT: f64 = 52.0;
+pub(crate) const TOOLBAR_HEIGHT: f64 = 52.0;
 /// Height of the navigation bar under the screen, when it is shown.
-pub const NAVIGATION_BAR_HEIGHT: f64 = 40.0;
+pub(crate) const NAVIGATION_BAR_HEIGHT: f64 = 40.0;
 /// The smallest content a mirror window can be resized to.
 const MIN_CONTENT_WIDTH: f64 = 280.0;
 const MIN_CONTENT_HEIGHT: f64 = 480.0;
@@ -18,13 +18,13 @@ const MIN_STAGE_HEIGHT: f64 = 480.0;
 
 /// A size in points.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Size {
+pub(crate) struct Size {
     pub width: f64,
     pub height: f64,
 }
 
 impl Size {
-    pub const fn new(width: f64, height: f64) -> Self {
+    pub(crate) const fn new(width: f64, height: f64) -> Self {
         Self { width, height }
     }
 }
@@ -47,7 +47,7 @@ fn compute_stage_size(video: Size, work_area: Size, extra_chrome_height: f64) ->
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Orientation {
+pub(crate) enum Orientation {
     Portrait,
     Landscape,
 }
@@ -79,7 +79,7 @@ fn rotated_stage_size(
 }
 
 /// The smallest content for a video of `orientation`.
-pub fn min_content_size(orientation: Orientation) -> Size {
+pub(crate) fn min_content_size(orientation: Orientation) -> Size {
     Size::new(
         MIN_CONTENT_WIDTH,
         match orientation {
@@ -91,14 +91,14 @@ pub fn min_content_size(orientation: Orientation) -> Size {
 
 /// What the window becomes: its content size and the smallest it may be resized to.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Resize {
+pub(crate) struct Resize {
     pub content: Size,
     pub min: Size,
 }
 
 /// What the window around the video is like when the video's size changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WindowNow {
+pub(crate) struct WindowNow {
     /// Its content size now.
     pub content: Size,
     /// The visible part of its screen (no menu bar, no Dock).
@@ -111,14 +111,19 @@ pub struct WindowNow {
 /// One mirror window's layout over its life: sized to the first video, then turned with the
 /// phone. It outlives a reconnect, so a stream that comes back does not undo the user's resize.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct WindowLayout {
+pub(crate) struct WindowLayout {
     applied: bool,
     orientation: Option<Orientation>,
 }
 
 impl WindowLayout {
     /// The video is now `width`×`height`: how to resize the window, if at all.
-    pub fn video_changed(&mut self, width: u32, height: u32, window: WindowNow) -> Option<Resize> {
+    pub(crate) fn video_changed(
+        &mut self,
+        width: u32,
+        height: u32,
+        window: WindowNow,
+    ) -> Option<Resize> {
         if width == 0 || height == 0 {
             return None;
         }

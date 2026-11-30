@@ -8,26 +8,26 @@ use crate::mirror::gop::Frame;
 use crate::mirror::sink::{FrameSink, RecordSink};
 
 /// A real 64×64 baseline stream (x264), so CoreMedia accepts its parameter sets.
-pub const SPS: &[u8] = &[
+pub(crate) const SPS: &[u8] = &[
     0x67, 0x42, 0xc0, 0x0a, 0xdc, 0x42, 0x6c, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40, 0x00, 0x00,
     0x03, 0x00, 0x83, 0xc4, 0x89, 0xe0,
 ];
-pub const PPS: &[u8] = &[0x68, 0xce, 0x0f, 0x2c, 0x80];
-pub const IDR: &[u8] = &[
+pub(crate) const PPS: &[u8] = &[0x68, 0xce, 0x0f, 0x2c, 0x80];
+pub(crate) const IDR: &[u8] = &[
     0x65, 0x88, 0x84, 0x04, 0xbc, 0x98, 0xa0, 0x00, 0x38, 0xa3, 0x27, 0x27, 0x27, 0x5d, 0x75, 0xd7,
     0x5d, 0x75, 0xd7, 0x5d, 0x75, 0xd7, 0x80,
 ];
 /// A delta frame: what it holds does not matter, only that it is not a keyframe.
-pub const DELTA: &[u8] = &[0x41, 0x9a, 0x00, 0x01];
+pub(crate) const DELTA: &[u8] = &[0x41, 0x9a, 0x00, 0x01];
 
 /// ffmpeg's `testsrc` at 32×32 through x264 baseline: a keyframe and two P-frames, so delta
 /// frames really decode from it.
-pub const MOVING_SPS: &[u8] = &[
+pub(crate) const MOVING_SPS: &[u8] = &[
     0x67, 0x42, 0xc0, 0x0a, 0xd9, 0x09, 0x6c, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40, 0x00, 0x00,
     0x05, 0x03, 0xc4, 0x89, 0x92,
 ];
-pub const MOVING_PPS: &[u8] = &[0x68, 0xcb, 0x83, 0xcb, 0x20];
-pub const MOVING_IDR: &[u8] = &[
+pub(crate) const MOVING_PPS: &[u8] = &[0x68, 0xcb, 0x83, 0xcb, 0x20];
+pub(crate) const MOVING_IDR: &[u8] = &[
     0x65, 0x88, 0x84, 0x19, 0xfb, 0x14, 0x42, 0xc0, 0x1f, 0x8d, 0x8a, 0x00, 0x02, 0x02, 0x30, 0x00,
     0xcd, 0xb6, 0xf9, 0x4d, 0x80, 0x01, 0x00, 0x02, 0x9b, 0x22, 0x4c, 0x6f, 0x73, 0x27, 0xbf, 0xff,
     0x8b, 0x00, 0x7e, 0xdb, 0x94, 0x11, 0x5e, 0x0f, 0x02, 0x31, 0x4d, 0x96, 0xe8, 0xbc, 0x08, 0x59,
@@ -55,11 +55,11 @@ pub const MOVING_IDR: &[u8] = &[
     0xa6, 0x03, 0xba, 0x4b, 0x4e, 0x40, 0x3c, 0xa0, 0x1f, 0x54, 0x3a, 0x9b, 0xa8, 0x91, 0x4d, 0x18,
     0x65, 0xa0,
 ];
-pub const MOVING_P1: &[u8] = &[
+pub(crate) const MOVING_P1: &[u8] = &[
     0x41, 0x9a, 0x38, 0x3b, 0xbe, 0x08, 0xe2, 0xe2, 0xde, 0x51, 0x2a, 0xf0, 0x51, 0x15, 0xb6, 0xf1,
     0xca, 0x5f, 0x30, 0x99, 0x40,
 ];
-pub const MOVING_P2: &[u8] = &[
+pub(crate) const MOVING_P2: &[u8] = &[
     0x41, 0x9a, 0x54, 0x04, 0xbb, 0xf0, 0xc4, 0x5c, 0x8c, 0x86, 0x32, 0xdb, 0xae, 0x01, 0xc0, 0x17,
     0x0d, 0xbe, 0x6f, 0xc4, 0x3a, 0x3f, 0xdf, 0x0d, 0xc5, 0x67, 0x64, 0xf7, 0x8b, 0x18, 0x0d, 0xc6,
     0x39, 0xdf, 0xf0,
@@ -67,15 +67,15 @@ pub const MOVING_P2: &[u8] = &[
 
 /// ffmpeg's `testsrc` at 64×64 through x265 (Main, 4:2:0, no B-frames): VPS, SPS, PPS, an IDR
 /// and two P-frames, one NAL unit each.
-pub const HEVC_64: &[u8] = include_bytes!("../tests/fixtures/testsrc-64x64.h265");
+pub(crate) const HEVC_64: &[u8] = include_bytes!("../tests/fixtures/testsrc-64x64.h265");
 
 /// `units` after 4-byte start codes.
-pub fn annexb(units: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn annexb(units: &[&[u8]]) -> Vec<u8> {
     annexb_with(units, &[0, 0, 0, 1])
 }
 
 /// `units`, each after `start_code`.
-pub fn annexb_with(units: &[&[u8]], start_code: &[u8]) -> Vec<u8> {
+pub(crate) fn annexb_with(units: &[&[u8]], start_code: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for unit in units {
         out.extend_from_slice(start_code);
@@ -85,7 +85,7 @@ pub fn annexb_with(units: &[&[u8]], start_code: &[u8]) -> Vec<u8> {
 }
 
 /// An H.264 configuration packet of `units`.
-pub fn h264(units: &[&[u8]]) -> CodecConfig {
+pub(crate) fn h264(units: &[&[u8]]) -> CodecConfig {
     CodecConfig {
         codec: Codec::H264,
         data: annexb(units),
@@ -93,11 +93,11 @@ pub fn h264(units: &[&[u8]]) -> CodecConfig {
 }
 
 /// A frame of the real 64×64 H.264 stream: its keyframe, presented at `pts`.
-pub fn keyframe(pts: u64) -> Frame {
+pub(crate) fn keyframe(pts: u64) -> Frame {
     frame(annexb(&[IDR]), true, pts)
 }
 
-pub fn frame(data: Vec<u8>, keyframe: bool, pts: u64) -> Frame {
+pub(crate) fn frame(data: Vec<u8>, keyframe: bool, pts: u64) -> Frame {
     Frame {
         data: data.into(),
         keyframe,
@@ -106,12 +106,12 @@ pub fn frame(data: Vec<u8>, keyframe: bool, pts: u64) -> Frame {
 }
 
 /// [`HEVC_64`]'s NAL units, in order.
-pub fn hevc_units() -> Vec<&'static [u8]> {
+pub(crate) fn hevc_units() -> Vec<&'static [u8]> {
     split_annexb(HEVC_64).expect("the fixture is Annex-B")
 }
 
 /// [`HEVC_64`]'s frames (IDR, P, P), each as the Annex-B packet scrcpy sends.
-pub fn hevc_frames() -> Vec<Vec<u8>> {
+pub(crate) fn hevc_frames() -> Vec<Vec<u8>> {
     hevc_units()[3..]
         .iter()
         .map(|unit| annexb(&[unit]))
@@ -119,7 +119,7 @@ pub fn hevc_frames() -> Vec<Vec<u8>> {
 }
 
 /// [`HEVC_64`]'s configuration packet: VPS, SPS and PPS.
-pub fn hevc_config() -> CodecConfig {
+pub(crate) fn hevc_config() -> CodecConfig {
     CodecConfig {
         codec: Codec::H265,
         data: annexb(&hevc_units()[..3]),
@@ -128,10 +128,10 @@ pub fn hevc_config() -> CodecConfig {
 
 /// A view and a recording at once: writes down, as text, each call that reaches it.
 #[derive(Default)]
-pub struct Seen(Mutex<Vec<String>>);
+pub(crate) struct Seen(Mutex<Vec<String>>);
 
 impl Seen {
-    pub fn calls(&self) -> Vec<String> {
+    pub(crate) fn calls(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
 
