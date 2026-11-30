@@ -18,6 +18,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 
+# Dependencies keep line numbers for backtraces but not full debug info: a smaller target and a
+# faster clean build. Masaya's own crates keep full debug info.
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
 [profile.release]
 codegen-units = 1
 lto = true
