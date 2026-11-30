@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::clipboard::ClipboardSync;
+use crate::lock::LockExt;
 use crate::mirror::codec::CodecConfig;
 use crate::mirror::control::InputBatch;
 use crate::mirror::gop::{Frame, Gop};
@@ -32,8 +33,7 @@ pub trait FrameSink: Send + Sync {
     /// A codec configuration (the parameter sets, Annex-B) and its codec. Comes first, and again
     /// when the stream changes (the phone rotated).
     fn configure(&self, config: &CodecConfig);
-    /// One frame (Annex-B), with the phone's presentation time in microseconds.
-    fn frame(&self, data: &[u8], keyframe: bool, pts: u64);
+    fn frame(&self, frame: &Frame);
 }
 
 /// What records a session. Its calls must only queue: the registry makes some with its lock held.
@@ -79,10 +79,7 @@ pub struct Registry {
 
 impl Registry {
     fn slots(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
-        // A panic while holding the lock leaves plain data behind: keep using it.
-        self.slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.slots.lock_ok()
     }
 
     /// The session of `key` started: its view, packets and input can find each other.
@@ -186,7 +183,7 @@ impl Registry {
             (slot.sink.clone(), slot.recorder.clone(), stale)
         };
         if let Some(sink) = sink {
-            sink.frame(&frame.data, frame.keyframe, frame.pts);
+            sink.frame(&frame);
         }
         if let Some(recorder) = recorder {
             recorder.frame(&frame);
@@ -254,6 +251,7 @@ mod tests {
     use super::*;
     use crate::mirror::codec::Codec;
     use crate::mirror::gop;
+    use crate::test_support::Seen;
 
     fn config(codec: Codec, data: &[u8]) -> CodecConfig {
         CodecConfig {
@@ -266,138 +264,85 @@ mod tests {
         config(Codec::H264, data)
     }
 
-    #[derive(Default)]
-    struct Recorder {
-        seen: Mutex<Vec<String>>,
-    }
-
-    impl FrameSink for Recorder {
-        fn configure(&self, config: &CodecConfig) {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(format!("config {}", config.data.len()));
-        }
-        fn frame(&self, data: &[u8], keyframe: bool, pts: u64) {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(format!("frame {} {keyframe} {pts}", data.len()));
-        }
-    }
-
-    impl RecordSink for Recorder {
-        fn pressed(&self, pts: Option<u64>) {
-            self.seen.lock().unwrap().push(format!("pressed {pts:?}"));
-        }
-        fn configure(&self, config: &CodecConfig) {
-            FrameSink::configure(self, config);
-        }
-        fn frame(&self, frame: &Frame) {
-            FrameSink::frame(self, &frame.data, frame.keyframe, frame.pts);
-        }
-    }
-
-    fn seen(recorder: &Recorder) -> Vec<String> {
-        recorder.seen.lock().unwrap().clone()
-    }
-
     fn frame(len: usize, keyframe: bool, pts: u64) -> Frame {
-        Frame {
-            data: vec![0; len].into(),
-            keyframe,
-            pts,
-        }
+        crate::test_support::frame(vec![0; len], keyframe, pts)
+    }
+
+    fn open(key: &str) -> Registry {
+        let registry = Registry::default();
+        registry.open(key);
+        registry
+    }
+
+    fn view_of(registry: &Registry, key: &str) -> Arc<Seen> {
+        let view = Arc::new(Seen::default());
+        registry.attach(key, view.clone());
+        view
+    }
+
+    fn recorder_of(registry: &Registry, key: &str) -> Arc<Seen> {
+        let recorder = Arc::new(Seen::default());
+        registry.record(key, recorder.clone()).unwrap();
+        recorder
     }
 
     #[test]
-    fn frames_reach_the_attached_view() {
-        let registry = Registry::default();
-        registry.open("a");
-        let recorder = Arc::new(Recorder::default());
-        registry.attach("a", recorder.clone());
+    fn frames_reach_the_attached_view_and_a_late_one_still_gets_the_configuration() {
+        let registry = open("a");
+        let view = view_of(&registry, "a");
         registry.configure("a", &h264(&[1, 2]));
         registry.frame("a", frame(3, true, 7));
         registry.frame("b", frame(1, false, 8));
-        assert_eq!(seen(&recorder), ["config 2", "frame 3 true 7"]);
-    }
+        assert_eq!(view.calls(), ["config H264 2", "frame 3 true 7"]);
 
-    #[test]
-    fn a_late_view_still_gets_the_configuration() {
-        let registry = Registry::default();
-        registry.open("a");
-        registry.configure("a", &h264(&[1, 2, 3]));
-        registry.frame("a", frame(1, true, 0));
-        let recorder = Arc::new(Recorder::default());
-        registry.attach("a", recorder.clone());
-        assert_eq!(seen(&recorder), ["config 3"]);
+        let late = view_of(&registry, "a");
+        assert_eq!(late.calls(), ["config H264 2"]);
     }
 
     #[test]
     fn detaching_an_old_view_keeps_the_new_one() {
-        let registry = Registry::default();
-        registry.open("a");
-        let old: Arc<dyn FrameSink> = Arc::new(Recorder::default());
-        let new = Arc::new(Recorder::default());
+        let registry = open("a");
+        let old: Arc<dyn FrameSink> = Arc::new(Seen::default());
         registry.attach("a", old.clone());
-        registry.attach("a", new.clone());
+        let new = view_of(&registry, "a");
         registry.detach("a", &old);
         registry.frame("a", frame(1, false, 5));
-        assert_eq!(seen(&new), ["frame 1 false 5"]);
+        assert_eq!(new.calls(), ["frame 1 false 5"]);
     }
 
     #[test]
-    fn a_closed_session_drops_its_frames() {
-        let registry = Registry::default();
-        registry.open("a");
-        let recorder = Arc::new(Recorder::default());
-        registry.attach("a", recorder.clone());
+    fn a_closed_session_drops_its_frames_and_is_not_recreated_by_late_packets_or_views() {
+        let registry = open("a");
+        let view = view_of(&registry, "a");
         registry.close("a");
+        registry.configure("a", &h264(&[1]));
         registry.frame("a", frame(1, true, 0));
-        assert!(seen(&recorder).is_empty());
+        let late = view_of(&registry, "a");
+        assert!(view.calls().is_empty() && late.calls().is_empty());
+        assert!(!registry.is_open("a"));
+        let recorder = Arc::new(Seen::default());
+        assert_eq!(registry.record("a", recorder), Err(NoSession));
     }
 
     #[test]
-    fn the_view_finds_the_sessions_input_until_it_closes() {
-        let registry = Registry::default();
-        registry.open("a");
+    fn the_view_finds_the_sessions_input_and_clipboard_until_it_closes() {
+        let registry = open("a");
+        assert!(registry.clipboard("a").is_none(), "no clipboard sync");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         registry.set_input("a", tx);
+        registry.set_clipboard("a", SharedClipboard::default());
         let input = registry.input("a").unwrap();
         input.send(vec![ControlMessage::Rotate]).unwrap();
         assert_eq!(rx.try_recv().unwrap(), [ControlMessage::Rotate]);
-        registry.close("a");
-        assert!(registry.input("a").is_none());
-    }
-
-    #[test]
-    fn the_view_finds_the_clipboard_only_of_a_session_that_syncs_it() {
-        let registry = Registry::default();
-        registry.open("a");
-        assert!(registry.clipboard("a").is_none());
-        registry.set_clipboard("a", SharedClipboard::default());
         assert!(registry.clipboard("a").is_some());
         registry.close("a");
+        assert!(registry.input("a").is_none());
         assert!(registry.clipboard("a").is_none());
-    }
-
-    #[test]
-    fn a_closed_session_is_not_recreated_by_late_packets_or_views() {
-        let registry = Registry::default();
-        registry.open("a");
-        registry.close("a");
-        registry.configure("a", &h264(&[1]));
-        let recorder = Arc::new(Recorder::default());
-        registry.attach("a", recorder.clone());
-        registry.frame("a", frame(1, true, 0));
-        assert!(seen(&recorder).is_empty());
-        assert!(registry.slots().is_empty());
     }
 
     #[test]
     fn a_snapshot_starts_at_the_last_keyframe_of_the_current_stream() {
-        let registry = Registry::default();
-        registry.open("a");
+        let registry = open("a");
         assert!(registry.snapshot("a").is_none());
         registry.configure("a", &config(Codec::H265, &[1]));
         let before_any_keyframe = frame(1, false, 1);
@@ -413,76 +358,47 @@ mod tests {
         assert!(registry.snapshot("a").is_none());
     }
 
-    fn recorder_of(registry: &Registry, key: &str) -> Arc<Recorder> {
-        let recorder = Arc::new(Recorder::default());
-        registry.record(key, recorder.clone()).unwrap();
-        recorder
-    }
-
     #[test]
     fn a_recording_hears_the_press_and_the_last_keyframe_at_once_then_follows_the_stream() {
-        let registry = Registry::default();
-        registry.open("a");
+        let registry = open("a");
         registry.configure("a", &h264(&[7]));
         registry.frame("a", frame(4, true, 1));
         registry.frame("a", frame(2, false, 2));
         let recorder = recorder_of(&registry, "a");
         assert_eq!(
-            seen(&recorder),
+            recorder.calls(),
             [
                 "pressed Some(2)",
-                "config 1",
+                "config H264 1",
                 "frame 4 true 1",
                 "frame 2 false 2"
             ]
         );
-        registry.frame("a", frame(3, false, 3));
-        assert_eq!(seen(&recorder).last().unwrap(), "frame 3 false 3");
+        registry.configure("a", &h264(&[2, 2]));
+        registry.frame("a", frame(9, true, 3));
+        assert_eq!(recorder.calls()[4..], ["config H264 2", "frame 9 true 3"]);
         let as_sink: Arc<dyn RecordSink> = recorder.clone();
         registry.stop_recording("a", &as_sink);
         registry.frame("a", frame(6, false, 5));
-        assert_eq!(seen(&recorder).len(), 5);
-    }
-
-    #[test]
-    fn a_recording_follows_the_stream_into_a_new_configuration() {
-        let registry = Registry::default();
-        registry.open("a");
-        registry.configure("a", &h264(&[1]));
-        registry.frame("a", frame(4, true, 1));
-        let recorder = recorder_of(&registry, "a");
-        registry.configure("a", &h264(&[2, 2]));
-        registry.frame("a", frame(9, true, 2));
-        assert_eq!(
-            seen(&recorder)[3..],
-            ["config 2".to_owned(), "frame 9 true 2".to_owned()]
-        );
+        assert_eq!(recorder.calls().len(), 6);
     }
 
     #[test]
     fn a_recording_without_a_keyframe_kept_waits_for_the_next_one() {
-        let registry = Registry::default();
-        registry.open("a");
+        let registry = open("a");
         registry.configure("a", &h264(&[1]));
         registry.frame("a", frame(1, false, 1));
         let empty = recorder_of(&registry, "a");
-        assert_eq!(seen(&empty), ["pressed Some(1)", "config 1"]);
+        assert_eq!(empty.calls(), ["pressed Some(1)", "config H264 1"]);
 
         registry.open("b");
         registry.configure("b", &h264(&[1]));
         registry.frame("b", frame(gop::MAX_BYTES / 2, true, 1));
         registry.frame("b", frame(gop::MAX_BYTES / 2 + 1, false, 2));
         let overflowed = recorder_of(&registry, "b");
-        assert_eq!(seen(&overflowed), ["pressed Some(2)", "config 1"]);
+        assert_eq!(overflowed.calls(), ["pressed Some(2)", "config H264 1"]);
         registry.frame("b", frame(3, true, 3));
-        assert_eq!(seen(&overflowed).last().unwrap(), "frame 3 true 3");
-    }
-
-    #[test]
-    fn a_closed_session_cannot_be_recorded() {
-        let registry = Registry::default();
-        let recorder = Arc::new(Recorder::default());
-        assert_eq!(registry.record("closed", recorder), Err(NoSession));
+        assert_eq!(overflowed.calls().last().unwrap(), "frame 3 true 3");
     }
 
     #[test]

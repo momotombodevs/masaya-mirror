@@ -1,6 +1,6 @@
 //! "Show clicks": a circle under the pointer while it touches the phone's screen, so whoever
-//! watches the window sees where it is tapped. Ports `TouchIndicators.tsx` as plain state; the
-//! view draws it (`macos/input_view.rs`) and runs the release timer, handing back the token it
+//! watches the window sees where it is tapped. Plain state: the view draws it
+//! (`macos/click_indicator.rs`) and runs the release timer, handing back the token it
 //! got so a timer of an older release never removes a newer touch.
 //!
 //! The Mac has one pointer, the mouse: one indicator at most.

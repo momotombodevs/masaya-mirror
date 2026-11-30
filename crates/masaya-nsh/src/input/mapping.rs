@@ -1,13 +1,14 @@
 //! Where a point of the mirror view lands on the phone's screen.
 //!
 //! The video keeps its aspect ratio inside the view, so it is letterboxed: bars above and below
-//! or on the sides. The renderer's mapping (`useMirrorInput.ts`) assumed the canvas had the
-//! video's aspect, so a click on a bar landed off by the bar's size; this one maps through the
-//! content's own rectangle. AppKit's views put their origin at the bottom left unless flipped.
+//! or on the sides. A point maps through the content's own rectangle, so a click on a bar never
+//! lands off by the bar's size. AppKit's views put their origin at the bottom left unless flipped.
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The farthest a pointer may be from the screen's origin: `masaya_core` rejects a touch past
 /// ±10 000 (its largest video dimension), and a lost up would leave the finger stuck down.
-pub const MAX_POINTER_REACH: i32 = 10_000;
+const MAX_POINTER_REACH: i32 = 10_000;
 
 /// A size in view points.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,13 +24,36 @@ pub struct VideoSize {
     pub height: u32,
 }
 
+/// The video's size, written by the stream (it changes when the phone rotates) and read by the
+/// view, on other threads.
+#[derive(Debug, Default)]
+pub struct SharedSize(AtomicU64);
+
+impl SharedSize {
+    /// Stores `size`; whether it differs from the one before.
+    pub fn set(&self, size: VideoSize) -> bool {
+        let packed = u64::from(size.width) << 32 | u64::from(size.height);
+        self.0.swap(packed, Ordering::Relaxed) != packed
+    }
+
+    /// The size, `None` before the stream gave one.
+    pub fn get(&self) -> Option<VideoSize> {
+        let packed = self.0.load(Ordering::Relaxed);
+        let size = VideoSize {
+            width: (packed >> 32) as u32,
+            height: packed as u32,
+        };
+        (size.width > 0 && size.height > 0).then_some(size)
+    }
+}
+
 /// A rectangle in view points, origin at the top left.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
+struct Rect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
 }
 
 impl Rect {
@@ -44,7 +68,7 @@ fn usable(value: f64) -> bool {
 
 /// The part of the view the video fills, centered, with its aspect ratio kept. `None` while the
 /// view or the video has no area.
-pub fn content_rect(view: ViewSize, video: VideoSize) -> Option<Rect> {
+fn content_rect(view: ViewSize, video: VideoSize) -> Option<Rect> {
     if !usable(view.width) || !usable(view.height) || video.width == 0 || video.height == 0 {
         return None;
     }
@@ -111,16 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wide_view_gets_bars_on_the_sides() {
+    fn a_wide_view_gets_bars_on_the_sides_and_a_tall_one_above_and_below() {
         let rect = content_rect(view(1000.0, 1000.0), PHONE).unwrap();
         assert!((rect.height - 1000.0).abs() < 1e-9);
         assert!((rect.width - 450.0).abs() < 1e-9);
         assert!((rect.x - 275.0).abs() < 1e-9);
         assert_eq!(rect.y, 0.0);
-    }
 
-    #[test]
-    fn a_tall_view_gets_bars_above_and_below() {
         let rect = content_rect(view(540.0, 2000.0), PHONE).unwrap();
         assert!((rect.width - 540.0).abs() < 1e-9);
         assert!((rect.height - 1200.0).abs() < 1e-9);
@@ -143,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_through_the_letterbox() {
+    fn maps_through_the_letterbox_and_ignores_a_press_on_a_bar() {
         // Content at x 275..725 in a 1000×1000 view.
         let v = view(1000.0, 1000.0);
         assert_eq!(map_point((275.0, 0.0), v, PHONE, true, false), Some((0, 0)));
@@ -151,11 +172,13 @@ mod tests {
             map_point((500.0, 500.0), v, PHONE, true, false),
             Some((540, 1200))
         );
-        // The renderer's view-wide mapping sent the content's left edge to x 297, not 0.
         assert_eq!(
             map_point((724.9, 999.9), v, PHONE, true, false),
             Some((1079, 2399))
         );
+        assert_eq!(map_point((100.0, 500.0), v, PHONE, true, false), None);
+        assert_eq!(map_point((725.0, 500.0), v, PHONE, true, false), None);
+        assert_eq!(map_point((f64::NAN, 500.0), v, PHONE, true, false), None);
     }
 
     #[test]
@@ -174,14 +197,6 @@ mod tests {
             map_point((0.0, 250.0), v, PHONE, true, false),
             Some((0, 600))
         );
-    }
-
-    #[test]
-    fn a_press_on_a_bar_is_ignored() {
-        let v = view(1000.0, 1000.0);
-        assert_eq!(map_point((100.0, 500.0), v, PHONE, true, false), None);
-        assert_eq!(map_point((725.0, 500.0), v, PHONE, true, false), None);
-        assert_eq!(map_point((f64::NAN, 500.0), v, PHONE, true, false), None);
     }
 
     #[test]

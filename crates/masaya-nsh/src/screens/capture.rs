@@ -14,10 +14,10 @@ use nsh_core::prelude::*;
 
 use crate::i18n::{Key, t};
 use crate::macos::frames::{self, ScreenshotError};
-use crate::macos::recorder::TempFile;
 use crate::media::{Saved, stamp_now};
 use crate::mirror::sink;
 use crate::settings::{CaptureAction, SettingsHub};
+use crate::tempfiles::{TempFile, TempKind};
 
 /// A screenshot taken: its PNG, and a copy on disk the preview shows.
 #[derive(Clone)]
@@ -92,12 +92,7 @@ impl Captures {
 
     /// Writes the PNG where the preview's image can load it, and shows the preview.
     async fn preview(&self, shot: Shot) {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "masaya-capture-{}-{}.png",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let path = TempKind::Capture.path("png");
         let png = shot.png.clone();
         let written = {
             let path = path.clone();
@@ -337,7 +332,7 @@ mod tests {
     use nsh_testing::Headless;
 
     use super::*;
-    use crate::macos::frames::tests::{PPS, SPS, h264, keyframe};
+    use crate::test_support::{PPS, SPS, h264, keyframe};
 
     static SHOWN: Mutex<Vec<String>> = Mutex::new(Vec::new());
     static START: Mutex<()> = Mutex::new(());

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// Points at a jar of the user's choosing (a newer server, a test build).
-pub const JAR_ENV: &str = "MASAYA_SCRCPY_SERVER";
+const JAR_ENV: &str = "MASAYA_SCRCPY_SERVER";
 
 const JAR: &str = "scrcpy-server/scrcpy-server.jar";
 
@@ -68,12 +68,8 @@ mod tests {
                 ),
             ]
         );
-    }
-
-    #[test]
-    fn an_empty_environment_value_is_ignored() {
-        let candidates = jar_candidates(Some(PathBuf::new()), None, Path::new("/repo/x"));
-        assert_eq!(candidates.len(), 1);
+        let empty_environment_value = jar_candidates(Some(PathBuf::new()), None, Path::new("/x"));
+        assert_eq!(empty_environment_value.len(), 1);
     }
 
     #[test]

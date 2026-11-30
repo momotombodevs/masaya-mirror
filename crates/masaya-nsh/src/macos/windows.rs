@@ -23,6 +23,7 @@ use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
 
+use crate::input::mapping::VideoSize;
 use crate::layout::{self, Orientation, WindowLayout, WindowNow};
 use crate::screens::mirror::{MirrorWindow, MirrorWindowProps};
 use crate::settings::SettingsHub;
@@ -274,10 +275,11 @@ fn open(mtm: MainThreadMarker, mirrors: OpenMirrors, request: MirrorRequest) {
     });
 }
 
-/// The video of the mirror shown in `window` is now `width`×`height` (its first configuration, or
+/// The video of the mirror shown in `window` is now `video` (its first configuration, or
 /// the phone turned): sizes the window to it, keeping its top left corner and keeping it on its
 /// screen. A window the user made full screen or zoomed keeps its size. Main thread only.
-pub fn fit_to_video(window: &NSWindow, width: u32, height: u32) {
+pub fn fit_to_video(window: &NSWindow, video: VideoSize) {
+    let VideoSize { width, height } = video;
     let content = window.contentRectForFrameRect(window.frame()).size;
     // A window off every screen (moved away, a display unplugged) fits the main screen.
     let screen = window

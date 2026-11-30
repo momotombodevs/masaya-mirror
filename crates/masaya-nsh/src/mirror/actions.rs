@@ -4,6 +4,7 @@
 
 use masaya_core::scrcpy::ControlMessage;
 
+use crate::input::android::keycode;
 use crate::input::events::key_press;
 use crate::mirror::sink::Registry;
 
@@ -21,15 +22,15 @@ pub enum DeviceKey {
 }
 
 impl DeviceKey {
-    /// Its Android `KeyEvent` key code (`android-keycodes.ts`).
+    /// Its Android `KeyEvent` key code.
     pub fn key_code(self) -> u32 {
         match self {
-            Self::Home => 3,
-            Self::Back => 4,
-            Self::VolumeUp => 24,
-            Self::VolumeDown => 25,
-            Self::Power => 26,
-            Self::Recents => 187,
+            Self::Home => keycode::HOME,
+            Self::Back => keycode::BACK,
+            Self::VolumeUp => keycode::VOLUME_UP,
+            Self::VolumeDown => keycode::VOLUME_DOWN,
+            Self::Power => keycode::POWER,
+            Self::Recents => keycode::APP_SWITCH,
         }
     }
 }
@@ -45,7 +46,7 @@ pub enum PhoneAction {
 
 impl PhoneAction {
     /// The messages that do it, in order: a key goes down and up back to back, so the phone sees
-    /// a press with no gap (`key-press.ts`).
+    /// a press with no gap.
     pub fn messages(self) -> Vec<ControlMessage> {
         match self {
             Self::Key(key) => key_press(key.key_code()),
@@ -95,7 +96,6 @@ mod tests {
         }
     }
 
-    /// `NavigationBar.test.tsx` and the toolbar's keys: each press is the key down, then up.
     #[test]
     fn each_key_is_pressed_and_released_on_the_phone() {
         for (device_key, code) in [
