@@ -39,8 +39,8 @@ const DECAY_AFTER: i64 = ms(5_000);
 const MIN_AHEAD: i64 = ms(10);
 /// More than this queued (a burst after a stall, or the phone's clock running faster) is
 /// dropped, back to the lead.
-pub const MAX_QUEUED: i64 = ms(250);
-const _: () = assert!(MAX_LEAD < MAX_QUEUED);
+const MAX_QUEUED_AUDIO: i64 = ms(250);
+const _: () = assert!(MAX_LEAD < MAX_QUEUED_AUDIO);
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AudioError {
@@ -87,15 +87,6 @@ pub enum Place {
     Skip,
 }
 
-impl Place {
-    pub fn at(self) -> Option<i64> {
-        match self {
-            Self::Next(at) | Self::AfterGap(at) | Self::Flush(at) => Some(at),
-            Self::Skip => None,
-        }
-    }
-}
-
 /// [`Timeline::plan`] says where a packet goes; [`Timeline::played`] records it once the
 /// player took it, so a packet the player refused changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +119,7 @@ impl Timeline {
             Some(next) if next - now < MIN_AHEAD => {
                 Place::AfterGap(now + (self.lead + LEAD_STEP).min(MAX_LEAD))
             }
-            Some(next) if next + frames - now > MAX_QUEUED => Place::Flush(now + self.lead),
+            Some(next) if next + frames - now > MAX_QUEUED_AUDIO => Place::Flush(now + self.lead),
             Some(_) if self.trim >= frames => Place::Skip,
             Some(next) => Place::Next(next),
         }

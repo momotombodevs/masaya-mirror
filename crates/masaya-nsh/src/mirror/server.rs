@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// Points at a jar of the user's choosing (a newer server, a test build).
-pub const JAR_ENV: &str = "MASAYA_SCRCPY_SERVER";
+const JAR_ENV: &str = "MASAYA_SCRCPY_SERVER";
 
 const JAR: &str = "scrcpy-server/scrcpy-server.jar";
 

@@ -1,6 +1,5 @@
 //! Where the app's log lines go: the terminal, as `env_logger` prints them (`RUST_LOG`), and a
-//! file a bug report can attach, `~/Library/Logs/Masaya/nsh.log`. Ported from the removed
-//! Electron app's `src/main/logging/log.ts` and `rotating-log.ts`:
+//! file a bug report can attach, `~/Library/Logs/Masaya/nsh.log`:
 //!
 //! - The file is capped at 2 MB; before a write would pass it, `nsh.log` becomes `nsh.1.log`,
 //!   `nsh.1.log` becomes `nsh.2.log`, and the oldest is dropped: three files, about 6 MB at most.
@@ -21,10 +20,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use log::{Level, LevelFilter, Metadata, Record};
 
+use crate::lock::LockExt;
+
 /// The current file is rotated before a write would take it past this size.
-pub const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LOG_BYTES: u64 = 2 * 1024 * 1024;
 /// Rotated files kept besides the current one.
-pub const MAX_OLD_LOG_FILES: usize = 2;
+const MAX_OLD_LOG_FILES: usize = 2;
 
 const FILE_MODE: u32 = 0o600;
 const DIRECTORY_MODE: u32 = 0o700;
@@ -195,7 +196,7 @@ pub fn iso_utc(time: SystemTime) -> String {
     let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let seconds = since_epoch.as_secs();
     let (days, seconds_of_day) = (seconds / 86_400, seconds % 86_400);
-    let (year, month, day) = civil_from_days(days as i64);
+    let (year, month, day) = crate::media::civil_date(days as i64);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
         seconds_of_day / 3600,
@@ -203,21 +204,6 @@ pub fn iso_utc(time: SystemTime) -> String {
         seconds_of_day % 60,
         since_epoch.subsec_millis()
     )
-}
-
-/// Days since 1970-01-01 to a (year, month, day) date (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let mp = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
 }
 
 /// Which lines reach the file, whatever `RUST_LOG` says: Masaya's own (`masaya_nsh::…`,
@@ -246,9 +232,7 @@ pub fn write_record(file: &SharedLog, home: &str, record: &Record) {
         &record.args().to_string(),
         home,
     );
-    file.lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .append(&line);
+    file.lock_ok().append(&line);
 }
 
 /// The text of a panic: its message and where it happened.
@@ -279,10 +263,7 @@ const PANIC_LOCK_WAIT: Duration = Duration::from_millis(5);
 /// Writes every panic to `file`, then runs the hook that was there before (which prints it).
 pub fn install_panic_hook(file: SharedLog, home: String) {
     let previous = std::panic::take_hook();
-    let path = file
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .file_path();
+    let path = file.lock_ok().file_path();
     std::panic::set_hook(Box::new(move |info| {
         let line = format_line(
             SystemTime::now(),
@@ -647,9 +628,7 @@ mod tests {
 
     #[test]
     fn a_panic_is_written_with_its_location() {
-        let _hook = PANIC_HOOK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _hook = PANIC_HOOK.lock_ok();
         let dir = TempDir::new("masaya-log");
         let file: SharedLog = Arc::new(Mutex::new(create(&dir, 10_000, 2)));
         let home = dir.path().to_string_lossy().into_owned();

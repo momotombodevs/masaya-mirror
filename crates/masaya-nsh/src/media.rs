@@ -38,13 +38,13 @@ pub enum Step {
 /// The phone's presentation time (microseconds) at an instant of the Mac's. A still screen
 /// sends no frames, so the phone's time of a later instant (a recording's end) comes from this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Clock {
-    pub pts: u64,
-    pub at: Instant,
+struct Clock {
+    pts: u64,
+    at: Instant,
 }
 
 impl Clock {
-    pub fn pts_at(&self, when: Instant) -> u64 {
+    fn pts_at(&self, when: Instant) -> u64 {
         let elapsed = when.saturating_duration_since(self.at).as_micros();
         self.pts
             .saturating_add(u64::try_from(elapsed).unwrap_or(u64::MAX))
@@ -169,9 +169,9 @@ pub const GIF_MAX_EDGE: u32 = 480;
 /// A GIF keeps a picture every 100 ms of the phone's time (10 fps).
 const GIF_INTERVAL_US: u64 = 100_000;
 /// 30 s at 10 fps: longer GIFs make files and encoding times unreasonable.
-pub const GIF_MAX_FRAMES: usize = 300;
+const GIF_MAX_FRAMES: usize = 300;
 /// The GIF stops once its frames take this much raw (RGBA), whatever the screen's shape.
-pub const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
+const GIF_MAX_BYTES: u64 = 96 * 1024 * 1024;
 const GIF_MIN_DELAY: Duration = Duration::from_millis(20);
 const GIF_LAST_DELAY: Duration = Duration::from_millis(100);
 
@@ -315,7 +315,7 @@ pub fn stamp_now(utc_offset: i64) -> String {
 }
 
 /// The Gregorian date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
-fn civil_date(days: i64) -> (i64, u32, u32) {
+pub(crate) fn civil_date(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z.rem_euclid(146_097);

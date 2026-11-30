@@ -43,7 +43,7 @@ impl Codec {
 
     /// `nal_unit_type` of `unit`: the low five bits of H.264's 1-byte header, bits 1 to 6 of
     /// H.265's 2-byte one. `None` for a unit shorter than its header.
-    pub fn nal_type(self, unit: &[u8]) -> Option<u8> {
+    fn nal_type(self, unit: &[u8]) -> Option<u8> {
         match self {
             Self::H264 => unit.first().map(|header| header & 0x1f),
             Self::H265 => (unit.len() >= 2).then(|| (unit[0] >> 1) & 0x3f),
