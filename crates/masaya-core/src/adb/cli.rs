@@ -135,6 +135,11 @@ impl AdbCli {
     }
 
     pub async fn disconnect(&self, address: &str) -> Result<String, AdbError> {
+        if !super::pairing::is_wifi_device_id(address) {
+            return Err(AdbError::Failed(
+                Msg::WifiOnlyDisconnect.text(self.locale()),
+            ));
+        }
         self.run(&["disconnect", address], NETWORK_TIMEOUT).await?;
         Ok(Msg::DisconnectedFrom(address).text(self.locale()))
     }

@@ -32,6 +32,10 @@ pub enum Msg<'a> {
     DisconnectedFrom(&'a str),
     ScrcpyMissing(&'a str),
     MirrorStartFailed,
+    PairingTimeout,
+    PairedPending,
+    WifiOnlyDisconnect,
+    NotAdb,
 }
 
 impl Msg<'_> {
@@ -60,6 +64,14 @@ impl Msg<'_> {
             (Self::ScrcpyMissing(path), En) => format!("scrcpy-server is missing. Run `./scripts/setup-scrcpy.sh`. Path: {path}"),
             (Self::MirrorStartFailed, Es) => "No se pudo iniciar la duplicación.".into(),
             (Self::MirrorStartFailed, En) => "Could not start mirroring.".into(),
+            (Self::PairingTimeout, Es) => "No se encontró el teléfono. Revisa que esté en la misma red Wi-Fi.".into(),
+            (Self::PairingTimeout, En) => "Phone not found. Make sure it's on the same Wi-Fi network.".into(),
+            (Self::PairedPending, Es) => "Teléfono vinculado. Aparecerá en la lista en unos segundos.".into(),
+            (Self::PairedPending, En) => "Phone paired. It will appear in the list in a few seconds.".into(),
+            (Self::WifiOnlyDisconnect, Es) => "Solo se pueden desconectar dispositivos Wi-Fi.".into(),
+            (Self::WifiOnlyDisconnect, En) => "Only Wi-Fi devices can be disconnected.".into(),
+            (Self::NotAdb, Es) => "El archivo elegido no es adb. Busca el archivo adb en la carpeta platform-tools.".into(),
+            (Self::NotAdb, En) => "The file you chose is not adb. Look for the adb file in the platform-tools folder.".into(),
         }
     }
 }
