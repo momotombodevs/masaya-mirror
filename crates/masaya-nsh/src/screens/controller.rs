@@ -20,7 +20,8 @@ use tokio::task::AbortHandle;
 use crate::i18n::{self, Key, t};
 use crate::lock::LockExt;
 use crate::mirror::control::{self, InputBatch};
-use crate::mirror::{pump, sink};
+use crate::mirror::pump;
+use crate::mirror::sink::{self, SessionKey};
 use crate::reconnect::{Next, Reconnect};
 use crate::settings::SettingsHub;
 use crate::state::MirrorView;
@@ -41,7 +42,7 @@ pub trait Session: Send + 'static {
     /// Starts the task that sends `batches` to the phone, in order. Called on an engine task.
     fn forward_input(&self, batches: UnboundedReceiver<InputBatch>) -> AbortHandle;
     /// The video's pump: hands each packet to the view of `key` until the stream ends. Once.
-    fn take_stream(&mut self, key: String) -> Option<StreamFuture>;
+    fn take_stream(&mut self, key: SessionKey) -> Option<StreamFuture>;
     /// The audio's player, when the phone sends audio. Once.
     fn take_audio_stream(&mut self) -> Option<AudioFuture> {
         None
@@ -76,7 +77,7 @@ impl Session for ScrcpySession {
         .abort_handle()
     }
 
-    fn take_stream(&mut self, key: String) -> Option<StreamFuture> {
+    fn take_stream(&mut self, key: SessionKey) -> Option<StreamFuture> {
         let codec = self.video.codec;
         let reader = self.take_video()?;
         Some(Box::pin(async move {
@@ -132,7 +133,7 @@ pub(crate) struct Running<S: Session = ScrcpySession> {
     audio: Option<AbortHandle>,
     /// The task that sends the view's input to the phone, in order.
     input: Option<AbortHandle>,
-    key: Option<String>,
+    key: Option<SessionKey>,
     /// The view attached and the video flows.
     attached: bool,
     /// Bumped by every stop: a task started for an earlier session sees it and does nothing.
@@ -180,12 +181,12 @@ impl<S: Session> Running<S> {
 
     /// Keeps an opened session: its input channel and task, its audio, and its key in the
     /// registry. Gives back the phone's clipboard texts and their guard, when the clipboard syncs.
-    fn begin(&mut self, key: &str, mut session: S) -> Option<PhoneClipboard> {
+    fn begin(&mut self, key: SessionKey, mut session: S) -> Option<PhoneClipboard> {
         // One channel and one task for the input: the phone gets every message in the order
         // it was sent.
         let (sender, batches) = tokio::sync::mpsc::unbounded_channel();
-        self.registry.open(key);
-        self.registry.set_input(key, sender);
+        self.registry.open(&key);
+        self.registry.set_input(&key, sender);
         self.starting = None;
         self.input = Some(session.forward_input(batches));
         self.audio = session
@@ -195,12 +196,12 @@ impl<S: Session> Running<S> {
             let syncs = SettingsHub::global().with_settings(|settings| settings.clipboard_sync);
             syncs.then(|| {
                 let guard = sink::SharedClipboard::default();
-                self.registry.set_clipboard(key, guard.clone());
+                self.registry.set_clipboard(&key, guard.clone());
                 PhoneClipboard { texts, guard }
             })
         });
         self.session = Some(session);
-        self.key = Some(key.to_owned());
+        self.key = Some(key);
         clipboard
     }
 }
@@ -317,7 +318,7 @@ impl<S: Session> Mirror<S> {
                     Ok(Ok(session)) => {
                         let key = sink::new_key(&this.serial);
                         let (width, height) = session.video_size();
-                        let clipboard = this.running.borrow_mut().begin(&key, session);
+                        let clipboard = this.running.borrow_mut().begin(key.clone(), session);
                         if let Some(clipboard) = clipboard {
                             this.copy_from_phone(clipboard, generation);
                         }
@@ -385,13 +386,20 @@ impl<S: Session> Mirror<S> {
     pub(crate) fn attached(self: &Rc<Self>, key: &str) {
         let (stream, generation) = {
             let mut running = self.running.borrow_mut();
-            if running.key.as_deref() != Some(key) || running.attached {
+            let Some(key) = running
+                .key
+                .clone()
+                .filter(|running| running.as_str() == key)
+            else {
+                return;
+            };
+            if running.attached {
                 return;
             }
             let stream = running
                 .session
                 .as_mut()
-                .and_then(|session| session.take_stream(key.to_owned()));
+                .and_then(|session| session.take_stream(key));
             running.attached = stream.is_some();
             (stream, running.generation)
         };
@@ -533,7 +541,7 @@ mod tests {
         /// Ends the stream of each session opened, in order.
         ends: Mutex<Vec<oneshot::Sender<Option<String>>>>,
         /// The keys the screen ran under.
-        keys: Mutex<Vec<String>>,
+        keys: Mutex<Vec<SessionKey>>,
         /// Audio players started, and stopped.
         audio_starts: AtomicUsize,
         audio_stops: Arc<AtomicUsize>,
@@ -608,7 +616,7 @@ mod tests {
             }))
         }
 
-        fn take_stream(&mut self, _key: String) -> Option<StreamFuture> {
+        fn take_stream(&mut self, _key: SessionKey) -> Option<StreamFuture> {
             let stream = self.stream.take()?;
             Some(Box::pin(async move { stream.await.unwrap_or(None) }))
         }
@@ -671,7 +679,7 @@ mod tests {
                         effect(move || {
                             if let MirrorView::Running { key, .. } = state.get() {
                                 script.keys.lock().unwrap().push(key.clone());
-                                mirror.attached(&key);
+                                mirror.attached(key.as_str());
                             }
                         });
                     }
@@ -712,15 +720,19 @@ mod tests {
         Box::leak(Box::default())
     }
 
-    fn running(script: &Arc<Script>, registry: &'static sink::Registry) -> Running<Fake> {
+    fn running(
+        script: &Arc<Script>,
+        registry: &'static sink::Registry,
+        key: &SessionKey,
+    ) -> Running<Fake> {
         let mut running = Running::new(registry);
         running.session = Some(Fake {
             script: script.clone(),
             stream: None,
             copies: None,
         });
-        running.key = Some("A1#1".into());
-        registry.open("A1#1");
+        running.key = Some(key.clone());
+        registry.open(key);
         running
     }
 
@@ -728,19 +740,20 @@ mod tests {
     fn a_stop_or_a_drop_closes_the_session_and_its_key_once() {
         let script = Script::new(&[]);
         let registry = leaked_registry();
+        let key = sink::new_key("A1");
         // The engine's teardown drops the state without running the screen's cleanup.
-        drop(running(&script, registry));
+        drop(running(&script, registry, &key));
         assert_eq!(script.closes(), 1);
-        assert!(!registry.is_open("A1#1"));
+        assert!(!registry.is_open(&key));
 
-        let mut stopped = running(&script, registry);
+        let mut stopped = running(&script, registry, &key);
         stopped.stop();
         assert_eq!(script.closes(), 2);
         // Something opens the key again: the drop that follows must not close it a second time.
-        registry.open("A1#1");
+        registry.open(&key);
         drop(stopped);
         assert_eq!(script.closes(), 2);
-        assert!(registry.is_open("A1#1"));
+        assert!(registry.is_open(&key));
     }
 
     #[test]

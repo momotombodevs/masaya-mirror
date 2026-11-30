@@ -351,18 +351,19 @@ mod tests {
     #[test]
     fn a_rotation_cuts_the_recording_through_the_registry_and_keeps_it() {
         let registry = Registry::default();
-        registry.open("phone");
-        registry.configure("phone", &h264(&[SPS, PPS]));
-        registry.frame("phone", keyframe(0));
+        let key = crate::mirror::sink::new_key("phone");
+        registry.open(&key);
+        registry.configure(&key, &h264(&[SPS, PPS]));
+        registry.frame(&key, keyframe(0));
         let path = TempKind::Recording.path("mp4");
         let recording =
             crate::macos::recorder::start(Box::new(Mp4Writer::new(path.clone()))).unwrap();
         let recorder: Arc<dyn RecordSink> = recording.recorder.clone();
-        registry.record("phone", recorder).unwrap();
-        registry.frame("phone", keyframe(33_333));
+        registry.record(&key, recorder).unwrap();
+        registry.frame(&key, keyframe(33_333));
         let rotated = h264(&[&[0x67, 0x42, 0xc0, 0x1f], PPS]);
-        registry.configure("phone", &rotated);
-        registry.frame("phone", keyframe(66_666));
+        registry.configure(&key, &rotated);
+        registry.frame(&key, keyframe(66_666));
         assert_eq!(recording.ended.blocking_recv(), Ok(End::NewStream));
         recording.recorder.close();
         let finished = recording.finished.blocking_recv().unwrap();

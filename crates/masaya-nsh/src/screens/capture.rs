@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 use crate::i18n::{Key, t};
 use crate::macos::frames::{self, ScreenshotError};
 use crate::media::{Saved, stamp_now};
-use crate::mirror::sink;
+use crate::mirror::sink::{self, SessionKey};
 use crate::screens::overlays::StatusLine;
 use crate::screens::ui;
 use crate::settings::{CaptureAction, SettingsHub};
@@ -65,7 +65,7 @@ impl Captures {
 
     /// Takes a screenshot of the session of `key` and does `then` with it. One at a time: a
     /// second press while one is taken, saved or previewed does nothing.
-    pub fn take(&self, key: String, then: CaptureAction) {
+    pub fn take(&self, key: SessionKey, then: CaptureAction) {
         if self.busy.get_untracked() || self.preview.with_untracked(Option::is_some) {
             return;
         }
@@ -220,7 +220,7 @@ enum Deliver {
 
 /// The PNG of the session of `key`, decoded off the engine thread, or the message saying why
 /// there is none.
-async fn screenshot(key: String) -> Result<Arc<Vec<u8>>, &'static str> {
+async fn screenshot(key: SessionKey) -> Result<Arc<Vec<u8>>, &'static str> {
     let taken = blocking(move || {
         let snapshot = sink::registry()
             .snapshot(&key)
@@ -284,6 +284,7 @@ pub async fn ask_where(saved: Saved, title: Key) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
     use std::time::Duration;
 
     use nsh_base::button;
@@ -294,8 +295,8 @@ mod tests {
     use crate::screens::test_support::{one_at_a_time, recorded_status, shown, wait_for_status};
     use crate::test_support::{PPS, SPS, h264, keyframe};
 
-    const WITH_VIDEO: &str = "capture-test#video";
-    const WITHOUT_VIDEO: &str = "capture-test#none";
+    static WITH_VIDEO: LazyLock<SessionKey> = LazyLock::new(|| sink::new_key("capture-video"));
+    static WITHOUT_VIDEO: LazyLock<SessionKey> = LazyLock::new(|| sink::new_key("capture-none"));
     const TAKE: &str = "Tomar (prueba)";
     const TAKE_EARLY: &str = "Tomar sin video (prueba)";
     const TAKE_AND_SAVE_TWICE: &str = "Tomar y guardar dos veces (prueba)";
@@ -308,19 +309,19 @@ mod tests {
             .flex_1()
             .child(
                 button()
-                    .on_press(move || captures.take(WITH_VIDEO.into(), CaptureAction::Preview))
+                    .on_press(move || captures.take(WITH_VIDEO.clone(), CaptureAction::Preview))
                     .child(text(TAKE)),
             )
             .child(
                 button()
-                    .on_press(move || early.take(WITHOUT_VIDEO.into(), CaptureAction::Preview))
+                    .on_press(move || early.take(WITHOUT_VIDEO.clone(), CaptureAction::Preview))
                     .child(text(TAKE_EARLY)),
             )
             .child(
                 button()
                     .on_press(move || {
-                        saving.take(WITH_VIDEO.into(), CaptureAction::Save);
-                        saving.take(WITH_VIDEO.into(), CaptureAction::Save);
+                        saving.take(WITH_VIDEO.clone(), CaptureAction::Save);
+                        saving.take(WITH_VIDEO.clone(), CaptureAction::Save);
                     })
                     .child(text(TAKE_AND_SAVE_TWICE)),
             )
@@ -330,10 +331,10 @@ mod tests {
     fn start() -> (Headless, std::sync::MutexGuard<'static, ()>) {
         let guard = one_at_a_time();
         let registry = sink::registry();
-        registry.open(WITH_VIDEO);
-        registry.configure(WITH_VIDEO, &h264(&[SPS, PPS]));
-        registry.frame(WITH_VIDEO, keyframe(0));
-        registry.open(WITHOUT_VIDEO);
+        registry.open(&WITH_VIDEO);
+        registry.configure(&WITH_VIDEO, &h264(&[SPS, PPS]));
+        registry.frame(&WITH_VIDEO, keyframe(0));
+        registry.open(&WITHOUT_VIDEO);
         let mut app = Headless::start(EngineConfig::new(Root::of::<TestScreen>())).unwrap();
         app.wait_for(TAKE).unwrap();
         (app, guard)

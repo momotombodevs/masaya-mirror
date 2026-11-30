@@ -114,7 +114,7 @@ pub fn mirror_screen(
     let recordings = Recordings::new(status);
     {
         let recordings = recordings.clone();
-        effect(move || recordings.follow_session(state.with(MirrorView::key).as_deref()));
+        effect(move || recordings.follow_session(state.with(MirrorView::key).as_ref()));
     }
     let installer = Installer::new(source.clone(), serial.clone(), status);
     let busy = {

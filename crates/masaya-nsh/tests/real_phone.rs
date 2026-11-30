@@ -24,7 +24,7 @@ use masaya_nsh::mirror::codec::{CodecConfig, hevc_supported};
 use masaya_nsh::mirror::control::forward_in_order;
 use masaya_nsh::mirror::gop::Frame;
 use masaya_nsh::mirror::pump::pump;
-use masaya_nsh::mirror::sink::{FrameSink, RecordSink, Registry};
+use masaya_nsh::mirror::sink::{FrameSink, RecordSink, Registry, new_key};
 use masaya_nsh::settings::{Settings, SettingsHub};
 use masaya_nsh::source::{AdbSource, DeviceSource};
 use masaya_nsh::tempfiles::TempKind;
@@ -83,11 +83,12 @@ fn a_real_phone_streams_frames_and_follows_a_tap_and_a_swipe() {
         let reader = session.take_video().expect("a video stream");
 
         let registry = Arc::new(Registry::default());
-        registry.open("phone");
-        registry.attach("phone", counting.clone() as Arc<dyn FrameSink>);
-        let pump_registry = registry.clone();
+        let key = new_key("phone");
+        registry.open(&key);
+        registry.attach(&key, counting.clone() as Arc<dyn FrameSink>);
+        let (pump_registry, pump_key) = (registry.clone(), key.clone());
         let pumping =
-            tokio::spawn(async move { pump(reader, codec, &pump_registry, "phone").await });
+            tokio::spawn(async move { pump(reader, codec, &pump_registry, &pump_key).await });
 
         tokio::time::sleep(SETTLE).await;
         let before = counting.packets.load(Ordering::Relaxed);
@@ -211,17 +212,18 @@ fn a_real_phone_asked_for_h265_streams_it_to_the_view_a_screenshot_and_an_mp4() 
         let codec = session.video.codec;
         let reader = session.take_video().expect("a video stream");
         let registry = Arc::new(Registry::default());
-        registry.open("phone");
-        registry.attach("phone", sink.clone() as Arc<dyn FrameSink>);
+        let key = new_key("phone");
+        registry.open(&key);
+        registry.attach(&key, sink.clone() as Arc<dyn FrameSink>);
         registry
-            .record("phone", recording.recorder.clone() as Arc<dyn RecordSink>)
+            .record(&key, recording.recorder.clone() as Arc<dyn RecordSink>)
             .expect("the session is open");
-        let pump_registry = registry.clone();
+        let (pump_registry, pump_key) = (registry.clone(), key.clone());
         let pumping =
-            tokio::spawn(async move { pump(reader, codec, &pump_registry, "phone").await });
+            tokio::spawn(async move { pump(reader, codec, &pump_registry, &pump_key).await });
         tokio::time::sleep(SETTLE + WATCH).await;
 
-        let snapshot = registry.snapshot("phone").expect("a keyframe arrived");
+        let snapshot = registry.snapshot(&key).expect("a keyframe arrived");
         let png = screenshot(&snapshot).map_err(|error| format!("{error:?}"));
         recording.recorder.close();
         let recorded = recording.finished.await.expect("the recording finished");

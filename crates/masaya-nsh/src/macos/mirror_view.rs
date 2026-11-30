@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use super::activity::NoNap;
 use super::input_view::MirrorNSView;
 use super::layer_sink::LayerSink;
-use crate::mirror::sink::{self, FrameSink};
+use crate::mirror::sink::{self, FrameSink, SessionKey};
 
 /// The native view: the video, and the input that goes back to the phone
 /// ([`super::input_view`]).
@@ -28,7 +28,7 @@ pub struct MirrorView {
     view: Retained<MirrorNSView>,
     sink: Arc<LayerSink>,
     context: ComponentContext,
-    session: Option<String>,
+    session: Option<SessionKey>,
     _no_nap: NoNap,
 }
 
@@ -106,12 +106,12 @@ impl NativeComponent for MirrorView {
             "session" => {}
             _ => return,
         }
-        let session = value.and_then(Value::as_str).map(str::to_owned);
-        if session == self.session {
+        let session = value.and_then(Value::as_str);
+        if session == self.session.as_ref().map(SessionKey::as_str) {
             return;
         }
         self.detach();
-        if let Some(key) = session {
+        if let Some(key) = session.and_then(|session| sink::registry().open_key(session)) {
             sink::registry().attach(&key, self.frame_sink());
             self.view.set_input(
                 sink::registry().input(&key),

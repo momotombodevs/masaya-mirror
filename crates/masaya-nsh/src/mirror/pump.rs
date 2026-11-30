@@ -7,10 +7,10 @@ use masaya_core::scrcpy::stream::MediaPacket;
 
 use super::codec::{Codec, CodecConfig};
 use super::gop::Frame;
-use super::sink::Registry;
+use super::sink::{Registry, SessionKey};
 
 /// Hands one packet of a `codec` stream to the view of `key`.
-pub fn deliver(registry: &Registry, key: &str, codec: Codec, packet: MediaPacket) {
+pub fn deliver(registry: &Registry, key: &SessionKey, codec: Codec, packet: MediaPacket) {
     match packet {
         MediaPacket::Configuration { data } => {
             registry.configure(key, &CodecConfig { codec, data });
@@ -36,7 +36,7 @@ pub async fn pump(
     mut reader: PacketReader,
     codec: VideoCodecId,
     registry: &Registry,
-    key: &str,
+    key: &SessionKey,
 ) -> Option<String> {
     let Some(codec) = Codec::from_stream(codec) else {
         return Some(format!(
@@ -57,23 +57,25 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::mirror::sink::new_key;
     use crate::test_support::Seen;
 
     #[test]
     fn configuration_with_its_codec_and_frames_go_to_their_view() {
         let registry = Registry::default();
-        registry.open("k");
+        let key = new_key("k");
+        registry.open(&key);
         let view = Arc::new(Seen::default());
-        registry.attach("k", view.clone());
+        registry.attach(&key, view.clone());
         deliver(
             &registry,
-            "k",
+            &key,
             Codec::H265,
             MediaPacket::Configuration { data: vec![0; 4] },
         );
         deliver(
             &registry,
-            "k",
+            &key,
             Codec::H265,
             MediaPacket::Data {
                 keyframe: true,
