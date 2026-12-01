@@ -1,9 +1,26 @@
 name: Rust
 
+# Pull requests are the gate; a squash merge puts the tested tree on develop, so pushes to develop
+# don't run again. Docs and the website don't build Rust.
 on:
-  push:
-    branches: [main, develop]
   pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "resources/**"
+      - "scripts/**"
+      - ".github/workflows/rust.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "resources/**"
+      - "scripts/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
 
 concurrency:
   group: rust-${{ github.workflow }}-${{ github.ref }}
@@ -50,4 +67,3 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p masaya-nsh --all-targets --locked -- -D warnings
       - run: cargo test -p masaya-nsh --locked
-      - run: cargo build --release --locked -p masaya-nsh

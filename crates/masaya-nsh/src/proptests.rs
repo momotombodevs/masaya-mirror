@@ -966,21 +966,14 @@ proptest! {
     }
 
     #[test]
-    fn a_qr_bitmap_becomes_its_grid(
-        size in 0usize..40,
-        pixels in proptest::collection::vec(any::<u8>(), 0..2_000),
-    ) {
-        let Some(modules) = QrModules::from_luma(size, &pixels) else {
-            prop_assert!(size == 0 || pixels.len() < size * size);
-            return Ok(());
-        };
-        let mut dark = 0;
-        for y in 0..size {
-            for x in 0..size {
-                prop_assert_eq!(modules.is_dark(x, y), pixels[y * size + x] < 128);
-                dark += usize::from(modules.is_dark(x, y));
-            }
-        }
+    fn any_pairing_payload_becomes_a_code_its_svg_draws_whole(payload in ".{0,120}") {
+        let modules = QrModules::encode(&payload).unwrap();
+        let size = modules.size();
+        prop_assert!((21..=177).contains(&size) && (size - 17).is_multiple_of(4), "{}", size);
+        let dark = (0..size)
+            .flat_map(|y| (0..size).map(move |x| (x, y)))
+            .filter(|&(x, y)| modules.is_dark(x, y))
+            .count();
         prop_assert!(!modules.is_dark(size, 0) && !modules.is_dark(0, size));
         prop_assert_eq!(modules.svg().matches('M').count(), dark);
     }

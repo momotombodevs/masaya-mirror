@@ -22,6 +22,7 @@ log = "0.4"
 masaya-core = { path = "../masaya-core" }
 nsh-base = "=0.4.0"
 nsh-core = "=0.4.0"
+qrcodegen = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -41,8 +42,6 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSData", "NSGeometry", "NSLocale", "NSNotification", "NSObjCRuntime", "NSProcessInfo", "NSRange", "NSString", "NSTimeZone", "NSURL", "NSDictionary", "NSUserDefaults", "NSValue"] }
 objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "AVAnimation", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVQueuedSampleBufferRendering", "AVSampleBufferAudioRenderer", "AVSampleBufferDisplayLayer", "AVSampleBufferRenderSynchronizer", "AVSampleBufferVideoRenderer", "block2", "objc2-core-media", "objc2-core-video", "objc2-quartz-core"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFData", "CFDictionary", "CFNumber", "CFString"] }
-# The Wi-Fi pairing QR: Core Image draws it, one pixel per module.
-objc2-core-image = { version = "0.3.2", default-features = false, features = ["std", "CIContext", "CIFilter", "CIImage", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "objc2-core-audio-types"] }
 # The audio player's PCM format.
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }

@@ -11,7 +11,6 @@ pub mod layer_sink;
 pub mod menu;
 pub mod mirror_view;
 pub mod mp4;
-pub mod qr;
 pub mod random;
 pub mod recorder;
 pub mod sample;
