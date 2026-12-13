@@ -3,7 +3,7 @@
 Los cambios importantes de Masaya. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/)
 y las versiones, [SemVer](https://semver.org/lang/es/).
 
-## [0.4.0] - sin publicar
+## [0.4.0] - 2026-12-13
 
 ### Cambiado
 
@@ -41,4 +41,4 @@ y las versiones, [SemVer](https://semver.org/lang/es/).
   correcciones.
 - La búsqueda automática de actualizaciones: por ahora se descargan a mano desde GitHub Releases.
 
-[0.4.0]: https://github.com/momotombodevs/masaya-mirror/compare/v0.3.3...develop
+[0.4.0]: https://github.com/momotombodevs/masaya-mirror/compare/v0.3.3...v0.4.0
