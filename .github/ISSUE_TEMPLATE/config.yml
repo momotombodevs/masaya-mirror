@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Sitio de Masaya
-    url: https://momotombodevs.github.io/masaya-mirror/
+    url: https://masaya.momotombo.dev/
     about: Descarga, funciones y preguntas frecuentes.
   - name: Reportar una vulnerabilidad
     url: https://github.com/momotombodevs/masaya-mirror/security/advisories/new

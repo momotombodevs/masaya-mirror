@@ -1,0 +1,19 @@
+[package]
+name = "masaya-core"
+description = "Android mirroring core for Masaya: finding and talking to adb, and the scrcpy protocol. No UI dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }

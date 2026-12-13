@@ -1,0 +1,69 @@
+name: Rust
+
+# Pull requests are the gate; a squash merge puts the tested tree on develop, so pushes to develop
+# don't run again. Docs and the website don't build Rust.
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "resources/**"
+      - "scripts/**"
+      - ".github/workflows/rust.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "resources/**"
+      - "scripts/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: rust-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Version is new
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # Newer than main's version, and its tag does not exist yet.
+      - name: Bump the workspace version before merging to main
+        run: sh scripts/check-version.sh origin/main
+
+  core:
+    name: Core (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # Formatting covers the whole workspace, the app included.
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p masaya-core --all-targets --locked -- -D warnings
+      - run: cargo test -p masaya-core --locked
+
+  nsh:
+    name: NSH app (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p masaya-nsh --all-targets --locked -- -D warnings
+      - run: cargo test -p masaya-nsh --locked

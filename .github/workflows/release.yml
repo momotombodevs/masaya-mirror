@@ -1,139 +1,177 @@
 name: Release
 
-# Every merge to main publishes the version in package.json, unless its tag already exists.
+# Manual only. Builds Masaya.app and its DMG with scripts/bundle-macos.sh. With the five signing
+# secrets (docs/RELEASING.md) both are signed with the Developer ID and
+# notarized; with none, the app is signed ad hoc, for testing only.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a draft GitHub Release v<version> with the DMG (main only, needs the signing secrets)
+        type: boolean
+        default: false
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
-  verify:
-    name: Verify version and code
-    runs-on: ubuntu-latest
+  build:
+    name: Build Masaya.app and the DMG
+    runs-on: macos-15
+    environment: release
     outputs:
       version: ${{ steps.version.outputs.version }}
-      release: ${{ steps.version.outputs.release }}
+      signed: ${{ steps.signing.outputs.signed }}
+      artifact: ${{ steps.dmg.outputs.artifact }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch main
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      # From any branch but main the version must be newer than main's; on main, where it is equal
+      # after the merge, only the tag check applies. Either way the tag v<version> must not exist.
       - id: version
-        name: Read version and check whether its tag exists
+        name: Read the version and check that it is new
         run: |
-          version="$(node -p "require('./package.json').version")"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v${version}" > /dev/null; then
-            echo "Tag v${version} already exists; nothing to release."
-            echo "release=false" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then
+            version="$(sh scripts/check-version.sh)"
           else
-            echo "release=true" >> "$GITHUB_OUTPUT"
+            version="$(sh scripts/check-version.sh origin/main)"
           fi
-      - if: steps.version.outputs.release == 'true'
-        uses: pnpm/action-setup@v4
-      - if: steps.version.outputs.release == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-      - if: steps.version.outputs.release == 'true'
-        run: pnpm install --frozen-lockfile
-      - if: steps.version.outputs.release == 'true'
-        run: pnpm typecheck
-      - if: steps.version.outputs.release == 'true'
-        run: pnpm lint
-      - if: steps.version.outputs.release == 'true'
-        run: pnpm test
-
-  package:
-    name: Package ${{ matrix.name }}
-    needs: verify
-    if: needs.verify.outputs.release == 'true'
-    runs-on: ${{ matrix.runner }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS (arm64 + x64)
-            runner: macos-14
-            command: pnpm build:mac --publish never
-            artifact: masaya-macos
-            files: |
-              release/**/*.dmg
-              release/**/*.zip
-              release/**/*.blockmap
-              release/**/latest*.yml
-          - name: Windows (x64)
-            runner: windows-latest
-            command: pnpm build:win --publish never
-            artifact: masaya-windows
-            # Only the installer: win-unpacked/ also holds Masaya.exe and elevate.exe.
-            files: |
-              release/*/*.exe
-              release/**/*.blockmap
-              release/**/latest*.yml
-          - name: Linux (x64 + arm64)
-            runner: ubuntu-latest
-            command: pnpm build:linux --publish never
-            artifact: masaya-linux
-            files: |
-              release/**/*.AppImage
-              release/**/*.deb
-              release/**/latest*.yml
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The publish job uploads the release; without --publish never electron-builder tries to on CI.
-      - name: Package
-        run: ${{ matrix.command }}
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Before any secret is in the environment: build scripts and dependencies never see them.
+      - name: Build masaya-nsh
+        run: |
+          sh scripts/setup-scrcpy.sh
+          cargo build --release --locked -p masaya-nsh
+      # All five secrets sign and notarize; none signs ad hoc; only some is a mistake, and fails.
+      - id: signing
+        name: Import the Developer ID certificate and the notary credentials
         env:
-          # Signed only when the platform's certificate secrets exist; otherwise the installer
-          # stays unsigned (see docs/RELEASING.md).
-          CSC_LINK: ${{ matrix.runner == 'windows-latest' && secrets.WIN_CSC_LINK || matrix.runner == 'macos-14' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.runner == 'windows-latest' && secrets.WIN_CSC_KEY_PASSWORD || matrix.runner == 'macos-14' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          CSC_IDENTITY_AUTO_DISCOVERY: ${{ (matrix.runner == 'windows-latest' && secrets.WIN_CSC_LINK != '' || matrix.runner == 'macos-14' && secrets.MAC_CSC_LINK != '') && 'true' || 'false' }}
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      - uses: actions/upload-artifact@v4
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          present=0
+          missing=""
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_ID APPLE_TEAM_ID APPLE_APP_SPECIFIC_PASSWORD; do
+            if [ -n "$(printenv "$name")" ]; then
+              present=$((present + 1))
+            else
+              missing="${missing} ${name}"
+            fi
+          done
+          if [ "$present" -eq 0 ]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing signing secrets:${missing}. Add them all, or remove them all for an ad-hoc build."
+            exit 1
+          fi
+          certificate="${RUNNER_TEMP}/certificate.p12"
+          trap 'rm -f "$certificate"' EXIT
+          keychain="${RUNNER_TEMP}/signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 1800 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$MAC_CSC_LINK" | base64 --decode > "$certificate" ||
+            { echo "::error::MAC_CSC_LINK must be the .p12 in base64."; exit 1; }
+          security import "$certificate" -k "$keychain" -P "$MAC_CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "${HOME}/Library/Keychains/login.keychain-db"
+          identity="$(security find-identity -v -p codesigning "$keychain" |
+            sed -n "s/.*\"\(Developer ID Application: .*(${APPLE_TEAM_ID})\)\"$/\1/p" | head -n 1)"
+          if [ -z "$identity" ]; then
+            echo "::error::MAC_CSC_LINK holds no Developer ID Application certificate of team APPLE_TEAM_ID."
+            exit 1
+          fi
+          echo "identity=${identity}" >> "$GITHUB_OUTPUT"
+          xcrun notarytool store-credentials masaya-notary --keychain "$keychain" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Bundle, sign and package
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_PROFILE: masaya-notary
+          NOTARY_KEYCHAIN: ${{ runner.temp }}/signing.keychain-db
+        run: |
+          if [ "$SIGNED" = true ]; then
+            scripts/bundle-macos.sh --release --no-build --dmg --sign "$MACOS_SIGNING_IDENTITY" --notarize
+          else
+            scripts/bundle-macos.sh --release --no-build --dmg
+          fi
+      - id: dmg
+        name: Describe the build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          dmg="target/bundle/Masaya-${VERSION}-arm64.dmg"
+          codesign --display --verbose=2 target/bundle/Masaya.app 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature|Runtime)' || true
+          if [ "$SIGNED" = true ]; then
+            artifact="Masaya-${VERSION}-arm64"
+            summary="Signed with the Developer ID, notarized and stapled."
+          else
+            artifact="Masaya-${VERSION}-arm64-unsigned"
+            summary="**Signed ad hoc, not notarized:** the signing secrets are not set (docs/RELEASING.md). Gatekeeper blocks this DMG on other Macs; use it for testing only."
+          fi
+          {
+            echo "## Masaya ${VERSION}"
+            echo
+            echo "${summary}"
+            echo
+            echo "- DMG: \`$(basename "$dmg")\`, $(du -h "$dmg" | cut -f 1)"
+            echo "- SHA-256: \`$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "artifact=${artifact}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.files }}
+          name: ${{ steps.dmg.outputs.artifact }}
+          path: target/bundle/Masaya-${{ steps.version.outputs.version }}-arm64.dmg
           if-no-files-found: error
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" || true
 
-  publish:
-    name: Publish GitHub Release
-    needs: [verify, package]
+  release:
+    name: Draft the GitHub Release
+    needs: build
+    if: inputs.draft_release && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Only a signed and notarized DMG is published
+        if: needs.build.outputs.signed != 'true'
+        run: |
+          echo "::error::The DMG is signed ad hoc: add the signing secrets (docs/RELEASING.md) before drafting a release."
+          exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          path: release-artifacts
-      - uses: softprops/action-gh-release@v2
-        with:
-          # Creates the tag on the merged commit; tags pushed with GITHUB_TOKEN do not re-trigger workflows.
-          tag_name: v${{ needs.verify.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          files: |
-            release-artifacts/**/*.dmg
-            release-artifacts/**/*.exe
-            release-artifacts/**/*.AppImage
-            release-artifacts/**/*.deb
-            release-artifacts/**/*.zip
-            release-artifacts/**/*.blockmap
-            release-artifacts/**/latest*.yml
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          body: |
-            Instaladores para macOS (`.dmg`, Apple Silicon e Intel), Windows (`.exe`) y Linux (`.AppImage` y `.deb`, x64 y arm64).
-
-            Requiere `adb` instalado. En Windows, si SmartScreen avisa, usa **Más información → Ejecutar de todas formas**.
+          name: ${{ needs.build.outputs.artifact }}
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          awk -v heading="## [${VERSION}]" 'index($0, heading) == 1 { found = 1; next } /^## \[/ { found = 0 } found && !/^\[[^]]*\]: /' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for ${VERSION}."
+            exit 1
+          fi
+          gh release create "v${VERSION}" "Masaya-${VERSION}-arm64.dmg" \
+            --draft --title "Masaya ${VERSION}" --notes-file notes.md --target "$GITHUB_SHA"

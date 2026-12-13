@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = ["crates/masaya-core", "crates/masaya-nsh"]
+# The app (`masaya-nsh`) is macOS-only, so a bare `cargo build` or `cargo test` is expected to fail
+# on Linux (and Windows). There, build and test the core alone with `-p masaya-core`, as CI does.
+default-members = ["crates/masaya-core", "crates/masaya-nsh"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+authors = ["Manuel Duarte"]
+repository = "https://github.com/momotombodevs/masaya-mirror"
+rust-version = "1.85"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror = "2"
+
+# Dependencies keep line numbers for backtraces but not full debug info: a smaller target and a
+# faster clean build. Masaya's own crates keep full debug info.
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+# A panic in a background task must not take the whole app down.
+panic = "unwind"
+strip = true

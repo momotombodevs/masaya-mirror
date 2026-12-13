@@ -9,34 +9,44 @@ Gracias por querer ayudar. Los reportes de errores, las ideas y los PR son bienv
 
 ## Preparar el entorno
 
-Necesitas Node.js 20 o superior, pnpm 10 (`corepack enable`) y `adb` (Android platform-tools). Los
-detalles están en el [README](README.md#requisitos).
+Necesitas un Mac con Apple Silicon y macOS 14 o superior, [Rust](https://rustup.rs) 1.88 o superior y
+`adb` (Android platform-tools). Los detalles están en el [README](README.md#requisitos).
 
 ```bash
-pnpm install        # también descarga scrcpy-server y verifica su hash
-pnpm dev            # abre la app con recarga en caliente
-pnpm dev:debug      # igual, con DevTools
+./scripts/setup-scrcpy.sh   # descarga scrcpy-server si falta y verifica su SHA-256
+cargo run -p masaya-nsh     # abre la app
 ```
 
-Para entender cómo está armada la app, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y las
-decisiones en [docs/adr/](docs/adr/).
+`crates/masaya-core` (adb y scrcpy) no depende de la interfaz y compila en cualquier sistema con
+`cargo test -p masaya-core`; `crates/masaya-nsh` es la app y solo compila en macOS.
+
+Para entender cómo está armada la app, lee [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); al final están
+las decisiones y por qué se tomaron.
 
 ## Antes de abrir un PR
 
+Ejecuta lo mismo que CI (`cargo fmt --all` corrige el formato si el primero falla):
+
 ```bash
-pnpm check          # typecheck, lint, formato y tests (lo mismo que CI)
-pnpm format         # si falla el formato, Prettier lo arregla
+cargo fmt --all --check
+cargo clippy -p masaya-core --all-targets --locked -- -D warnings
+cargo test -p masaya-core --locked
+# solo en macOS: la app
+cargo clippy -p masaya-nsh --all-targets --locked -- -D warnings
+cargo test -p masaya-nsh --locked
 ```
 
-Y pruébalo en un teléfono real con `pnpm dev`: los tests no cubren el espejo ni el control. En el PR
-cuenta qué teléfono, versión de Android y conexión (USB o Wi-Fi) usaste.
+CI corre el core en Linux y la app en macOS, y los dos jobs bloquean el merge.
+
+Y pruébalo en un teléfono real con `cargo run -p masaya-nsh`: los tests no cubren el espejo ni el
+control. En el PR cuenta qué teléfono, versión de Android y conexión (USB o Wi-Fi) usaste.
 
 ## Ramas
 
-- Trabaja en una rama propia desde `develop` (`feat/…`, `fix/…`, `docs/…`).
+- Trabaja en una rama propia desde `develop`: `feature/…`, `bugfix/…`, `chore/…` o `docs/…`.
 - Abre el PR hacia **`develop`**.
-- `develop` → `main` es solo para publicar versiones: cada merge a `main` con una versión nueva en
-  `package.json` crea una release. El proceso está en [docs/RELEASING.md](docs/RELEASING.md).
+- `develop` → `main` es solo para publicar versiones: el PR debe subir `version` en
+  `[workspace.package]` de `Cargo.toml`. El proceso está en [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Commits
 
@@ -47,7 +57,7 @@ en imperativo, como el resto del historial:
 fix(mirror): accept negative pointer coordinates so a drag off the edge still lifts the finger
 feat(device): show phones by their marketing name
 docs(landing): add Masaya Mirror as alternateName in the app's JSON-LD
-ci(release): upload only the Windows installer, not the unpacked exes
+ci(release): package the binary and scrcpy-server in one tarball
 ```
 
 Tipos habituales: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chore`. El alcance
@@ -55,7 +65,5 @@ Tipos habituales: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `chor
 
 ## Licencia
 
-<!-- TODO: el proyecto aún no tiene licencia elegida; actualizar esta sección cuando se agregue LICENSE. -->
-
-Masaya todavía no tiene una licencia publicada. Hasta que la tenga, abre un issue antes de invertir
-tiempo en un cambio grande.
+Masaya es software libre bajo la [licencia MIT](LICENSE). Al enviar un cambio aceptas que se publique
+bajo esa misma licencia. Para un cambio grande, abre un issue antes de invertir tiempo en él.
